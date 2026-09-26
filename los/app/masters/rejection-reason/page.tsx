@@ -5,7 +5,7 @@ export default function RejectionReasonPage() {
   return (
     <CrmShell
       title="Rejection Reasons"
-      subtitle="Manage the rejection reason codes used when LOS rejects a lead or application."
+      subtitle="Manage the rejection reason used when LOS rejects a lead or application."
     >
       <RejectionReasonPanel />
     </CrmShell>
