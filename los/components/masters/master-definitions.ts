@@ -90,6 +90,16 @@ export const MASTER_DEFINITIONS = [
     canCreate: true,
   },
   {
+    slug: 'rejection-reason',
+    label: 'Rejection Reasons',
+    eyebrow: 'Lookup Values',
+    description: 'Add, edit, activate, and deactivate rejection reason codes used to reject leads and applications.',
+    pageTitle: 'Rejection Reasons',
+    pageSubtitle: 'Manage the rejection reason codes used when LOS rejects a lead or application.',
+    searchPlaceholder: 'Search rejection reasons...',
+    canCreate: true,
+  },
+  {
     slug: 'banks',
     label: 'Banks',
     eyebrow: 'Disbursement',

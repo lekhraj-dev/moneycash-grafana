@@ -325,6 +325,31 @@ export async function updateGender(
   );
 }
 
+export async function createRejectionReason(
+  token: string,
+  data: { name: string; isActive?: boolean },
+): Promise<LosNamedMaster> {
+  return authorizedLosRequest<LosNamedMaster>(
+    token,
+    '/masters/rejection-reasons',
+    { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(data) },
+    'Failed to create rejection reason',
+  );
+}
+
+export async function updateRejectionReason(
+  token: string,
+  id: number,
+  data: { name?: string; isActive?: boolean },
+): Promise<LosNamedMaster> {
+  return authorizedLosRequest<LosNamedMaster>(
+    token,
+    `/masters/rejection-reasons/${id}`,
+    { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify(data) },
+    'Failed to update rejection reason',
+  );
+}
+
 export async function createBank(token: string, data: { name: string }): Promise<LosNamedMaster> {
   return authorizedLosRequest<LosNamedMaster>(
     token,
