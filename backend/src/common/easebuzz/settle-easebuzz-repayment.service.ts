@@ -81,6 +81,8 @@ export class SettleEasebuzzRepaymentService {
     amountInr: string;
     bankRef: string;
     paidAt?: Date;
+    /** Gateway-reported transaction time (`addedon`). */
+    gatewayTxnAt?: Date | null;
   }): Promise<SettleEasebuzzPaymentResult> {
     const txnid = input.txnid.trim().slice(0, 50);
     const vendorRef = (input.vendorRef?.trim() || txnid).slice(0, 50);
@@ -251,6 +253,8 @@ export class SettleEasebuzzRepaymentService {
             utr,
             failure_message,
             vendor_ref,
+            merchant_txnid,
+            gateway_txn_at,
             paid_at,
             created_at
           ) VALUES (
@@ -262,8 +266,10 @@ export class SettleEasebuzzRepaymentService {
             ${input.bankRef.trim().slice(0, 50)},
             ${null},
             ${vendorRef},
+            ${txnid},
+            ${input.gatewayTxnAt ?? null},
             ${paidAt},
-            ${paidAt}
+            ${new Date()}
           )
         `;
 

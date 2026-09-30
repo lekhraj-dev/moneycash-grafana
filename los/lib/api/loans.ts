@@ -112,6 +112,12 @@ export type LosLoanDetails = LosLoan & {
   status: 'SUCCESS' | 'FAILED' | 'PARTIAL';
     utr: string | null;
     failureMessage: string | null;
+    /** txnid sent to Easebuzz. */
+    merchantTxnid: string | null;
+    /** Easebuzz payment id (`easepayid`), when different from the merchant txnid. */
+    gatewayPaymentId: string | null;
+    /** Transaction time reported by Easebuzz. */
+    gatewayTxnAt: string | null;
     paidAt: string;
     createdAt: string;
   }>;

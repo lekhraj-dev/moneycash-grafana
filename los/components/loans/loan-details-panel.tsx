@@ -53,7 +53,7 @@ function formatDate(iso: string | null | undefined) {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-function formatDateTime(iso: string | null | undefined) {
+function formatDateTime(iso: string | null | undefined, opts?: { seconds?: boolean }) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
@@ -63,6 +63,7 @@ function formatDateTime(iso: string | null | undefined) {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    ...(opts?.seconds ? { second: '2-digit' as const } : {}),
   });
 }
 
@@ -75,6 +76,23 @@ function getInitials(name: string): string {
 function copyText(value: string) {
   if (typeof navigator === 'undefined' || !navigator.clipboard) return;
   void navigator.clipboard.writeText(value);
+}
+
+function CopyableId({ value }: { value: string | null | undefined }) {
+  if (!value) return <span className="text-brand-muted">—</span>;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="break-all">{value}</span>
+      <button
+        type="button"
+        onClick={() => copyText(value)}
+        className="shrink-0 rounded-md border border-[rgba(23,44,113,0.1)] bg-white px-1.5 py-0.5 font-sans text-[0.58rem] font-extrabold uppercase tracking-[0.08em] text-brand-muted hover:border-brand-blue/30 hover:text-brand-blue"
+        title="Copy"
+      >
+        Copy
+      </button>
+    </span>
+  );
 }
 
 function Field({
@@ -465,11 +483,12 @@ function RepaymentProgress({
   totalPaid: string;
   outstanding: string;
 }) {
-  const total = Number(totalRepayable) || 0;
   const paid = Number(totalPaid) || 0;
-  const owed = Number(outstanding) || 0;
-  const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
+  const owed = Math.max(0, Number(outstanding) || 0);
+  // Outstanding includes overdue interest + penal, so the tenure-only repayable understates the total.
+  const total = paid + owed > 0 ? paid + owed : Number(totalRepayable) || 0;
   const fullyPaid = owed <= 0 && paid > 0;
+  const pct = fullyPaid ? 100 : total > 0 ? Math.min(99, Math.floor((paid / total) * 100)) : 0;
 
   return (
     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -1360,7 +1379,7 @@ export function LoanDetailsPanel({ loanUuid }: { loanUuid: string }) {
             <table className="w-full border-collapse text-[0.84rem]">
               <thead>
                 <tr className="text-left">
-                  {['Date', 'Amount', 'Mode', 'Status', 'UTR / note'].map((h) => (
+                  {['Transaction time', 'Amount', 'Mode', 'Status', 'Merchant txn ID', 'Easebuzz ID', 'UTR / note'].map((h) => (
                     <th
                       key={h}
                       className="border-b border-[rgba(23,44,113,0.08)] px-3 py-2.5 text-[0.62rem] font-extrabold uppercase tracking-[0.1em] text-brand-muted"
@@ -1380,7 +1399,10 @@ export function LoanDetailsPanel({ loanUuid }: { loanUuid: string }) {
                       className="border-b border-[rgba(23,44,113,0.05)] last:border-0 hover:bg-[rgba(20,150,243,0.03)]"
                     >
                       <td className="whitespace-nowrap px-3 py-3 font-semibold text-brand-text">
-                        {formatDateTime(payment.paidAt)}
+                        <div>{formatDateTime(payment.gatewayTxnAt ?? payment.paidAt, { seconds: true })}</div>
+                        <div className="mt-0.5 text-[0.68rem] font-semibold text-brand-muted">
+                          Recorded {formatDateTime(payment.createdAt, { seconds: true })}
+                        </div>
                       </td>
                       <td className="px-3 py-3 font-extrabold text-brand-navy">{formatINR(payment.amount)}</td>
                       <td className="px-3 py-3 font-semibold text-brand-muted">{payment.paymentMode}</td>
@@ -1399,7 +1421,17 @@ export function LoanDetailsPanel({ loanUuid }: { loanUuid: string }) {
                         </span>
                       </td>
                       <td className="px-3 py-3 font-mono text-[0.78rem] text-brand-text">
-                        {failed ? (payment.failureMessage ?? 'Payment unsuccessful') : (payment.utr ?? '—')}
+                        <CopyableId value={payment.merchantTxnid} />
+                      </td>
+                      <td className="px-3 py-3 font-mono text-[0.78rem] text-brand-text">
+                        <CopyableId value={payment.gatewayPaymentId} />
+                      </td>
+                      <td className="px-3 py-3 font-mono text-[0.78rem] text-brand-text">
+                        {failed ? (
+                          payment.failureMessage ?? 'Payment unsuccessful'
+                        ) : (
+                          <CopyableId value={payment.utr} />
+                        )}
                       </td>
                     </tr>
                   );

@@ -558,11 +558,15 @@ export class LosLoanService {
         status: string;
         utr: string | null;
         failure_message: string | null;
+        vendor_ref: string | null;
+        merchant_txnid: string | null;
+        gateway_txn_at: Date | null;
         paid_at: Date;
         created_at: Date;
       }>
     >`
-      SELECT uuid, amount, payment_mode, status, utr, failure_message, paid_at, created_at
+      SELECT uuid, amount, payment_mode, status, utr, failure_message, vendor_ref,
+             merchant_txnid, gateway_txn_at, paid_at, created_at
       FROM loan_repayment
       WHERE loan_account_id = ${loan.id}
       ORDER BY paid_at DESC
@@ -762,6 +766,9 @@ export class LosLoanService {
               : 'SUCCESS',
         utr: row.utr,
         failureMessage: row.failure_message,
+        merchantTxnid: row.merchant_txnid,
+        gatewayPaymentId: row.vendor_ref && row.vendor_ref !== row.merchant_txnid ? row.vendor_ref : null,
+        gatewayTxnAt: row.gateway_txn_at?.toISOString() ?? null,
         paidAt: row.paid_at.toISOString(),
         createdAt: row.created_at.toISOString(),
       })),

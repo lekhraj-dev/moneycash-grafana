@@ -654,6 +654,8 @@ export class EasebuzzWireService {
     amount: string | null;
     easepayid: string | null;
     bankRef: string | null;
+    /** Gateway `addedon` (IST, zone-less) for the retrieved attempt. */
+    addedOn: string | null;
     rawBody: unknown;
     message: string | null;
     retrieveUrl: string;
@@ -668,6 +670,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: null,
         message: 'txnid required',
         retrieveUrl,
@@ -686,6 +689,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: { skipped: true },
         message: null,
         retrieveUrl,
@@ -726,6 +730,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: result.body,
         message: 'Transaction retrieve failed',
         retrieveUrl,
@@ -807,6 +812,7 @@ export class EasebuzzWireService {
     amount: string | null;
     easepayid: string | null;
     bankRef: string | null;
+    addedOn: string | null;
     rawBody: unknown;
     message: string | null;
   } {
@@ -818,6 +824,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: body,
         message: 'Empty transaction response',
       };
@@ -846,6 +853,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: body,
         message: 'txnid mismatch in transaction retrieve',
       };
@@ -859,6 +867,7 @@ export class EasebuzzWireService {
       row?.upi_va,
       row?.bank_reference_number,
     );
+    const addedOn = pickString(row?.addedon, row?.added_on, root.addedon);
 
     const successStatuses = new Set(['success', 'successful', 'captured', 'completed']);
     const apiRejected =
@@ -875,6 +884,7 @@ export class EasebuzzWireService {
       amount,
       easepayid,
       bankRef,
+      addedOn,
       rawBody: body,
       message: ok ? null : pickString(root.message, root.error, row?.error, row?.message),
     };
@@ -936,7 +946,7 @@ export class EasebuzzWireService {
       body,
       leadId: input.leadId,
       timeoutMs: cfg.timeoutMs,
-      sensitiveHeaderNames: [cfg.key],
+      plainAuditHeaderNames: ['Authorization', cfg.key],
     });
 
     if (!result.ok) {
@@ -1084,7 +1094,7 @@ export class EasebuzzWireService {
       },
       leadId: options?.leadId ?? null,
       timeoutMs: cfg.timeoutMs,
-      sensitiveHeaderNames: [cfg.key],
+      plainAuditHeaderNames: ['Authorization', cfg.key],
     });
 
     const parsed = parseEasebuzzQuickTransferRetrieve(result.body);
@@ -1134,6 +1144,7 @@ export class EasebuzzWireService {
       Accept: 'application/json',
       Authorization: authorization,
       'WIRE-API-KEY': cfg.key,
+      [cfg.key]: '',
     };
 
     const result = await this.vendorApi.request<unknown, Record<string, unknown>>({
@@ -1148,7 +1159,7 @@ export class EasebuzzWireService {
       },
       leadId: options?.leadId ?? null,
       timeoutMs: cfg.timeoutMs,
-      sensitiveHeaderNames: ['WIRE-API-KEY', 'Authorization'],
+      plainAuditHeaderNames: ['Authorization', 'WIRE-API-KEY', cfg.key],
     });
 
     const parsed = parseEasebuzzQuickTransferRetrieve(result.body);

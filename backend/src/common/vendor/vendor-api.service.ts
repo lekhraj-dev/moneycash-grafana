@@ -84,6 +84,8 @@ export type VendorApiCallOptions<TBody = unknown> = {
   redactRequest?: (body: TBody | undefined) => unknown;
   /** Extra header names to redact in audit logs (case-insensitive). */
   sensitiveHeaderNames?: string[];
+  /** Header names logged with their real value even when normally redacted (case-insensitive). */
+  plainAuditHeaderNames?: string[];
 };
 
 export type VendorApiCallResult<TResponse> = {
@@ -178,7 +180,11 @@ export class VendorApiService {
       ? { 'Content-Type': defaultContentType, Accept: 'application/json', ...(opts.headers ?? {}) }
       : { Accept: 'application/json', ...(opts.headers ?? {}) };
 
-    const redactedHeadersForAudit = redactHeaders(headers, opts.sensitiveHeaderNames);
+    const redactedHeadersForAudit = redactHeaders(
+      headers,
+      opts.sensitiveHeaderNames,
+      opts.plainAuditHeaderNames,
+    );
 
     let httpStatus: number | null = null;
     let parsedResponse: TResponse | null = null;
@@ -387,11 +393,15 @@ function joinBaseAndPath(base: string, path: string): string {
 function redactHeaders(
   headers: Record<string, string>,
   extraSensitiveNames?: string[],
+  plainNames?: string[],
 ): Record<string, string> {
   const sensitive = new Set(SENSITIVE_HEADER_NAMES);
   for (const name of extraSensitiveNames ?? []) {
     const trimmed = name.trim().toLowerCase();
     if (trimmed) sensitive.add(trimmed);
+  }
+  for (const name of plainNames ?? []) {
+    sensitive.delete(name.trim().toLowerCase());
   }
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers)) {
