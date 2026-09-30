@@ -7,6 +7,7 @@ import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constant
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
 import { generateLeadNumber } from '../../../common/loan/application-number.util';
 import { customerHasOpenLoan } from '../../../common/loan/customer-open-loan.util';
+import { resolveCustomerTypeForNewLead } from '../../../common/loan/customer-recurring-status.util';
 import { loadBreSettings } from '../../../common/bre/bre-settings.loader';
 import { PreBreCheckService } from '../../../common/bre/pre-bre-check.service';
 import { BureauReportPdfService } from '../../../common/cibil/bureau-report-pdf.service';
@@ -906,12 +907,14 @@ export class LosLeadService {
       leadStatusNote: string;
     },
   ) {
+    const customerType = await resolveCustomerTypeForNewLead(tx, data.customerId);
     let lastError: unknown;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {
         return await tx.lead.create({
           data: {
             customerId: data.customerId,
+            customerType,
             leadStatusId: data.leadStatusId,
             leadNumber: generateLeadNumber(),
             sourceId: data.sourceId,

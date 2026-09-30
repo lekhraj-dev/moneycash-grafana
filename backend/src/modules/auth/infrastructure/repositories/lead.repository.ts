@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
 import { LOAN_STATUS } from '../../../../common/constants/loan.constants';
 import { generateLeadNumber } from '../../../../common/loan/application-number.util';
+import { resolveCustomerTypeForNewLead } from '../../../../common/loan/customer-recurring-status.util';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import type { DbClient } from './db.client';
 
@@ -57,12 +58,14 @@ export class LeadRepository {
     params: { customerId: bigint; leadStatusId: number },
     tx?: DbClient
   ) {
+    const customerType = await resolveCustomerTypeForNewLead(this.db(tx), params.customerId);
     let lastError: unknown;
     for (let attempt = 0; attempt < LEAD_NUMBER_CREATE_ATTEMPTS; attempt += 1) {
       try {
         return await this.db(tx).lead.create({
           data: {
             customerId: params.customerId,
+            customerType,
             leadStatusId: params.leadStatusId,
             leadNumber: generateLeadNumber(),
           },

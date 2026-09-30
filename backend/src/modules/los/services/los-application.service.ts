@@ -57,12 +57,11 @@ import {
   syncExpectedRepaymentDateUntilDisbursed,
 } from '../../../common/loan/repayment-due-date.util';
 import { overdueDaysFromMaturity } from '../../../common/loan/bounce-charge.util';
-import { CUSTOMER_TYPE_LABEL } from '../../../common/constants/customer-type.constants';
 import {
-  loadClosedLoanLeadIdsByCustomer,
-  resolveCustomerType,
-  type ClosedLoanLeadIdsByCustomer,
-} from '../../../common/loan/customer-recurring-status.util';
+  CUSTOMER_TYPE_LABEL,
+  parseCustomerTypeFilter,
+  toCustomerType,
+} from '../../../common/constants/customer-type.constants';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import { APPLICATION_KYC_STATUS, APPLICATION_STATUS } from '../../../common/constants/application.constants';
 import { BANK_DETAIL_FAILED_NOTE, isBankNameMatchReviewPending, PENNY_DROP_FAILED_NOTE } from '../../../common/constants/bank.constants';
@@ -77,7 +76,6 @@ import {
 } from '../../../common/vendor/pan-nsdl-snapshot.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
 import {
-  matchesExportMultiSelectFilter,
   matchesExportTextFilter,
   parseExportIstDayRange,
   requireAtLeastOneExportFilter,
@@ -565,6 +563,7 @@ export class LosApplicationService {
       select: {
         uuid: true,
         leadNumber: true,
+        customerType: true,
         leadStatusNote: true,
         leadDetail: {
           select: {
@@ -625,10 +624,9 @@ export class LosApplicationService {
   private toApplicationListItem(
     application: Prisma.ApplicationGetPayload<{ include: LosApplicationService['applicationListInclude'] }>,
     liveRepayDate: Date | null,
-    closedLoanLeadIds: ClosedLoanLeadIdsByCustomer,
   ) {
     const loanAccount = application.loanAccount;
-      const customerType = resolveCustomerType(closedLoanLeadIds, application.customerId, application.leadId);
+      const customerType = toCustomerType(application.lead.customerType);
       const appDetails = loanAccount
         ? application.details
         : overlayLiveRepaymentDueDateIfSelected(application.details, liveRepayDate) ?? application.details;
@@ -718,11 +716,8 @@ export class LosApplicationService {
       orderBy: { createdAt: 'desc' },
       include: this.applicationListInclude,
     });
-    const [liveRepayDate, closedLoanLeadIds] = await Promise.all([
-      resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
-    ]);
-    return applications.map((application) => this.toApplicationListItem(application, liveRepayDate, closedLoanLeadIds));
+    const liveRepayDate = await resolveRepaymentDueDateUtc(this.prisma.client);
+    return applications.map((application) => this.toApplicationListItem(application, liveRepayDate));
   }
 
   private applicationRowCells(app: ReturnType<LosApplicationService['toApplicationListItem']>): SimpleXlsxCell[] {
@@ -780,12 +775,11 @@ export class LosApplicationService {
     const stage = query.stage?.trim();
     const reason = query.reason?.trim().toLowerCase();
     const name = query.name?.trim();
-    const customerType = query.customerType?.trim();
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Applications',
       headers: APPLICATION_DUMP_HEADERS,
-      rows: this.streamApplicationsForExport(where, stage, reason, name, customerType),
+      rows: this.streamApplicationsForExport(where, stage, reason, name),
     });
   }
 
@@ -794,14 +788,10 @@ export class LosApplicationService {
     stage: string | undefined,
     reason: string | undefined,
     name: string | undefined,
-    customerType: string | undefined,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
     const where = this.applicationQueueWhere(extraWhere);
-    const [liveRepayDate, closedLoanLeadIds] = await Promise.all([
-      resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
-    ]);
+    const liveRepayDate = await resolveRepaymentDueDateUtc(this.prisma.client);
 
     for (;;) {
       const batch = await this.prisma.read.application.findMany({
@@ -814,7 +804,7 @@ export class LosApplicationService {
       if (batch.length === 0) return;
 
       for (const record of batch) {
-        const app = this.toApplicationListItem(record, liveRepayDate, closedLoanLeadIds);
+        const app = this.toApplicationListItem(record, liveRepayDate);
         if (stage && dumpApplicationStageLabel(app) !== stage) continue;
         if (reason) {
           const haystack = [app.leadRejectionReason?.code, app.leadRejectionReason?.label, app.leadStatusNote]
@@ -824,7 +814,6 @@ export class LosApplicationService {
           if (!haystack.includes(reason)) continue;
         }
         if (name && !matchesExportTextFilter(app.fullName ?? 'Details pending', name)) continue;
-        if (customerType && !matchesExportMultiSelectFilter(app.customerType, customerType)) continue;
         yield this.applicationRowCells(app);
       }
 
@@ -852,6 +841,11 @@ export class LosApplicationService {
     const mobileText = query.mobile?.trim();
     if (mobileText) {
       and.push({ customer: { mobileNumber: { contains: mobileText } } });
+    }
+
+    const customerTypes = parseCustomerTypeFilter(query.customerType);
+    if (customerTypes) {
+      and.push({ lead: { customerType: { in: customerTypes } } });
     }
 
     const emailText = query.email?.trim();

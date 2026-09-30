@@ -8,8 +8,10 @@ model Lead {
   leadStatusNote                    String?   @map("lead_status_note") @db.VarChar(256)
   rejectionReasonId                 Int?      @map("rejection_reason_id") @db.SmallInt
   sourceId                          Int?      @map("source_id")
+  /// 'NEW' | 'RECURRING'. Set once at lead creation: RECURRING if the customer already has a fully repaid (CLOSED) loan.
+  customerType                      String    @default("NEW") @map("customer_type") @db.VarChar(10)
   isActive                          Boolean   @default(true) @map("is_active")
-  isInternalTesting                 Boolean   @default(false) @map("is_internal_testing")
+  isInternalTesting                Boolean   @default(false) @map("is_internal_testing")
   expiredAt                         DateTime? @map("expired_at")
   createdAt                         DateTime  @default(now()) @map("created_at")
   updatedAt                         DateTime  @updatedAt @map("updated_at")
@@ -27,6 +29,7 @@ model Lead {
   @@index([leadStatusId])
   @@index([rejectionReasonId])
   @@index([sourceId])
+  @@index([customerType])
   @@index([expiredAt])
   @@index([createdAt])
   @@index([isInternalTesting])
