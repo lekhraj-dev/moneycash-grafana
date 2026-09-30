@@ -540,6 +540,52 @@ export class LosMasterService {
     }
   }
 
+  async createRejectionReason(name: string, isActive = true) {
+    const trimmed = this.trimMasterName(name, 'Rejection reason', 50);
+
+    try {
+      const row = await this.prisma.client.rejectionReason.create({
+        data: { name: trimmed, isActive },
+      });
+      return this.mapNamed(row);
+    } catch (error) {
+      if (isPrismaUniqueConflict(error)) {
+        throw new ConflictException('A rejection reason with this name already exists.');
+      }
+      throw error;
+    }
+  }
+
+  async updateRejectionReason(id: number, dto: UpdateNamedMasterDto) {
+    this.requireNameOrActive(dto, 'rejection reason');
+
+    const existing = await this.prisma.client.rejectionReason.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException('Rejection reason not found');
+    }
+
+    const data: { name?: string; isActive?: boolean } = {};
+    if (dto.name !== undefined) {
+      data.name = this.trimMasterName(dto.name, 'Rejection reason', 50);
+    }
+    if (dto.isActive !== undefined) {
+      data.isActive = dto.isActive;
+    }
+
+    try {
+      const row = await this.prisma.client.rejectionReason.update({
+        where: { id },
+        data,
+      });
+      return this.mapNamed(row);
+    } catch (error) {
+      if (isPrismaUniqueConflict(error)) {
+        throw new ConflictException('A rejection reason with this name already exists.');
+      }
+      throw error;
+    }
+  }
+
   async createState(input: { name: string; code: string }) {
     const name = this.trimMasterName(input.name, 'State name', 100);
     const code = this.trimMasterName(input.code, 'State code', 5).toUpperCase();
