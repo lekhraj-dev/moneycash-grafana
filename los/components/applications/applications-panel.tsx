@@ -15,6 +15,7 @@ import {
   checkDisbursementStatus,
   getApplications,
   downloadApplicationsExport,
+  downloadManualDisbursalWorkbook,
   getMasters,
   markApplicationInternalTesting,
   type DisbursalStatusCheckOutcome,
@@ -229,6 +230,7 @@ function RejectionReasonCell({ app }: { app: LosApplication }) {
 }
 
 const BULK_DISBURSAL_CHECK_CONCURRENCY = 3;
+const DISBURSAL_FAILED_STATUS = 'DISBURSAL_FAILED';
 
 const DISBURSAL_CHECK_OUTCOME_LABELS: Record<DisbursalStatusCheckOutcome, string> = {
   disbursed: 'disbursed',
@@ -265,6 +267,7 @@ export function ApplicationsPanel() {
   const [selectedUuids, setSelectedUuids] = useState<Set<DataTableRowKey>>(() => new Set());
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
   const [bulkSummary, setBulkSummary] = useState<BulkDisbursalCheckSummary | null>(null);
+  const [manualDisbursalDownloading, setManualDisbursalDownloading] = useState(false);
   const { filteredCount, filtersActive, activeColumnFilters, onFilteredItemsChange } = useDataTableFilterState();
   const canMarkTesting = useCanMarkInternalTesting();
 
@@ -298,6 +301,28 @@ export function ApplicationsPanel() {
     () => applications.filter((row) => selectedUuids.has(row.uuid)),
     [applications, selectedUuids],
   );
+
+  const selectedDisbursalFailed = useMemo(
+    () => selectedApplications.filter((row) => row.statusCode === DISBURSAL_FAILED_STATUS),
+    [selectedApplications],
+  );
+
+  const downloadManualDisbursal = useCallback(async () => {
+    const token = getToken();
+    if (!token) {
+      setFetchError('Session expired — please log in again.');
+      return;
+    }
+    if (selectedDisbursalFailed.length === 0) return;
+    setManualDisbursalDownloading(true);
+    try {
+      await downloadManualDisbursalWorkbook(token, selectedDisbursalFailed.map((row) => row.uuid));
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : 'Failed to download the manual disbursal file.');
+    } finally {
+      setManualDisbursalDownloading(false);
+    }
+  }, [selectedDisbursalFailed]);
 
   const checkSelectedDisbursalStatus = useCallback(async () => {
     const token = getToken();
@@ -652,6 +677,23 @@ export function ApplicationsPanel() {
               {bulkProgress
                 ? `Checking ${bulkProgress.done}/${bulkProgress.total}…`
                 : `Check disbursal status${selectedApplications.length > 0 ? ` (${selectedApplications.length})` : ''}`}
+            </button>
+            <button
+              type="button"
+              onClick={() => void downloadManualDisbursal()}
+              disabled={manualDisbursalDownloading || bulkProgress != null || selectedDisbursalFailed.length === 0}
+              title={
+                selectedDisbursalFailed.length === 0
+                  ? 'Select Disbursal failed applications to download the IDFC bulk payment (BLKPAY) file'
+                  : selectedDisbursalFailed.length < selectedApplications.length
+                    ? `Download the IDFC bulk payment file for ${selectedDisbursalFailed.length} Disbursal failed ${selectedDisbursalFailed.length === 1 ? 'application' : 'applications'}; ${selectedApplications.length - selectedDisbursalFailed.length} other selected will be skipped`
+                    : `Download the IDFC bulk payment file for ${selectedDisbursalFailed.length} Disbursal failed ${selectedDisbursalFailed.length === 1 ? 'application' : 'applications'}`
+              }
+              className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(239,68,68,0.35)] bg-[rgba(239,68,68,0.06)] px-3 text-[0.8rem] font-bold text-[#dc2626] transition-colors hover:bg-[rgba(239,68,68,0.12)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[rgba(239,68,68,0.06)]"
+            >
+              {manualDisbursalDownloading
+                ? 'Downloading…'
+                : `Download for manual disbursal${selectedDisbursalFailed.length > 0 ? ` (${selectedDisbursalFailed.length})` : ''}`}
             </button>
             <DownloadDumpButton
               filtersActive={filtersActive}

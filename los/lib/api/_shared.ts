@@ -87,6 +87,15 @@ export async function downloadAuthenticatedWorkbook(options: {
     throw err;
   }
 
+  await saveWorkbookResponse(response, fallbackErrorMessage, fallbackFilename);
+}
+
+/** Throws the server's message for a failed download, otherwise saves the body under its `Content-Disposition` filename. */
+export async function saveWorkbookResponse(
+  response: Response,
+  fallbackErrorMessage: string,
+  fallbackFilename: string,
+): Promise<void> {
   if (!response.ok) {
     const body = await parseJsonResponse(response);
     if (response.status === 401) {

@@ -8,6 +8,7 @@ import { LosAdminGuard } from './auth/los-admin.guard';
 import type { LosSessionPayload } from './auth/los-session.service';
 import { RejectWorkspaceRecordDto } from './dto/reject-workspace-record.dto';
 import { WaiveLoanChargesDto } from './dto/waive-loan-charges.dto';
+import { ManualDisbursalExportDto } from './dto/manual-disbursal-export.dto';
 import { LosLeadService } from './services/los-lead.service';
 import { LosApplicationService } from './services/los-application.service';
 import { LosPennyDropRecheckService } from './services/los-penny-drop-recheck.service';
@@ -16,6 +17,7 @@ import { LosDashboardService } from './services/los-dashboard.service';
 import { LosMasterService } from './services/los-master.service';
 import { LosRejectionService } from './services/los-rejection.service';
 import { LosDisbursementService } from './services/los-disbursement.service';
+import { LosManualDisbursalExportService } from './services/los-manual-disbursal-export.service';
 import { LosLoanService } from './services/los-loan.service';
 import { LosLoanRepaymentSyncService } from './services/los-loan-repayment-sync.service';
 import { LosBureauReportService } from './services/los-bureau-report.service';
@@ -453,6 +455,7 @@ export class LosDataController {
     private readonly losMaster: LosMasterService,
     private readonly losRejection: LosRejectionService,
     private readonly losDisbursement: LosDisbursementService,
+    private readonly losManualDisbursalExport: LosManualDisbursalExportService,
     private readonly losLoan: LosLoanService,
     private readonly losLoanRepaymentSync: LosLoanRepaymentSyncService,
     private readonly losBureauReport: LosBureauReportService,
@@ -621,6 +624,21 @@ export class LosDataController {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     await this.losApplication.exportApplicationsWorkbook(query, res);
+  }
+
+  @Post('applications/manual-disbursal-export')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(LosDenyAgentGuard)
+  @ApiOperation({
+    summary: 'Download selected DISBURSAL_FAILED applications as an IDFC FIRST Bank bulk payment (BLKPAY) workbook',
+    description:
+      'Builds the BLKPAY_YYYYMMDD_<n>.xlsx upload for manual NEFT payouts: bank-verified beneficiary name, account, IFSC, today\'s date, and the net disbursal amount the Disburse action would send today. Rejects the whole request if any application is not DISBURSAL_FAILED, already has a loan account, or is missing bank/amount details.',
+  })
+  async applicationsManualDisbursalExport(
+    @Body() body: ManualDisbursalExportDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    await this.losManualDisbursalExport.streamManualDisbursalWorkbook(body.applicationUuids, res);
   }
 
   @Get('loans')

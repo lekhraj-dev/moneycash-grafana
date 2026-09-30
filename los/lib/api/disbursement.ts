@@ -1,4 +1,11 @@
-import { authorizedLosRequest } from './_shared';
+import {
+  authorizedLosRequest,
+  fetchWithTimeout,
+  isFetchTimeoutError,
+  resolveLosClientApiUrl,
+  saveWorkbookResponse,
+  WORKBOOK_DOWNLOAD_TIMEOUT_MS,
+} from './_shared';
 
 export type ApproveApplicationResult = {
   success: true;
@@ -100,4 +107,26 @@ export async function checkDisbursementStatus(
     'Failed to check disbursal status.',
     90_000,
   );
+}
+
+/** Downloads the IDFC BLKPAY workbook for manually paying out the given DISBURSAL_FAILED applications. */
+export async function downloadManualDisbursalWorkbook(token: string, applicationUuids: string[]): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(
+      resolveLosClientApiUrl('/applications/manual-disbursal-export'),
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ applicationUuids }),
+      },
+      WORKBOOK_DOWNLOAD_TIMEOUT_MS,
+    );
+  } catch (err) {
+    if (isFetchTimeoutError(err)) {
+      throw new Error('Manual disbursal download timed out. Try again with fewer applications.');
+    }
+    throw err;
+  }
+  await saveWorkbookResponse(response, 'Failed to download the manual disbursal file.', 'BLKPAY.xlsx');
 }

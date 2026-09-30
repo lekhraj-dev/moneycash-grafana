@@ -29,6 +29,7 @@ import { LosTeamController } from './los-team.controller';
 import { LosTeamService } from './los-team.service';
 import { LosRejectionService } from './services/los-rejection.service';
 import { LosDisbursementService } from './services/los-disbursement.service';
+import { LosManualDisbursalExportService } from './services/los-manual-disbursal-export.service';
 import { LosLoanService } from './services/los-loan.service';
 import { LosLoanRepaymentSyncService } from './services/los-loan-repayment-sync.service';
 import { LosBureauReportService } from './services/los-bureau-report.service';
@@ -75,6 +76,7 @@ import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
     LosNegativeListService,
     LosRejectionService,
     LosDisbursementService,
+    LosManualDisbursalExportService,
     LosLoanService,
     LosLoanRepaymentSyncService,
     LosBureauReportService,
