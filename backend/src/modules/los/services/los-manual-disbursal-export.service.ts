@@ -15,6 +15,10 @@ const TRANSACTION_TYPE = 'NEFT';
 const CURRENCY = 'INR';
 const REMARKS = 'Loan Disbursement';
 const FILE_SEQUENCE_TTL_SEC = 3 * 24 * 60 * 60;
+const MANUAL_DISBURSAL_STATUSES: ReadonlySet<string> = new Set([
+  APPLICATION_STATUS.APPROVED,
+  APPLICATION_STATUS.DISBURSAL_FAILED,
+]);
 
 /** Row 1 of the IDFC FIRST Bank bulk payment (BLKPAY) template. */
 const BLKPAY_HEADERS: readonly string[] = [
@@ -77,13 +81,13 @@ export class LosManualDisbursalExportService {
   ) {}
 
   /**
-   * Streams an IDFC BLKPAY workbook for manually paying out DISBURSAL_FAILED applications.
+   * Streams an IDFC BLKPAY workbook for manually paying out APPROVED / DISBURSAL_FAILED applications.
    * Validates every application before any bytes are written, so a bad selection gets a clean 4xx.
    */
   async streamManualDisbursalWorkbook(applicationUuids: string[], res: Response): Promise<void> {
     const uuids = [...new Set(applicationUuids.map((uuid) => uuid.trim()).filter(Boolean))];
     if (uuids.length === 0) {
-      throw new BadRequestException('Select at least one disbursal-failed application.');
+      throw new BadRequestException('Select at least one approved or disbursal-failed application.');
     }
 
     const applications = await this.prisma.client.application.findMany({
@@ -122,11 +126,11 @@ export class LosManualDisbursalExportService {
     }
 
     const ineligible = applications.filter(
-      (app) => app.applicationStatus.name !== APPLICATION_STATUS.DISBURSAL_FAILED || app.loanAccount,
+      (app) => !MANUAL_DISBURSAL_STATUSES.has(app.applicationStatus.name) || app.loanAccount,
     );
     if (ineligible.length > 0) {
       throw new BadRequestException(
-        `Only disbursal-failed applications without a loan account can be downloaded for manual disbursal: ${ineligible
+        `Only approved or disbursal-failed applications without a loan account can be downloaded for manual disbursal: ${ineligible
           .map((app) => app.applicationNumber)
           .join(', ')}`,
       );

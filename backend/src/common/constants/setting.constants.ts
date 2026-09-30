@@ -170,4 +170,10 @@ export const SettingKey = {
         description:
             'Minimum online partial repayment amount in INR. If outstanding is below this, the customer must pay the remaining balance in full.',
     },
+    DISBURSEMENT_PAYMENT_MODE: {
+        key: 'DISBURSEMENT_PAYMENT_MODE',
+        default: 'IMPS',
+        description:
+            'Easebuzz payout mode for LOS loan disbursement: IMPS or NEFT. Read on every Disburse click, so a change applies to the next payout.',
+    },
 } as const;

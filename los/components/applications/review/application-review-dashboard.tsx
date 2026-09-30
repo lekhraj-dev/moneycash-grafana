@@ -221,8 +221,8 @@ export function ApplicationReviewDashboard({
     if (!authToken || disburseBusy) return;
     const confirmed = window.confirm(
       statusCode === 'DISBURSAL_FAILED'
-        ? `Retry disbursement for ${row.applicationNumber}?\n\nThis sends a new IMPS payout. The loan is marked disbursed only when Easebuzz reports Success.`
-        : `Disburse loan for ${row.applicationNumber}?\n\nThis sends one IMPS payout. The loan is created and marked DISBURSED only when Easebuzz reports Success. Until then the application stays Disbursal in process.`,
+        ? `Retry disbursement for ${row.applicationNumber}?\n\nThis sends a new payout (IMPS or NEFT, per the DISBURSEMENT_PAYMENT_MODE setting). The loan is marked disbursed only when Easebuzz reports Success.`
+        : `Disburse loan for ${row.applicationNumber}?\n\nThis sends one payout (IMPS or NEFT, per the DISBURSEMENT_PAYMENT_MODE setting). The loan is created and marked DISBURSED only when Easebuzz reports Success. Until then the application stays Disbursal in process.`,
     );
     if (!confirmed) return;
     setDisburseBusy(true);

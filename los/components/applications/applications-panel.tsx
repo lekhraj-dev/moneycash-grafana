@@ -21,8 +21,9 @@ import {
   type DisbursalStatusCheckOutcome,
   type LosApplication,
 } from '@/lib/api';
+import { canBulkManageDisbursals } from '@/lib/access';
 import { formatCibilScoreLabel, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
-import { getLosToken as getToken } from '@/lib/auth';
+import { getLosStoredUser, getLosToken as getToken } from '@/lib/auth';
 import { APPLICATION_JOURNEY_STAGE_FILTER_OPTIONS } from '@/lib/constants/application-journey-stages';
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
 import { resolveApplicationStageLabel } from '@/lib/customer-journey';
@@ -230,7 +231,7 @@ function RejectionReasonCell({ app }: { app: LosApplication }) {
 }
 
 const BULK_DISBURSAL_CHECK_CONCURRENCY = 3;
-const DISBURSAL_FAILED_STATUS = 'DISBURSAL_FAILED';
+const MANUAL_DISBURSAL_STATUSES: ReadonlySet<string> = new Set(['APPROVED', 'DISBURSAL_FAILED']);
 
 const DISBURSAL_CHECK_OUTCOME_LABELS: Record<DisbursalStatusCheckOutcome, string> = {
   disbursed: 'disbursed',
@@ -270,6 +271,12 @@ export function ApplicationsPanel() {
   const [manualDisbursalDownloading, setManualDisbursalDownloading] = useState(false);
   const { filteredCount, filtersActive, activeColumnFilters, onFilteredItemsChange } = useDataTableFilterState();
   const canMarkTesting = useCanMarkInternalTesting();
+  const [canManageDisbursals, setCanManageDisbursals] = useState(false);
+
+  useEffect(() => {
+    const user = getLosStoredUser();
+    setCanManageDisbursals(canBulkManageDisbursals(user?.roleName ?? user?.role, user?.hierarchyLevel));
+  }, []);
 
   const loadApplications = useCallback(async () => {
     setLoading(true);
@@ -302,8 +309,8 @@ export function ApplicationsPanel() {
     [applications, selectedUuids],
   );
 
-  const selectedDisbursalFailed = useMemo(
-    () => selectedApplications.filter((row) => row.statusCode === DISBURSAL_FAILED_STATUS),
+  const selectedManualDisbursal = useMemo(
+    () => selectedApplications.filter((row) => MANUAL_DISBURSAL_STATUSES.has(row.statusCode)),
     [selectedApplications],
   );
 
@@ -313,16 +320,16 @@ export function ApplicationsPanel() {
       setFetchError('Session expired — please log in again.');
       return;
     }
-    if (selectedDisbursalFailed.length === 0) return;
+    if (selectedManualDisbursal.length === 0) return;
     setManualDisbursalDownloading(true);
     try {
-      await downloadManualDisbursalWorkbook(token, selectedDisbursalFailed.map((row) => row.uuid));
+      await downloadManualDisbursalWorkbook(token, selectedManualDisbursal.map((row) => row.uuid));
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Failed to download the manual disbursal file.');
     } finally {
       setManualDisbursalDownloading(false);
     }
-  }, [selectedDisbursalFailed]);
+  }, [selectedManualDisbursal]);
 
   const checkSelectedDisbursalStatus = useCallback(async () => {
     const token = getToken();
@@ -631,8 +638,8 @@ export function ApplicationsPanel() {
         items={applications}
         columns={columns}
         getRowKey={(app) => app.uuid}
-        selectedKeys={selectedUuids}
-        onSelectedKeysChange={setSelectedUuids}
+        selectedKeys={canManageDisbursals ? selectedUuids : undefined}
+        onSelectedKeysChange={canManageDisbursals ? setSelectedUuids : undefined}
         entityLabel="applications"
         loading={loading}
         error={fetchError}
@@ -650,7 +657,7 @@ export function ApplicationsPanel() {
         onFilteredItemsChange={onFilteredItemsChange}
         toolbarActions={
           <div className="flex items-center gap-2">
-            {selectedUuids.size > 0 ? (
+            {canManageDisbursals && selectedUuids.size > 0 ? (
               <span className="whitespace-nowrap text-[0.78rem] font-semibold text-brand-muted">
                 {selectedUuids.size} selected
                 <button
@@ -663,38 +670,42 @@ export function ApplicationsPanel() {
                 </button>
               </span>
             ) : null}
-            <button
-              type="button"
-              onClick={() => void checkSelectedDisbursalStatus()}
-              disabled={bulkProgress != null || selectedApplications.length === 0}
-              title={
-                selectedApplications.length === 0
-                  ? 'Select applications to check their Easebuzz disbursal status'
-                  : `Check Easebuzz disbursal status for ${selectedApplications.length} selected ${selectedApplications.length === 1 ? 'application' : 'applications'}`
-              }
-              className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(20,150,243,0.35)] bg-[rgba(20,150,243,0.08)] px-3 text-[0.8rem] font-bold text-brand-blue transition-colors hover:bg-[rgba(20,150,243,0.14)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[rgba(20,150,243,0.08)]"
-            >
-              {bulkProgress
-                ? `Checking ${bulkProgress.done}/${bulkProgress.total}…`
-                : `Check disbursal status${selectedApplications.length > 0 ? ` (${selectedApplications.length})` : ''}`}
-            </button>
-            <button
-              type="button"
-              onClick={() => void downloadManualDisbursal()}
-              disabled={manualDisbursalDownloading || bulkProgress != null || selectedDisbursalFailed.length === 0}
-              title={
-                selectedDisbursalFailed.length === 0
-                  ? 'Select Disbursal failed applications to download the IDFC bulk payment (BLKPAY) file'
-                  : selectedDisbursalFailed.length < selectedApplications.length
-                    ? `Download the IDFC bulk payment file for ${selectedDisbursalFailed.length} Disbursal failed ${selectedDisbursalFailed.length === 1 ? 'application' : 'applications'}; ${selectedApplications.length - selectedDisbursalFailed.length} other selected will be skipped`
-                    : `Download the IDFC bulk payment file for ${selectedDisbursalFailed.length} Disbursal failed ${selectedDisbursalFailed.length === 1 ? 'application' : 'applications'}`
-              }
-              className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(239,68,68,0.35)] bg-[rgba(239,68,68,0.06)] px-3 text-[0.8rem] font-bold text-[#dc2626] transition-colors hover:bg-[rgba(239,68,68,0.12)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[rgba(239,68,68,0.06)]"
-            >
-              {manualDisbursalDownloading
-                ? 'Downloading…'
-                : `Download for manual disbursal${selectedDisbursalFailed.length > 0 ? ` (${selectedDisbursalFailed.length})` : ''}`}
-            </button>
+            {canManageDisbursals ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void checkSelectedDisbursalStatus()}
+                  disabled={bulkProgress != null || selectedApplications.length === 0}
+                  title={
+                    selectedApplications.length === 0
+                      ? 'Select applications to check their Easebuzz disbursal status'
+                      : `Check Easebuzz disbursal status for ${selectedApplications.length} selected ${selectedApplications.length === 1 ? 'application' : 'applications'}`
+                  }
+                  className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(20,150,243,0.35)] bg-[rgba(20,150,243,0.08)] px-3 text-[0.8rem] font-bold text-brand-blue transition-colors hover:bg-[rgba(20,150,243,0.14)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[rgba(20,150,243,0.08)]"
+                >
+                  {bulkProgress
+                    ? `Checking ${bulkProgress.done}/${bulkProgress.total}…`
+                    : `Check disbursal status${selectedApplications.length > 0 ? ` (${selectedApplications.length})` : ''}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void downloadManualDisbursal()}
+                  disabled={manualDisbursalDownloading || bulkProgress != null || selectedManualDisbursal.length === 0}
+                  title={
+                    selectedManualDisbursal.length === 0
+                      ? 'Select Approved or Disbursal failed applications to download the IDFC bulk payment (BLKPAY) file'
+                      : selectedManualDisbursal.length < selectedApplications.length
+                        ? `Download the IDFC bulk payment file for ${selectedManualDisbursal.length} Approved / Disbursal failed ${selectedManualDisbursal.length === 1 ? 'application' : 'applications'}; ${selectedApplications.length - selectedManualDisbursal.length} other selected will be skipped`
+                        : `Download the IDFC bulk payment file for ${selectedManualDisbursal.length} Approved / Disbursal failed ${selectedManualDisbursal.length === 1 ? 'application' : 'applications'}`
+                  }
+                  className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(239,68,68,0.35)] bg-[rgba(239,68,68,0.06)] px-3 text-[0.8rem] font-bold text-[#dc2626] transition-colors hover:bg-[rgba(239,68,68,0.12)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[rgba(239,68,68,0.06)]"
+                >
+                  {manualDisbursalDownloading
+                    ? 'Downloading…'
+                    : `Download for manual disbursal${selectedManualDisbursal.length > 0 ? ` (${selectedManualDisbursal.length})` : ''}`}
+                </button>
+              </>
+            ) : null}
             <DownloadDumpButton
               filtersActive={filtersActive}
               loading={loading}

@@ -109,7 +109,7 @@ export async function checkDisbursementStatus(
   );
 }
 
-/** Downloads the IDFC BLKPAY workbook for manually paying out the given DISBURSAL_FAILED applications. */
+/** Downloads the IDFC BLKPAY workbook for manually paying out the given APPROVED / DISBURSAL_FAILED applications. */
 export async function downloadManualDisbursalWorkbook(token: string, applicationUuids: string[]): Promise<void> {
   let response: Response;
   try {

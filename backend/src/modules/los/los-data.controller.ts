@@ -628,11 +628,11 @@ export class LosDataController {
 
   @Post('applications/manual-disbursal-export')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(LosDenyAgentGuard)
+  @UseGuards(LosAdminGuard)
   @ApiOperation({
-    summary: 'Download selected DISBURSAL_FAILED applications as an IDFC FIRST Bank bulk payment (BLKPAY) workbook',
+    summary: 'Download selected APPROVED / DISBURSAL_FAILED applications as an IDFC FIRST Bank bulk payment (BLKPAY) workbook',
     description:
-      'Builds the BLKPAY_YYYYMMDD_<n>.xlsx upload for manual NEFT payouts: bank-verified beneficiary name, account, IFSC, today\'s date, and the net disbursal amount the Disburse action would send today. Rejects the whole request if any application is not DISBURSAL_FAILED, already has a loan account, or is missing bank/amount details.',
+      'Admin role only. Builds the BLKPAY_YYYYMMDD_<n>.xlsx upload for manual NEFT payouts: bank-verified beneficiary name, account, IFSC, today\'s date, and the net disbursal amount the Disburse action would send today. Rejects the whole request if any application is not APPROVED or DISBURSAL_FAILED, already has a loan account, or is missing bank/amount details.',
   })
   async applicationsManualDisbursalExport(
     @Body() body: ManualDisbursalExportDto,
@@ -781,7 +781,7 @@ export class LosDataController {
   @UseGuards(LosDenyAgentGuard)
   @ApiOperation({
     summary:
-      'Disburse an APPROVED application: one Easebuzz IMPS payout. Loan is created and status becomes DISBURSED only when Easebuzz reports Success. Accepted, In Process, Pending, and Unapproved become DISBURSAL_INPROCESS.',
+      'Disburse an APPROVED application: one Easebuzz payout in the DISBURSEMENT_PAYMENT_MODE setting (IMPS or NEFT; falls back to EASEBUZZ_WIRE_PAYMENT_MODE). Loan is created and status becomes DISBURSED only when Easebuzz reports Success. Accepted, In Process, Pending, and Unapproved become DISBURSAL_INPROCESS.',
   })
   disburseApplication(@Param('applicationUuid') applicationUuid: string) {
     return this.losDisbursement.disburseApplication(applicationUuid);

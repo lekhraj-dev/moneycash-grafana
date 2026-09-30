@@ -27,6 +27,8 @@ export type EasebuzzQuickTransferInput = {
   phone: string;
   narration: string;
   leadId: bigint | null;
+  /** Overrides `EASEBUZZ_WIRE_PAYMENT_MODE` (e.g. from the `DISBURSEMENT_PAYMENT_MODE` setting). */
+  paymentMode?: string | null;
   udf1?: string;
   udf2?: string;
   udf3?: string;
@@ -901,6 +903,7 @@ export class EasebuzzWireService {
     const accountNumber = input.accountNumber.replace(/\s+/g, '');
     const ifscCode = input.ifscCode.trim().toUpperCase();
     const uniqueRequestNumber = input.uniqueRequestNumber.trim().slice(0, 64);
+    const paymentMode = input.paymentMode?.trim().toUpperCase() || cfg.paymentMode;
 
     // Easebuzz quick-transfer body (no virtual_account_number) — amount sent as number with 2dp.
     const body: Record<string, unknown> = {
@@ -910,7 +913,7 @@ export class EasebuzzWireService {
       account_number: accountNumber,
       ifsc: ifscCode,
       unique_request_number: uniqueRequestNumber,
-      payment_mode: cfg.paymentMode,
+      payment_mode: paymentMode,
       amount: Number(amountStr),
       email: input.email.trim().slice(0, 120),
       phone: input.phone.replace(/\D/g, '').slice(-10),
@@ -934,7 +937,7 @@ export class EasebuzzWireService {
     };
 
     this.logger.log(
-      `[easebuzz] Initiating transfer unique=${uniqueRequestNumber} amount=${amountStr} mode=${cfg.paymentMode}`,
+      `[easebuzz] Initiating transfer unique=${uniqueRequestNumber} amount=${amountStr} mode=${paymentMode}`,
     );
 
     const result = await this.vendorApi.request<unknown, Record<string, unknown>>({

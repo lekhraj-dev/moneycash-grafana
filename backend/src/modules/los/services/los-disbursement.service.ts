@@ -37,6 +37,7 @@ import { EmailService } from '../../../common/email/email.service';
 import { KycCompletionService } from '../../../common/kyc/kyc-completion.service';
 import { KycFilesService } from '../../../common/kyc/kyc-files.service';
 import { isCustomerJourneyComplete } from '../../../common/loan/customer-journey-complete.util';
+import { loadDisbursementPaymentMode } from '../../../common/loan/disbursement-payment-mode.util';
 import { resolveLoanAccountNumberAtDisbursement } from '../../../common/loan/loan-account-number.util';
 import { computeFeeAmountsFromLoanDetail } from '../../../common/loan/loan-disbursement-view.util';
 import { computeTenureDays, decimalToNumber, istCalendarDateUtc } from '../../../common/loan/loan-calculation.util';
@@ -589,11 +590,13 @@ export class LosDisbursementService {
       await this.clearPendingUrn(input.applicationUuid);
     }
 
+    const paymentMode = await loadDisbursementPaymentMode(this.prisma.client);
     const uniqueRequestNumber = buildDisbursementUniqueRequestNumber(input.applicationNumber);
     await this.rememberPendingUrn(input.applicationUuid, uniqueRequestNumber);
     this.logger.log(
       `[disburse] Easebuzz transfer app=${input.applicationUuid} unique=${uniqueRequestNumber} ` +
-        `amount=${input.amountInr.toFixed(2)} account=${maskAccount(input.accountNumber)}`,
+        `amount=${input.amountInr.toFixed(2)} account=${maskAccount(input.accountNumber)} ` +
+        `mode=${paymentMode ?? 'env default'}`,
     );
 
     try {
@@ -607,6 +610,7 @@ export class LosDisbursementService {
         phone: input.phone,
         narration: 'loan disbursed',
         leadId: input.leadId,
+        paymentMode,
         udf1: input.applicationNumber.slice(0, 50),
         udf2: input.applicationUuid.slice(0, 50),
         udf3: String(input.customerId),
