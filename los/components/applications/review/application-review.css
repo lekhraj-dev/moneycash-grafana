@@ -1494,6 +1494,18 @@
   display: inline-flex;
 }
 
+.app-review .step .stime {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-review .step.fail .stime {
+  color: #b45454;
+}
+
 .app-review .chip {
   font-size: 10px;
   font-weight: 600;

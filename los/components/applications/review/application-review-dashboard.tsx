@@ -19,6 +19,7 @@ import { RestartRejectedJourneyButton } from '@/components/shared/restart-reject
 import { canRejectApplicationStatus, RejectRecordModal } from '@/components/shared/reject-record-modal';
 import { canDecideLosApplication } from '@/lib/access';
 import { buildReviewFlags, hasAadhaarKycMismatch } from '@/lib/application-review-flags';
+import { formatReviewDateTime } from '@/lib/application-review-format';
 import { isApplicationRecordRejected } from '@/lib/application-workspace-status';
 import { buildApplicationJourney, isLosAadhaarKycComplete, journeyProgressPercent } from '@/lib/customer-journey';
 import { extractCibilPan } from '@/lib/kyc-field-match';
@@ -453,6 +454,7 @@ export function ApplicationReviewDashboard({
                     </div>
                     <div>
                       <div className="stt">{step.label}</div>
+                      {step.at ? <div className="stime">{formatReviewDateTime(step.at)}</div> : null}
                       {step.detail ? (
                         <div className="ssub">
                           <span

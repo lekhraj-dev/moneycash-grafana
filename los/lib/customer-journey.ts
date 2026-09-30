@@ -14,6 +14,8 @@ export type JourneyStep = {
   label: string;
   state: JourneyStepState;
   detail?: string;
+  /** ISO timestamp of when the step completed or failed. */
+  at?: string | null;
 };
 
 const PAN_VERIFIED = { NOT_CHECKED: 0, VERIFIED: 1, NOT_VERIFIED: 2 } as const;
@@ -27,9 +29,10 @@ function step(
   done: boolean,
   failed: boolean,
   detail?: string,
+  at?: string | null,
 ): JourneyStep {
-  if (failed) return { id, label, state: 'failed', detail };
-  if (done) return { id, label, state: 'done', detail };
+  if (failed) return { id, label, state: 'failed', detail, at: at ?? null };
+  if (done) return { id, label, state: 'done', detail, at: at ?? null };
   return { id, label, state: 'pending', detail };
 }
 
@@ -255,9 +258,30 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
     refs: refsDone ? `${row.referencesCount} saved` : undefined,
     esign: letterAccepted ? 'Verified' : undefined,
   };
+  const bankAttempts = row.bankAccountAttempts ?? [];
+  const atById: Record<(typeof APPLICATION_JOURNEY_STAGES)[number]['id'], string | null | undefined> = {
+    profile: row.lead.profileSavedAt,
+    credit: row.lead.bureauFetchedAt ?? row.bureauReport?.fetchedAt ?? row.lead.panVerifiedAt,
+    // The application row is created when the offer is generated; loan selection has no own timestamp.
+    loan: row.createdAt,
+    email: row.emailVerifiedAt,
+    letter: row.loanDocuments.reviewedAt ?? row.loanDocuments.acceptedAt,
+    digilockerKyc: row.aadhaarKycCompletedAt,
+    livenessKyc: row.livenessCheckedAt ?? row.livenessSummary?.checkedAt ?? row.kycCompletedAt,
+    bank: bankAttempts.find((attempt) => attempt.status)?.createdAt ?? bankAttempts[0]?.createdAt,
+    refs: row.referencesSavedAt,
+    esign: row.loanDocuments.acceptedAt,
+  };
 
   const steps: JourneyStep[] = APPLICATION_JOURNEY_STAGES.map((stage) =>
-    step(stage.id, stage.label, doneById[stage.id], failedById[stage.id], detailById[stage.id]),
+    step(
+      stage.id,
+      stage.label,
+      doneById[stage.id],
+      failedById[stage.id],
+      detailById[stage.id],
+      atById[stage.id],
+    ),
   );
 
   if (rejected || kycFailed || pennyFailed) {
@@ -268,7 +292,9 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
         : leadRejected
           ? 'Lead rejected'
           : 'Application rejected';
-    steps.push(step('outcome', label, false, true, rejectionDetail));
+    steps.push(
+      step('outcome', label, false, true, rejectionDetail, leadRejected ? row.lead.updatedAt : row.updatedAt),
+    );
     return steps;
   }
 

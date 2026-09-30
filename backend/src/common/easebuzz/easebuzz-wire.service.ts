@@ -1014,7 +1014,7 @@ export class EasebuzzWireService {
     uniqueRequestNumber: string,
     leadId?: bigint | null,
   ): Promise<AdoptExistingQuickTransferResult> {
-    const existing = await this.retrieveQuickTransfer(uniqueRequestNumber, { leadId });
+    const existing = await this.retrieveTransferStatus(uniqueRequestNumber, { leadId });
     const existingParsed = parseEasebuzzQuickTransferRetrieve(existing.rawBody);
     if (existingParsed.accepted) {
       this.logger.log(
@@ -1050,72 +1050,8 @@ export class EasebuzzWireService {
   }
 
   /**
-   * Live Wire retrieve — GET /api/v1/transfers/?unique_request_number=
-   * Hash = SHA-512(key|unique_request_number|salt). Does not initiate a payout.
-   */
-  async retrieveQuickTransfer(
-    uniqueRequestNumber: string,
-    options?: { leadId?: bigint | null },
-  ): Promise<EasebuzzQuickTransferRetrieveResult> {
-    const cfg = this.assertTransferConfiguredOrThrow();
-    const urn = uniqueRequestNumber.trim().slice(0, 64);
-    if (!urn) {
-      return {
-        httpOk: false,
-        httpStatus: null,
-        retrieveUrl: cfg.retrieveUrl,
-        uniqueRequestNumber: '',
-        status: null,
-        utr: null,
-        failureReason: null,
-        message: 'unique_request_number is required.',
-        rawBody: null,
-      };
-    }
-
-    const retrieveUrl = `${cfg.retrieveUrl.replace(/\/?$/, '/')}?unique_request_number=${encodeURIComponent(urn)}`;
-    const authorization = createHash('sha512').update(`${cfg.key}|${urn}|${cfg.salt}`, 'utf8').digest('hex');
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      Authorization: authorization,
-      [cfg.key]: '',
-    };
-
-    const result = await this.vendorApi.request<unknown, Record<string, unknown>>({
-      providerName: 'Easebuzz',
-      serviceName: 'quick-transfer-retrieve',
-      method: 'GET',
-      absoluteUrl: retrieveUrl,
-      headers,
-      // GET is sent without a body; this is stored on vendor_api_log.request_payload.
-      body: {
-        key: cfg.key,
-        unique_request_number: urn,
-      },
-      leadId: options?.leadId ?? null,
-      timeoutMs: cfg.timeoutMs,
-      plainAuditHeaderNames: ['Authorization', cfg.key],
-    });
-
-    const parsed = parseEasebuzzQuickTransferRetrieve(result.body);
-    const httpOk = result.ok && result.httpStatus != null && result.httpStatus >= 200 && result.httpStatus < 300;
-
-    return {
-      httpOk,
-      httpStatus: result.httpStatus,
-      retrieveUrl,
-      uniqueRequestNumber: urn,
-      status: parsed.vendorStatus,
-      utr: parsed.transferId,
-      failureReason: parsed.accepted ? null : parsed.message,
-      message: httpOk ? parsed.message : result.error?.message ?? parsed.message ?? 'Transfer retrieve failed.',
-      rawBody: result.body,
-    };
-  }
-
-  /**
    * Live status for one payout.
-   * GET /api/v1/transfers/{unique_request_number}/
+   * GET /api/v1/transfers/{unique_request_number}/?key={key}
    * Authorization = SHA-512(key|unique_request_number|salt), plus WIRE-API-KEY.
    */
   async retrieveTransferStatus(
@@ -1138,13 +1074,14 @@ export class EasebuzzWireService {
       };
     }
 
-    const retrieveUrl = `${cfg.retrieveUrl.replace(/\/+$/, '')}/${encodeURIComponent(urn)}/`;
+    const retrieveUrl =
+      `${cfg.retrieveUrl.replace(/\/+$/, '')}/${encodeURIComponent(urn)}/` +
+      `?key=${encodeURIComponent(cfg.key)}`;
     const authorization = createHash('sha512').update(`${cfg.key}|${urn}|${cfg.salt}`, 'utf8').digest('hex');
     const headers: Record<string, string> = {
       Accept: 'application/json',
       Authorization: authorization,
       'WIRE-API-KEY': cfg.key,
-      [cfg.key]: '',
     };
 
     const result = await this.vendorApi.request<unknown, Record<string, unknown>>({
@@ -1159,7 +1096,7 @@ export class EasebuzzWireService {
       },
       leadId: options?.leadId ?? null,
       timeoutMs: cfg.timeoutMs,
-      plainAuditHeaderNames: ['Authorization', 'WIRE-API-KEY', cfg.key],
+      plainAuditHeaderNames: ['Authorization', 'WIRE-API-KEY'],
     });
 
     const parsed = parseEasebuzzQuickTransferRetrieve(result.body);
