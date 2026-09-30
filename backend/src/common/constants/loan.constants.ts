@@ -6,6 +6,9 @@ export const LOAN_STATUS = {
   WRITTEN_OFF: 'WRITTEN_OFF',
 } as const;
 
+/** Fully repaid loans: CLOSED, or SETTLED (paid in full after a charge waiver). Written-off does not count. */
+export const REPAID_LOAN_STATUS_NAMES = [LOAN_STATUS.CLOSED, LOAN_STATUS.SETTLED];
+
 export type LoanStatusName = (typeof LOAN_STATUS)[keyof typeof LOAN_STATUS];
 
 export function isClosedLoanStatus(name: string | null | undefined): boolean {

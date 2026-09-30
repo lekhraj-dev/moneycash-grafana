@@ -1,7 +1,7 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
-import { LOAN_STATUS } from '../../../../common/constants/loan.constants';
+import { REPAID_LOAN_STATUS_NAMES } from '../../../../common/constants/loan.constants';
 import { generateLeadNumber } from '../../../../common/loan/application-number.util';
 import { resolveCustomerTypeForNewLead } from '../../../../common/loan/customer-recurring-status.util';
 import { PrismaService } from '../../../../prisma/prisma.service';
@@ -179,7 +179,7 @@ export class LeadRepository {
 
   /**
    * Prior lead_detail for a recurring customer only: a loan was disbursed and
-   * repaid successfully (CLOSED). Written-off, rejected, or unfinished apps do not count.
+   * repaid successfully (CLOSED or SETTLED). Written-off, rejected, or unfinished apps do not count.
    */
   async findLatestPriorLeadDetailForCustomer(customerId: bigint, excludeLeadId: bigint, tx?: DbClient) {
     const include = {
@@ -192,7 +192,7 @@ export class LeadRepository {
       where: {
         customerId,
         closedAt: { not: null },
-        loanStatus: { name: LOAN_STATUS.CLOSED, isActive: true },
+        loanStatus: { name: { in: REPAID_LOAN_STATUS_NAMES }, isActive: true },
         application: { leadId: { not: excludeLeadId } },
       },
       orderBy: { closedAt: 'desc' },
