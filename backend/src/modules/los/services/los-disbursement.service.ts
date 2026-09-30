@@ -6,6 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import {
   APPLICATION_STATUS,
@@ -28,6 +29,7 @@ import {
   isEasebuzzDuplicateUniqueRequestNumber,
   mapEasebuzzTransferLog,
   parseEasebuzzQuickTransferInitiate,
+  uniqueRequestNumberFromGatewayJson,
   uniqueRequestNumberFromVendorPayload,
   type EasebuzzDisbursementPhase,
 } from '../../../common/easebuzz/easebuzz-transfer-log.util';
@@ -68,6 +70,25 @@ function disbursalStatusNote(vendorStatus: string | null, message: string | null
 function disbursalFailureMessage(gatewayTransferJson: unknown, vendorStatus: string | null): string | null {
   const logged = mapEasebuzzTransferLog(gatewayTransferJson);
   return logged?.failureReason ?? (vendorStatus ? `Easebuzz status: ${vendorStatus}` : null);
+}
+
+export type DisbursalStatusCheckOutcome =
+  | 'disbursed'
+  | 'failed'
+  | 'in_process'
+  | 'status_unavailable'
+  | 'already_disbursed'
+  | 'no_transfer';
+
+/**
+ * URNs are `{applicationNumber}{timestamp}` (legacy: `MCASH{applicationNumber}`); vendor-log
+ * lookups are per lead, so reject other applications' payouts.
+ */
+function urnBelongsToApplication(urn: string, applicationNumber: string): boolean {
+  const compact = applicationNumber.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (!compact) return false;
+  const upper = urn.toUpperCase();
+  return upper.startsWith(compact) || upper.startsWith(`MCASH${compact}`);
 }
 
 @Injectable()
@@ -787,8 +808,10 @@ export class LosDisbursementService {
   }
 
   /**
-   * Poll Easebuzz for an in-process payout. Success creates the loan and sends
-   * the final sanction letter. Terminal bank statuses become DISBURSAL_FAILED.
+   * Poll Easebuzz for the application's payout, whatever its status. Without a loan:
+   * Success creates the loan and sends the final sanction letter, in-flight becomes
+   * DISBURSAL_INPROCESS, and terminal bank statuses become DISBURSAL_FAILED. With a
+   * loan, see {@link checkDisbursedLoanTransfer}.
    */
   async checkDisbursementStatus(applicationUuid: string) {
     const lockKey = `los:disburse:${applicationUuid}`;
@@ -851,31 +874,33 @@ export class LosDisbursementService {
     const application = await this.loadApplicationForDecision(applicationUuid);
     const statusName = application.applicationStatus.name;
 
-    if (statusName === APPLICATION_STATUS.DISBURSED) {
+    if (statusName === APPLICATION_STATUS.DISBURSED || application.loanAccount) {
+      return this.checkDisbursedLoanTransfer(application);
+    }
+
+    const resolvedUrn = await this.resolveInProcessUrn(application);
+    const uniqueRequestNumber =
+      resolvedUrn &&
+      (statusName === APPLICATION_STATUS.DISBURSAL_INPROCESS ||
+        urnBelongsToApplication(resolvedUrn, application.applicationNumber))
+        ? resolvedUrn
+        : null;
+    if (!uniqueRequestNumber) {
+      if (statusName === APPLICATION_STATUS.DISBURSAL_INPROCESS) {
+        throw new UnprocessableEntityException(
+          'No Easebuzz request number is stored for this disbursal. Cannot check status.',
+        );
+      }
       return {
         success: true as const,
         applicationUuid,
-        statusCode: APPLICATION_STATUS.DISBURSED,
-        message: null,
+        statusCode: statusName,
+        outcome: 'no_transfer' as DisbursalStatusCheckOutcome,
+        message: 'No Easebuzz disbursal transfer found for this application.',
         loan: null,
         paymentGateway: 'easebuzz' as const,
         transfer: null,
       };
-    }
-    if (statusName !== APPLICATION_STATUS.DISBURSAL_INPROCESS) {
-      throw new BadRequestException(
-        'Disbursal status can be checked only while the application is disbursal in process.',
-      );
-    }
-    if (application.loanAccount) {
-      throw new ConflictException('A loan account already exists for this application.');
-    }
-
-    const uniqueRequestNumber = await this.resolveInProcessUrn(application);
-    if (!uniqueRequestNumber) {
-      throw new UnprocessableEntityException(
-        'No Easebuzz request number is stored for this disbursal. Cannot check status.',
-      );
     }
 
     const retrieved = await this.easebuzzWire.retrieveTransferStatus(uniqueRequestNumber, {
@@ -885,10 +910,22 @@ export class LosDisbursementService {
     const phase = classifyEasebuzzDisbursementStatus(vendorStatus);
     const gatewayTransferJson = buildGatewayTransferJsonForPersist(retrieved.rawBody);
     const transferUtr = retrieved.utr?.slice(0, 50) ?? null;
+    const transfer = { uniqueRequestNumber, utr: transferUtr, vendorStatus };
 
     if (!retrieved.httpOk || phase === 'unknown' || phase === 'in_process') {
       const note = disbursalStatusNote(vendorStatus, retrieved.message);
-      if (note) {
+      const bankInProcess = retrieved.httpOk && phase === 'in_process';
+      let statusCode: string = statusName;
+      if (bankInProcess && statusName !== APPLICATION_STATUS.DISBURSAL_INPROCESS) {
+        await this.markDisbursalPhase({
+          applicationId: application.id,
+          statusName: APPLICATION_STATUS.DISBURSAL_INPROCESS,
+          note,
+          uniqueRequestNumber,
+        });
+        await this.rememberPendingUrn(applicationUuid, uniqueRequestNumber);
+        statusCode = APPLICATION_STATUS.DISBURSAL_INPROCESS;
+      } else if (note && statusName === APPLICATION_STATUS.DISBURSAL_INPROCESS) {
         await this.prisma.client.application.update({
           where: { id: application.id },
           data: { applicationStatusNote: note },
@@ -897,17 +934,14 @@ export class LosDisbursementService {
       return {
         success: true as const,
         applicationUuid,
-        statusCode: APPLICATION_STATUS.DISBURSAL_INPROCESS,
+        statusCode,
+        outcome: (bankInProcess ? 'in_process' : 'status_unavailable') as DisbursalStatusCheckOutcome,
         message: retrieved.httpOk
           ? `Bank status is still ${vendorStatus ?? 'in process'}.`
           : retrieved.message ?? 'Could not retrieve disbursal status from Easebuzz.',
         loan: null,
         paymentGateway: 'easebuzz' as const,
-        transfer: {
-          uniqueRequestNumber,
-          utr: transferUtr,
-          vendorStatus,
-        },
+        transfer,
       };
     }
 
@@ -925,14 +959,11 @@ export class LosDisbursementService {
         success: true as const,
         applicationUuid,
         statusCode: APPLICATION_STATUS.DISBURSAL_FAILED,
+        outcome: 'failed' as DisbursalStatusCheckOutcome,
         message: failureMessage ?? 'Easebuzz reported the transfer as failed.',
         loan: null,
         paymentGateway: 'easebuzz' as const,
-        transfer: {
-          uniqueRequestNumber,
-          utr: transferUtr,
-          vendorStatus,
-        },
+        transfer,
       };
     }
 
@@ -1003,7 +1034,7 @@ export class LosDisbursementService {
           `;
           const row = locked[0];
           if (!row) throw new NotFoundException('Application not found.');
-          if (row.status_name !== APPLICATION_STATUS.DISBURSAL_INPROCESS) {
+          if (row.status_name === APPLICATION_STATUS.DISBURSED) {
             throw new ConflictException(
               `Application status changed to ${row.status_name}; disbursement aborted.`,
             );
@@ -1108,6 +1139,7 @@ export class LosDisbursementService {
       success: true as const,
       applicationUuid,
       statusCode: APPLICATION_STATUS.DISBURSED,
+      outcome: 'disbursed' as DisbursalStatusCheckOutcome,
       message: null,
       loan: {
         uuid: loanAccount.uuid,
@@ -1118,11 +1150,124 @@ export class LosDisbursementService {
         disbursedAt: loanAccount.disbursedAt.toISOString(),
       },
       paymentGateway: 'easebuzz' as const,
-      transfer: {
+      transfer,
+    };
+  }
+
+  /**
+   * Re-read the Easebuzz payout behind an existing loan account and refresh its UTR +
+   * transfer JSON. A terminal failure sets the application to DISBURSAL_FAILED (the loan
+   * account is kept, which also blocks another payout); Success restores DISBURSED.
+   */
+  private async checkDisbursedLoanTransfer(
+    application: Awaited<ReturnType<LosDisbursementService['loadApplicationForDecision']>>,
+  ) {
+    const applicationUuid = application.uuid;
+    const statusName = application.applicationStatus.name;
+    const loan = await this.prisma.client.loanAccount.findUnique({
+      where: { applicationId: application.id },
+      select: { id: true, utr: true, gatewayTransferJson: true },
+    });
+
+    const fromGateway =
+      loan?.gatewayTransferJson != null
+        ? uniqueRequestNumberFromGatewayJson(loan.gatewayTransferJson, application.applicationNumber)
+        : null;
+    const resolved = fromGateway ?? (await this.resolveInProcessUrn(application));
+    const uniqueRequestNumber =
+      resolved && urnBelongsToApplication(resolved, application.applicationNumber) ? resolved : null;
+
+    const base = {
+      success: true as const,
+      applicationUuid,
+      statusCode: statusName,
+      outcome: 'already_disbursed' as DisbursalStatusCheckOutcome,
+      loan: null,
+      paymentGateway: 'easebuzz' as const,
+    };
+
+    if (!uniqueRequestNumber) {
+      return {
+        ...base,
+        message: 'Already disbursed; no Easebuzz transfer is stored for this loan.',
+        transfer: null,
+      };
+    }
+
+    const retrieved = await this.easebuzzWire.retrieveTransferStatus(uniqueRequestNumber, {
+      leadId: application.leadId,
+    });
+    const vendorStatus = retrieved.status;
+    const phase = classifyEasebuzzDisbursementStatus(vendorStatus);
+    const transferUtr = retrieved.utr?.slice(0, 50) ?? null;
+    const transfer = { uniqueRequestNumber, utr: transferUtr, vendorStatus };
+
+    if (!retrieved.httpOk) {
+      return {
+        ...base,
+        message: retrieved.message ?? 'Could not retrieve disbursal status from Easebuzz.',
+        transfer,
+      };
+    }
+
+    const gatewayTransferJson = buildGatewayTransferJsonForPersist(retrieved.rawBody);
+    if ((phase === 'success' || phase === 'failed') && loan) {
+      await this.prisma.client.loanAccount.update({
+        where: { id: loan.id },
+        data: {
+          ...(transferUtr ? { utr: transferUtr } : {}),
+          ...(gatewayTransferJson != null
+            ? { gatewayTransferJson: gatewayTransferJson as Prisma.InputJsonValue }
+            : {}),
+        },
+      });
+    }
+
+    if (phase === 'failed') {
+      const failureMessage =
+        disbursalFailureMessage(gatewayTransferJson, vendorStatus) ?? retrieved.failureReason;
+      this.logger.warn(
+        `[disburse-status] Loan exists for app=${applicationUuid} unique=${uniqueRequestNumber} but Easebuzz ` +
+          `reports ${vendorStatus ?? 'n/a'}; application set to DISBURSAL_FAILED. Loan account needs manual cleanup.`,
+      );
+      if (statusName !== APPLICATION_STATUS.DISBURSAL_FAILED) {
+        await this.markDisbursalPhase({
+          applicationId: application.id,
+          statusName: APPLICATION_STATUS.DISBURSAL_FAILED,
+          note: disbursalStatusNote(vendorStatus, failureMessage),
+          uniqueRequestNumber,
+        });
+      }
+      await this.clearPendingUrn(applicationUuid);
+      return {
+        ...base,
+        statusCode: APPLICATION_STATUS.DISBURSAL_FAILED,
+        outcome: 'failed' as DisbursalStatusCheckOutcome,
+        message: `Easebuzz reports ${vendorStatus} for a disbursed loan. Application set to disbursal failed; the loan account needs manual cleanup.`,
+        transfer,
+      };
+    }
+
+    if (phase === 'success' && statusName !== APPLICATION_STATUS.DISBURSED) {
+      await this.markDisbursalPhase({
+        applicationId: application.id,
+        statusName: APPLICATION_STATUS.DISBURSED,
+        note: null,
         uniqueRequestNumber,
-        utr: transferUtr,
-        vendorStatus,
-      },
+      });
+      return {
+        ...base,
+        statusCode: APPLICATION_STATUS.DISBURSED,
+        outcome: 'disbursed' as DisbursalStatusCheckOutcome,
+        message: 'Easebuzz reports Success. Application set back to disbursed.',
+        transfer,
+      };
+    }
+
+    return {
+      ...base,
+      message: `Easebuzz status is ${vendorStatus ?? 'unknown'}.`,
+      transfer,
     };
   }
 
@@ -1140,7 +1285,10 @@ export class LosDisbursementService {
 
   private async markDisbursalPhase(input: {
     applicationId: bigint;
-    statusName: typeof APPLICATION_STATUS.DISBURSAL_INPROCESS | typeof APPLICATION_STATUS.DISBURSAL_FAILED;
+    statusName:
+      | typeof APPLICATION_STATUS.DISBURSAL_INPROCESS
+      | typeof APPLICATION_STATUS.DISBURSAL_FAILED
+      | typeof APPLICATION_STATUS.DISBURSED;
     note: string | null;
     uniqueRequestNumber: string | null;
   }): Promise<void> {

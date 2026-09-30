@@ -773,7 +773,7 @@ export class LosDataController {
   @UseGuards(LosDenyAgentGuard)
   @ApiOperation({
     summary:
-      'Poll Easebuzz GET /transfers/{unique_request_number}/ for a DISBURSAL_INPROCESS application. Success disburses the loan; Reversed, Cancelled, Failure, and Rejected set DISBURSAL_FAILED.',
+      'Poll Easebuzz GET /transfers/{unique_request_number}/ for an application in any status and update it: Success disburses the loan (or restores DISBURSED when a loan exists), in-flight sets DISBURSAL_INPROCESS, and Reversed, Cancelled, Failure, and Rejected set DISBURSAL_FAILED (an existing loan account is kept for manual cleanup). Returns outcome no_transfer when no payout exists.',
   })
   checkApplicationDisbursementStatus(@Param('applicationUuid') applicationUuid: string) {
     return this.losDisbursement.checkDisbursementStatus(applicationUuid);

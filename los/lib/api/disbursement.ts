@@ -77,10 +77,22 @@ export async function disburseApplication(
   );
 }
 
+export type DisbursalStatusCheckOutcome =
+  | 'disbursed'
+  | 'failed'
+  | 'in_process'
+  | 'status_unavailable'
+  | 'already_disbursed'
+  | 'no_transfer';
+
+export type CheckDisbursementStatusResult = DisburseApplicationResult & {
+  outcome: DisbursalStatusCheckOutcome;
+};
+
 export async function checkDisbursementStatus(
   token: string,
   applicationUuid: string,
-): Promise<DisburseApplicationResult> {
+): Promise<CheckDisbursementStatusResult> {
   return authorizedLosRequest(
     token,
     `/applications/${encodeURIComponent(applicationUuid)}/check-disbursement-status`,
