@@ -186,14 +186,14 @@ function describeApplicationsExportFilters(query: ExportApplicationsQueryDto): s
     query.mobile ? `mobile ${cleanExportFilterValue(query.mobile)}` : null,
     query.email ? `email ${cleanExportFilterValue(query.email)}` : null,
     query.cibil ? `cibil ${cleanExportFilterValue(query.cibil, 6)}` : null,
-    query.grade ? `grade ${cleanExportFilterValue(query.grade, 1)?.toUpperCase()}` : null,
+    query.grade ? `grade ${cleanExportFilterValue(query.grade, 40)?.toUpperCase()}` : null,
     query.customerType ? `customer type ${cleanExportFilterValue(query.customerType, 40)}` : null,
     query.loan ? `loan ${cleanExportFilterValue(query.loan, 12)}` : null,
     query.stage ? `stage ${cleanExportFilterValue(query.stage)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,
-    query.created ? `created ${cleanExportFilterValue(query.created, 10)}` : null,
-    query.modified ? `modified ${cleanExportFilterValue(query.modified, 10)}` : null,
+    query.created ? `created ${cleanExportRangeValue(query.created)}` : null,
+    query.modified ? `modified ${cleanExportRangeValue(query.modified)}` : null,
   ]);
 }
 
@@ -280,11 +280,11 @@ function describeLeadsExportFilters(query: ExportLeadsQueryDto): string | null {
     query.occupation ? `occupation ${cleanExportFilterValue(query.occupation)}` : null,
     query.city ? `city ${cleanExportFilterValue(query.city)}` : null,
     query.cibil ? `cibil ${cleanExportFilterValue(query.cibil, 6)}` : null,
-    query['pan-verified'] ? `pan status ${cleanExportFilterValue(query['pan-verified'], 4)}` : null,
+    query['pan-verified'] ? `pan status ${cleanExportFilterValue(query['pan-verified'], 20)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,
     query.source ? `source ${cleanExportFilterValue(query.source)}` : null,
-    query.created ? `created ${cleanExportFilterValue(query.created, 10)}` : null,
+    query.created ? `created ${cleanExportRangeValue(query.created)}` : null,
   ]);
 }
 

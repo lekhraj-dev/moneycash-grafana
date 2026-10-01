@@ -273,6 +273,8 @@ export const WEEKDAY_LABELS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as cons
  * Calendar-date match against a serialized range, ignoring the time part. Accepts a bare
  * `YYYY-MM-DD` (DOB / due date) or a full ISO timestamp (created / disbursed), which is first
  * reduced to its IST calendar day so it agrees with the backend's IST day-range filters.
+ * This is intentional: unlike the old browser-local `isoDateKey` filter, the same instant falls on
+ * the same day for every viewer regardless of their timezone.
  */
 export function matchesDateRange(date: string | null | undefined, filterValue: string): boolean {
   const rangeValue = parseDatetimeRange(filterValue);

@@ -490,6 +490,7 @@ export function DatetimeRangeFilter({
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={ariaLabel ?? placeholder}
+        title="Dates are matched in IST"
         className={cx(
           FIELD_CLASS,
           'mt-1.5 inline-flex min-w-[148px] items-center justify-between gap-1 text-left',

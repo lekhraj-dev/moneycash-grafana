@@ -123,6 +123,18 @@ function buildOutcomeShadow(row: ExportPayloadRow): Record<string, unknown> {
   return shadow;
 }
 
+/** Parses a legacy single-ended bound; datetimes without a timezone are read as IST wall-clock. */
+function parseLegacyBound(raw: string | undefined, field: string): Date | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const hasZone = /(Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const date = new Date(/T/.test(trimmed) && !hasZone ? `${trimmed}+05:30` : trimmed);
+  if (Number.isNaN(date.getTime())) {
+    throw new BadRequestException(`${field} is not a valid datetime.`);
+  }
+  return date;
+}
+
 const SORT_KEYS = [
   'id',
   'providerName',
@@ -151,6 +163,9 @@ export type ListVendorApiLogsQuery = {
   outcome?: string;
   /** `from|to` date-range filter value (see `parseExportDatetimeRange`). */
   requestedAt?: string;
+  /** @deprecated Legacy open-ended bounds (ISO datetime); used only when `requestedAt` is absent. */
+  requestedFrom?: string;
+  requestedTo?: string;
 };
 
 export type VendorApiLogListItem = {
@@ -543,6 +558,13 @@ export class LosVendorApiLogService {
     const requestedRange = parseExportDatetimeRange(query.requestedAt, 'requestedAt');
     if (requestedRange) {
       where.requestedAt = { gte: requestedRange.start, lte: requestedRange.end };
+    } else {
+      // Backward compatibility: older clients send open-ended requestedFrom / requestedTo.
+      const gte = parseLegacyBound(query.requestedFrom, 'requestedFrom');
+      const lte = parseLegacyBound(query.requestedTo, 'requestedTo');
+      if (gte || lte) {
+        where.requestedAt = { ...(gte ? { gte } : {}), ...(lte ? { lte } : {}) };
+      }
     }
 
     return where;

@@ -71,6 +71,18 @@ export class ListVendorApiLogsQueryDto {
   @MaxLength(40)
   requestedAt?: string;
 
+  /** @deprecated Legacy open-ended lower bound; kept so older clients/scripts don't 400. Prefer `requestedAt`. Ignored when `requestedAt` is set. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  requestedFrom?: string;
+
+  /** @deprecated Legacy open-ended upper bound; see `requestedFrom`. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  requestedTo?: string;
+
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored by list(). */
   @IsOptional()
   @IsString()
