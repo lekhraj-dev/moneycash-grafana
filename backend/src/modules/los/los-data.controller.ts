@@ -1,5 +1,20 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsOptional, IsString, MaxLength } from 'class-validator';
 import type { Request, Response } from 'express';
 import { LosAuthGuard } from './auth/los-auth.guard';
@@ -18,6 +33,11 @@ import { LosMasterService } from './services/los-master.service';
 import { LosRejectionService } from './services/los-rejection.service';
 import { LosDisbursementService } from './services/los-disbursement.service';
 import { LosManualDisbursalExportService } from './services/los-manual-disbursal-export.service';
+import {
+  LosManualDisbursalUploadService,
+  MAX_MANUAL_DISBURSAL_FILE_BYTES,
+} from './services/los-manual-disbursal-upload.service';
+import type { UploadedFileLike } from '../../common/types/uploaded-file';
 import { LosLoanService } from './services/los-loan.service';
 import { LosLoanRepaymentSyncService } from './services/los-loan-repayment-sync.service';
 import { LosBureauReportService } from './services/los-bureau-report.service';
@@ -456,6 +476,7 @@ export class LosDataController {
     private readonly losRejection: LosRejectionService,
     private readonly losDisbursement: LosDisbursementService,
     private readonly losManualDisbursalExport: LosManualDisbursalExportService,
+    private readonly losManualDisbursalUpload: LosManualDisbursalUploadService,
     private readonly losLoan: LosLoanService,
     private readonly losLoanRepaymentSync: LosLoanRepaymentSyncService,
     private readonly losBureauReport: LosBureauReportService,
@@ -639,6 +660,28 @@ export class LosDataController {
     @Res() res: Response,
   ): Promise<void> {
     await this.losManualDisbursalExport.streamManualDisbursalWorkbook(body.applicationUuids, res);
+  }
+
+  @Post('applications/manual-disbursal-upload')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(LosAdminGuard)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_MANUAL_DISBURSAL_FILE_BYTES } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Mark manually paid applications DISBURSED from the IDFC bank summary sheet',
+    description:
+      'Admin role only. Multipart field `file` (.xlsx, BLKPAY layout plus a "Bank Transfer Status" column). For each row whose bank status is paid (e.g. "Disbursed - YES"), creates the loan account dated to the row\'s Transaction Date and sets the application DISBURSED without sending an Easebuzz payout. Only APPROVED / DISBURSAL_FAILED applications are accepted; amount, account and IFSC must match the application. Dry run (default) only validates; pass dryRun=false to apply.',
+  })
+  uploadManualDisbursal(
+    @Req() req: LosRequest,
+    @UploadedFile() file: UploadedFileLike | undefined,
+    @Query('dryRun') dryRun?: string,
+  ) {
+    return this.losManualDisbursalUpload.processUpload({
+      file,
+      dryRun: dryRun !== 'false',
+      uploadedByEmail: req.losUser.email,
+    });
   }
 
   @Get('loans')

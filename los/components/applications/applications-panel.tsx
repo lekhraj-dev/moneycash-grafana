@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/data-table';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
+import { ManualDisbursalUploadButton } from '@/components/applications/manual-disbursal-upload-button';
 import {
   checkDisbursementStatus,
   getApplications,
@@ -704,6 +705,7 @@ export function ApplicationsPanel() {
                     ? 'Downloading…'
                     : `Download for manual disbursal${selectedManualDisbursal.length > 0 ? ` (${selectedManualDisbursal.length})` : ''}`}
                 </button>
+                <ManualDisbursalUploadButton onCompleted={() => void loadApplications()} />
               </>
             ) : null}
             <DownloadDumpButton

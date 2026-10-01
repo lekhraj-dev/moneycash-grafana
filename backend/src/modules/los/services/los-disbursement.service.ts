@@ -40,6 +40,10 @@ import { isCustomerJourneyComplete } from '../../../common/loan/customer-journey
 import { loadDisbursementPaymentMode } from '../../../common/loan/disbursement-payment-mode.util';
 import { resolveLoanAccountNumberAtDisbursement } from '../../../common/loan/loan-account-number.util';
 import { computeFeeAmountsFromLoanDetail } from '../../../common/loan/loan-disbursement-view.util';
+import {
+  buildManualDisbursalTransferJson,
+  isManualBankDisbursal,
+} from '../../../common/loan/manual-disbursal.util';
 import { computeTenureDays, decimalToNumber, istCalendarDateUtc } from '../../../common/loan/loan-calculation.util';
 import { resolveRepaymentDueDateUtc } from '../../../common/loan/repayment-due-date.util';
 import { RedisService } from '../../../common/redis/redis.service';
@@ -874,6 +878,246 @@ export class LosDisbursementService {
     return { checked: rows.length, disbursed, failed };
   }
 
+  /**
+   * Records a payout already made outside Easebuzz (IDFC BLKPAY): creates the loan account dated
+   * `disbursedAt` and marks the application DISBURSED — no money is sent. With `dryRun`, only runs
+   * the checks and reports what would happen.
+   */
+  async markManuallyDisbursed(input: {
+    applicationUuid: string;
+    disbursedAt: Date;
+    paidAmountInr: number | null;
+    bankAccountNumber: string | null;
+    ifscCode: string | null;
+    beneficiaryName: string | null;
+    debitAccountNumber: string | null;
+    bankTransferStatus: string;
+    fileName: string | null;
+    uploadedByEmail: string;
+    dryRun: boolean;
+  }): Promise<{ outcome: 'ready' | 'disbursed' | 'already_disbursed'; netAmountInr: number | null; loanNumber: string | null }> {
+    if (input.dryRun) {
+      return this.markManuallyDisbursedLocked(input);
+    }
+    const lockKey = `los:disburse:${input.applicationUuid}`;
+    const lockToken = randomUUID();
+    const acquired = await this.redis.client.set(lockKey, lockToken, 'EX', DISBURSE_LOCK_TTL_SEC, 'NX');
+    if (acquired !== 'OK') {
+      throw new ConflictException('Another disbursement action is running for this application. Try again shortly.');
+    }
+    try {
+      return await this.markManuallyDisbursedLocked(input);
+    } finally {
+      await this.releaseDisburseLock(lockKey, lockToken);
+    }
+  }
+
+  private async markManuallyDisbursedLocked(
+    input: Parameters<LosDisbursementService['markManuallyDisbursed']>[0],
+  ): Promise<{ outcome: 'ready' | 'disbursed' | 'already_disbursed'; netAmountInr: number | null; loanNumber: string | null }> {
+    const application = await this.loadApplicationForDecision(input.applicationUuid);
+    const statusName = application.applicationStatus.name;
+
+    if (application.loanAccount) {
+      if (statusName === APPLICATION_STATUS.DISBURSED) {
+        return { outcome: 'already_disbursed', netAmountInr: null, loanNumber: null };
+      }
+      throw new ConflictException(
+        `A loan account already exists but the application is ${statusName}; review it before marking disbursed.`,
+      );
+    }
+    if (statusName === APPLICATION_STATUS.DISBURSAL_INPROCESS) {
+      throw new ConflictException(
+        'An Easebuzz payout is still in process. Run "Check disbursal status" first so the customer is not paid twice.',
+      );
+    }
+    if (statusName !== APPLICATION_STATUS.APPROVED && statusName !== APPLICATION_STATUS.DISBURSAL_FAILED) {
+      throw new BadRequestException(`Application is ${statusName}; only Approved or Disbursal failed can be marked disbursed.`);
+    }
+
+    const details = application.details;
+    if (!details?.selectedLoanAmount || !details.expectedRepaymentDate) {
+      throw new BadRequestException('Loan selection is incomplete.');
+    }
+    const storedAccount = details.bankAccountNumber?.replace(/\s/g, '').toUpperCase() ?? '';
+    const storedIfsc = details.ifscCode?.trim().toUpperCase() ?? '';
+    if (!storedAccount || !storedIfsc) {
+      throw new BadRequestException('Bank account details are missing on the application.');
+    }
+    const fileAccount = input.bankAccountNumber?.replace(/\s/g, '').toUpperCase() ?? '';
+    // Excel drops leading zeros when the account column is numeric.
+    if (fileAccount && fileAccount.replace(/^0+/, '') !== storedAccount.replace(/^0+/, '')) {
+      throw new BadRequestException(
+        `Account number in the file (…${fileAccount.slice(-4)}) does not match the application (…${storedAccount.slice(-4)}).`,
+      );
+    }
+    const fileIfsc = input.ifscCode?.trim().toUpperCase() ?? '';
+    if (fileIfsc && fileIfsc !== storedIfsc) {
+      throw new BadRequestException(`IFSC in the file (${fileIfsc}) does not match the application (${storedIfsc}).`);
+    }
+
+    const disbursedAt = input.disbursedAt;
+    const repayDate = await resolveRepaymentDueDateUtc(this.prisma.client, disbursedAt);
+    const tenureDays = computeTenureDays(istCalendarDateUtc(disbursedAt), repayDate);
+    const fees = computeFeeAmountsFromLoanDetail(
+      { ...details, expectedRepaymentDate: repayDate, expectedRepaymentDays: tenureDays },
+      disbursedAt,
+    );
+    const principal = decimalToNumber(details.selectedLoanAmount);
+    const interestRate = decimalToNumber(details.interestRate);
+    if (
+      principal == null ||
+      interestRate == null ||
+      fees.disburseAmount == null ||
+      fees.interestAmount == null ||
+      !(tenureDays > 0)
+    ) {
+      throw new BadRequestException('Unable to compute loan amounts for this disbursed date.');
+    }
+    if (input.paidAmountInr != null && Math.abs(input.paidAmountInr - fees.disburseAmount) > 1) {
+      throw new BadRequestException(
+        `Amount in the file (₹${input.paidAmountInr}) does not match the net disbursal amount (₹${fees.disburseAmount.toFixed(2)}).`,
+      );
+    }
+    const netAmount = input.paidAmountInr ?? fees.disburseAmount;
+    const loanNumber = resolveLoanAccountNumberAtDisbursement(application.applicationNumber);
+
+    if (input.dryRun) {
+      return { outcome: 'ready', netAmountInr: netAmount, loanNumber: null };
+    }
+
+    const disbursedStatus = await this.prisma.client.applicationStatus.findFirst({
+      where: { name: APPLICATION_STATUS.DISBURSED, isActive: true },
+      select: { id: true },
+    });
+    const activeLoanStatus = await this.prisma.client.loanStatus.findFirst({
+      where: { name: LOAN_STATUS.ACTIVE, isActive: true },
+      select: { id: true },
+    });
+    if (!disbursedStatus) {
+      throw new NotFoundException('DISBURSED application status is not configured.');
+    }
+    if (!activeLoanStatus) {
+      throw new NotFoundException('ACTIVE loan status is not configured.');
+    }
+
+    const now = new Date();
+    const gatewayTransferJson = buildManualDisbursalTransferJson({
+      amountInr: netAmount,
+      transferDate: disbursedAt,
+      beneficiaryAccountNumber: storedAccount,
+      beneficiaryAccountIfsc: storedIfsc,
+      beneficiaryAccountName: input.beneficiaryName,
+      sourceAccountNumber: input.debitAccountNumber,
+      bankTransferStatus: input.bankTransferStatus,
+      fileName: input.fileName,
+      uploadedByEmail: input.uploadedByEmail,
+      uploadedAt: now,
+    });
+    const totalRepayment = principal + fees.interestAmount;
+    const loanUuid = randomUUID();
+
+    await this.prisma.client.$transaction(
+      async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: bigint; status_name: string }>>`
+          SELECT a.id, s.name AS status_name
+          FROM application a
+          INNER JOIN application_status s ON s.id = a.application_status_id
+          WHERE a.id = ${application.id}
+          FOR UPDATE
+        `;
+        const row = locked[0];
+        if (!row) throw new NotFoundException('Application not found.');
+        if (
+          row.status_name !== APPLICATION_STATUS.APPROVED &&
+          row.status_name !== APPLICATION_STATUS.DISBURSAL_FAILED
+        ) {
+          throw new ConflictException(`Application status changed to ${row.status_name}; not marked disbursed.`);
+        }
+        const existingLoan = await tx.loanAccount.findUnique({
+          where: { applicationId: application.id },
+          select: { id: true },
+        });
+        if (existingLoan) {
+          throw new ConflictException('A loan account already exists for this application.');
+        }
+
+        await tx.$executeRaw`
+          INSERT INTO loan_account (
+            uuid,
+            application_id,
+            customer_id,
+            loan_number,
+            loan_account_number,
+            principal_amount,
+            net_disbursed_amount,
+            interest_rate,
+            interest_amount,
+            total_repayment_amount,
+            disbursed_at,
+            loan_maturity_date,
+            utr,
+            gateway_transfer_json,
+            bank_account_number,
+            ifsc_code,
+            loan_status_id,
+            closed_at,
+            created_at,
+            updated_at
+          ) VALUES (
+            ${loanUuid},
+            ${application.id},
+            ${application.customerId},
+            ${loanNumber},
+            ${loanNumber},
+            ${principal.toFixed(2)},
+            ${netAmount.toFixed(2)},
+            ${interestRate.toFixed(2)},
+            ${fees.interestAmount!.toFixed(2)},
+            ${totalRepayment.toFixed(2)},
+            ${disbursedAt},
+            ${repayDate},
+            ${null},
+            ${JSON.stringify(gatewayTransferJson)},
+            ${details.bankAccountNumber},
+            ${details.ifscCode},
+            ${activeLoanStatus.id},
+            ${null},
+            ${now},
+            ${now}
+          )
+        `;
+
+        await tx.application.update({
+          where: { id: application.id },
+          data: {
+            applicationStatusId: disbursedStatus.id,
+            applicationStatusNote: `Disbursed manually (bank file upload) by ${input.uploadedByEmail}`.slice(0, 256),
+          },
+        });
+        await tx.applicationDetail.update({
+          where: { applicationId: application.id },
+          data: {
+            expectedRepaymentDays: tenureDays,
+            expectedRepaymentDate: repayDate,
+          },
+        });
+      },
+      { timeout: 20_000 },
+    );
+
+    this.logger.log(
+      `[manual-disburse] app=${input.applicationUuid} loan=${loanNumber} net=${netAmount.toFixed(2)} ` +
+        `disbursedAt=${disbursedAt.toISOString()} by=${input.uploadedByEmail}`,
+    );
+    await this.clearPendingUrn(input.applicationUuid);
+    application.details!.expectedRepaymentDate = repayDate;
+    application.details!.expectedRepaymentDays = tenureDays;
+    void this.emailFinalSanctionLetter(application);
+
+    return { outcome: 'disbursed', netAmountInr: netAmount, loanNumber };
+  }
+
   private async checkDisbursementStatusLocked(applicationUuid: string) {
     const application = await this.loadApplicationForDecision(applicationUuid);
     const statusName = application.applicationStatus.name;
@@ -1172,6 +1416,20 @@ export class LosDisbursementService {
       where: { applicationId: application.id },
       select: { id: true, utr: true, gatewayTransferJson: true },
     });
+
+    // Paid by bank file upload: any stored Easebuzz URN is the earlier failed attempt.
+    if (loan && isManualBankDisbursal(loan.gatewayTransferJson)) {
+      return {
+        success: true as const,
+        applicationUuid,
+        statusCode: statusName,
+        outcome: 'already_disbursed' as DisbursalStatusCheckOutcome,
+        message: 'Disbursed manually via bank file upload; no Easebuzz transfer to check.',
+        loan: null,
+        paymentGateway: 'easebuzz' as const,
+        transfer: null,
+      };
+    }
 
     const fromGateway =
       loan?.gatewayTransferJson != null

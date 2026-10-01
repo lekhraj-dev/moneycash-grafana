@@ -130,3 +130,47 @@ export async function downloadManualDisbursalWorkbook(token: string, application
   }
   await saveWorkbookResponse(response, 'Failed to download the manual disbursal file.', 'BLKPAY.xlsx');
 }
+
+export type ManualDisbursalRowOutcome = 'ready' | 'disbursed' | 'already_disbursed' | 'skipped' | 'error';
+
+export type ManualDisbursalUploadResult = {
+  dryRun: boolean;
+  fileName: string;
+  summary: Record<ManualDisbursalRowOutcome, number> & { total: number };
+  rows: Array<{
+    rowNumber: number;
+    applicationNumber: string | null;
+    disbursedDate: string | null;
+    amount: number | null;
+    bankTransferStatus: string | null;
+    outcome: ManualDisbursalRowOutcome;
+    message: string | null;
+  }>;
+};
+
+/**
+ * Uploads the IDFC bank summary sheet. `dryRun` only validates each row; with `dryRun: false`
+ * rows paid at the bank are marked DISBURSED (no Easebuzz payout).
+ */
+export async function uploadManualDisbursalFile(
+  token: string,
+  file: File,
+  dryRun: boolean,
+): Promise<ManualDisbursalUploadResult> {
+  const form = new FormData();
+  form.append('file', file);
+  try {
+    return await authorizedLosRequest<ManualDisbursalUploadResult>(
+      token,
+      `/applications/manual-disbursal-upload?dryRun=${dryRun ? 'true' : 'false'}`,
+      { method: 'POST', body: form },
+      'Failed to process the disbursal file.',
+      WORKBOOK_DOWNLOAD_TIMEOUT_MS,
+    );
+  } catch (err) {
+    if (isFetchTimeoutError(err)) {
+      throw new Error('Processing the disbursal file timed out. Refresh to see which applications were updated.');
+    }
+    throw err;
+  }
+}
