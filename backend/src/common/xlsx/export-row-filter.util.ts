@@ -30,13 +30,19 @@ export function matchesExportSelectFilter(
   return String(actual ?? '').toLowerCase() === filterValue.toLowerCase();
 }
 
-/** `filterValue` is a comma-separated list (`los/lib/multi-select.ts` `serializeMultiSelect`). */
+/** Parses a comma-separated multi-select value (`los/lib/multi-select.ts` `serializeMultiSelect`) into a deduped, trimmed list. */
+export function parseExportMultiSelect(raw: string | undefined): string[] {
+  const value = raw?.trim();
+  if (!value) return [];
+  return [...new Set(value.split(',').map((part) => part.trim()).filter(Boolean))];
+}
+
 export function matchesExportMultiSelectFilter(
   actual: string | null | undefined,
   filterValue: string,
   emptyValue: string = EXPORT_EMPTY_FILTER_VALUE,
 ): boolean {
-  const selected = [...new Set(filterValue.split(',').map((v) => v.trim()).filter(Boolean))];
+  const selected = parseExportMultiSelect(filterValue);
   if (selected.length === 0) return true;
   const trimmed = actual?.trim();
   const haystack = !trimmed || trimmed === 'NOT_APPLICABLE' ? emptyValue : trimmed;
@@ -158,6 +164,35 @@ export function matchesExportDatetimeRangeFilter(
   if (!iso) return false;
   const ts = new Date(iso).getTime();
   if (Number.isNaN(ts)) return false;
+  return ts >= range.start.getTime() && ts <= range.end.getTime();
+}
+
+/**
+ * Calendar-date range from the same `from|to` value as `parseExportDatetimeRange` (the LOS date-only
+ * range filter sends whole days), as UTC-midnight dates ready for a `@db.Date` column's `gte`/`lte`.
+ */
+export function parseExportDateRange(
+  raw: string | undefined,
+  field: string,
+): { start: Date; end: Date } | undefined {
+  const range = parseExportDatetimeRange(raw, field);
+  if (!range) return undefined;
+  const toUtcDay = (instant: Date) =>
+    new Date(Date.parse(`${new Date(instant.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10)}T00:00:00.000Z`));
+  return { start: toUtcDay(range.start), end: toUtcDay(range.end) };
+}
+
+/** Calendar-day match of a `YYYY-MM-DD` value against a `from|to` range, ignoring the time part. */
+export function matchesExportDateRangeFilter(
+  actual: string | null | undefined,
+  filterValue: string,
+  field: string,
+): boolean {
+  const range = parseExportDateRange(filterValue, field);
+  if (!range) return true;
+  const day = actual?.trim().slice(0, 10);
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const ts = Date.parse(`${day}T00:00:00.000Z`);
   return ts >= range.start.getTime() && ts <= range.end.getTime();
 }
 

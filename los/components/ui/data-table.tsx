@@ -3,7 +3,7 @@
 import { DatetimeRangeFilter } from '@/components/ui/datetime-range-filter';
 import { MultiSelectFilter } from '@/components/ui/multi-select-filter';
 import { NumberRangeFilter } from '@/components/ui/number-range-filter';
-import { matchesDatetimeRange } from '@/lib/datetime-range';
+import { matchesDateRange, matchesDatetimeRange } from '@/lib/datetime-range';
 import { matchesMultiSelect } from '@/lib/multi-select';
 import { matchesNumberRange, type NumberRangePreset } from '@/lib/number-range';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -21,6 +21,7 @@ export type DataTableFilterType =
   | 'select'
   | 'multi-select'
   | 'date'
+  | 'date-range'
   | 'datetime-range'
   | 'number'
   | 'number-range';
@@ -291,9 +292,10 @@ export function DataTableColumnFilter({
     );
   }
 
-  if (type === 'datetime-range') {
+  if (type === 'datetime-range' || type === 'date-range') {
     return (
       <DatetimeRangeFilter
+        dateOnly={type === 'date-range'}
         value={value}
         onChange={onChange}
         placeholder={placeholder ?? 'Date & time'}
@@ -504,6 +506,9 @@ function defaultColumnMatches<T, K extends string>(
   }
   if (filter.type === 'datetime-range') {
     return matchesDatetimeRange(raw, filterValue);
+  }
+  if (filter.type === 'date-range') {
+    return matchesDateRange(raw == null ? null : String(raw), filterValue);
   }
   if (filter.type === 'number-range') {
     return matchesNumberRange(raw, filterValue);

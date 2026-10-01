@@ -38,7 +38,7 @@ export class ListVendorApiLogsQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(60)
   requestMethod?: string;
 
   @IsOptional()
@@ -69,12 +69,7 @@ export class ListVendorApiLogsQueryDto {
   @IsOptional()
   @IsString()
   @MaxLength(40)
-  requestedFrom?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(40)
-  requestedTo?: string;
+  requestedAt?: string;
 
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored by list(). */
   @IsOptional()

@@ -40,6 +40,7 @@ import { EXPORT_FILTER_KEYS, LosVendorApiLogService } from './services/los-vendo
 import {
   buildFilteredExportFilename,
   cleanExportFilterValue,
+  cleanExportRangeValue,
   joinExportFilterSummary,
 } from '../../common/xlsx/export-filename.util';
 
@@ -50,7 +51,8 @@ function describeVendorApiLogsExportFilters(query: ListVendorApiLogsQueryDto): s
   return joinExportFilterSummary(
     EXPORT_FILTER_KEYS.map((key) => {
       const value = query[key];
-      return value ? `${key} ${cleanExportFilterValue(value, 60)}` : null;
+      const cleaned = key === 'requestedAt' ? cleanExportRangeValue(value) : cleanExportFilterValue(value, 60);
+      return cleaned ? `${key} ${cleaned}` : null;
     }),
   );
 }

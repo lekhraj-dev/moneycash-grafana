@@ -123,12 +123,15 @@ export function DatetimeRangeFilter({
   onChange,
   placeholder = 'Date & time',
   title,
+  dateOnly = false,
   'aria-label': ariaLabel,
 }: {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   title?: string;
+  /** Calendar-date range (e.g. DOB, due date): hides the time inputs; the range always spans whole days. */
+  dateOnly?: boolean;
   'aria-label'?: string;
 }) {
   const parsed = parseDatetimeRange(value);
@@ -408,15 +411,17 @@ export function DatetimeRangeFilter({
                   className={INPUT_CLASS}
                   aria-label="From date"
                 />
-                <input
-                  type="time"
-                  value={draft.fromHm}
-                  onChange={(event) => {
-                    setDraft((prev) => ({ ...prev, fromHm: normalizeHm(event.target.value, '00:00') }));
-                  }}
-                  className={INPUT_CLASS}
-                  aria-label="From time"
-                />
+                {dateOnly ? null : (
+                  <input
+                    type="time"
+                    value={draft.fromHm}
+                    onChange={(event) => {
+                      setDraft((prev) => ({ ...prev, fromHm: normalizeHm(event.target.value, '00:00') }));
+                    }}
+                    className={INPUT_CLASS}
+                    aria-label="From time"
+                  />
+                )}
               </div>
             </div>
             <div className="rounded-[12px] border border-[rgba(23,44,113,0.1)] bg-[rgba(248,250,255,0.8)] p-2">
@@ -433,15 +438,17 @@ export function DatetimeRangeFilter({
                   className={INPUT_CLASS}
                   aria-label="To date"
                 />
-                <input
-                  type="time"
-                  value={draft.toHm}
-                  onChange={(event) => {
-                    setDraft((prev) => ({ ...prev, toHm: normalizeHm(event.target.value, '23:59') }));
-                  }}
-                  className={INPUT_CLASS}
-                  aria-label="To time"
-                />
+                {dateOnly ? null : (
+                  <input
+                    type="time"
+                    value={draft.toHm}
+                    onChange={(event) => {
+                      setDraft((prev) => ({ ...prev, toHm: normalizeHm(event.target.value, '23:59') }));
+                    }}
+                    className={INPUT_CLASS}
+                    aria-label="To time"
+                  />
+                )}
               </div>
             </div>
           </div>

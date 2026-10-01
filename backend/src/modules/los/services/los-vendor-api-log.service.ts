@@ -3,7 +3,7 @@ import { Prisma, type VendorHttpMethod } from '@prisma/client';
 import type { Response } from 'express';
 import { classifyVendorApiLogOutcome } from '../../../common/vendor/vendor-api-log-outcome.util';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
-import { requireAtLeastOneExportFilter } from '../../../common/xlsx/export-row-filter.util';
+import { parseExportDatetimeRange, parseExportMultiSelect, requireAtLeastOneExportFilter } from '../../../common/xlsx/export-row-filter.util';
 import { PrismaService } from '../../../prisma/prisma.service';
 
 const DEFAULT_PAGE_SIZE = 20;
@@ -30,8 +30,7 @@ export const EXPORT_FILTER_KEYS = [
   'leadId',
   'applicationNumber',
   'outcome',
-  'requestedFrom',
-  'requestedTo',
+  'requestedAt',
 ] as const;
 
 const VENDOR_API_LOG_DUMP_HEADERS = [
@@ -48,13 +47,6 @@ const VENDOR_API_LOG_DUMP_HEADERS = [
   'Request payload',
   'Response payload',
 ] as const;
-
-/** Parses a comma-separated multi-select filter value into a deduped, trimmed list. */
-function parseCsvList(raw: string | undefined): string[] {
-  const value = raw?.trim();
-  if (!value) return [];
-  return [...new Set(value.split(',').map((part) => part.trim()).filter(Boolean))];
-}
 
 /** `request_payload_text`/`response_payload_text` already come back ≤ `EXCEL_CELL_TEXT_LIMIT` chars
  *  (truncated in SQL — see `fetchExportPayloadDetails`); this only adds the "…(truncated)" marker
@@ -157,8 +149,8 @@ export type ListVendorApiLogsQuery = {
   leadId?: string;
   applicationNumber?: string;
   outcome?: string;
-  requestedFrom?: string;
-  requestedTo?: string;
+  /** `from|to` date-range filter value (see `parseExportDatetimeRange`). */
+  requestedAt?: string;
 };
 
 export type VendorApiLogListItem = {
@@ -485,18 +477,18 @@ export class LosVendorApiLogService {
     // integrations (the UI offers them as a multi-select of known values, not free text), and an
     // exact match lets this use the providerName/serviceName + requestedAt indexes — a
     // leading-wildcard `contains` can't use a B-tree index at all.
-    const providerNames = parseCsvList(query.providerName);
+    const providerNames = parseExportMultiSelect(query.providerName);
     if (providerNames.length > 0) where.providerName = { in: providerNames };
 
-    const serviceNames = parseCsvList(query.serviceName);
+    const serviceNames = parseExportMultiSelect(query.serviceName);
     if (serviceNames.length > 0) where.serviceName = { in: serviceNames };
 
-    const method = query.requestMethod?.trim().toUpperCase();
-    if (method) {
-      if (!HTTP_METHODS.has(method)) {
-        throw new BadRequestException('requestMethod must be GET, POST, PUT, PATCH, or DELETE.');
+    const methods = parseExportMultiSelect(query.requestMethod).map((value) => value.toUpperCase());
+    if (methods.length > 0) {
+      if (methods.some((method) => !HTTP_METHODS.has(method))) {
+        throw new BadRequestException('requestMethod must be one or more of GET, POST, PUT, PATCH, DELETE.');
       }
-      where.requestMethod = method as VendorHttpMethod;
+      where.requestMethod = { in: methods as VendorHttpMethod[] };
     }
 
     const httpStatusRaw = query.httpStatus?.trim();
@@ -548,28 +540,11 @@ export class LosVendorApiLogService {
       throw new BadRequestException('outcome must be success or failure.');
     }
 
-    const from = this.parseDateBound(query.requestedFrom, 'requestedFrom');
-    const to = this.parseDateBound(query.requestedTo, 'requestedTo', true);
-    if (from || to) {
-      where.requestedAt = {
-        ...(from ? { gte: from } : {}),
-        ...(to ? { lte: to } : {}),
-      };
+    const requestedRange = parseExportDatetimeRange(query.requestedAt, 'requestedAt');
+    if (requestedRange) {
+      where.requestedAt = { gte: requestedRange.start, lte: requestedRange.end };
     }
 
     return where;
-  }
-
-  private parseDateBound(raw: string | undefined, field: string, endOfDay = false): Date | null {
-    const value = raw?.trim();
-    if (!value) return null;
-    // Accept ISO or YYYY-MM-DD
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
-      ? new Date(`${value}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}Z`)
-      : new Date(value);
-    if (Number.isNaN(date.getTime())) {
-      throw new BadRequestException(`${field} must be a valid date.`);
-    }
-    return date;
   }
 }

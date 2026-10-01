@@ -10,11 +10,11 @@ import { loadRepayCoolingPeriodDays } from '../../../common/loan/repay-cooling-p
 import { resolveTransactionReportMetrics } from '../../../common/loan/transaction-report.util';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
-  matchesExportDateFilter,
+  matchesExportDateRangeFilter,
   matchesExportDatetimeRangeFilter,
   matchesExportNumberFilter,
   matchesExportTextFilter,
-  parseExportDateOnly,
+  parseExportDateRange,
   parseExportDatetimeRange,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
@@ -177,7 +177,7 @@ function matchesTransactionReportExportFilters(
   if (query.customer && !matchesExportTextFilter(row.fullName, query.customer)) return false;
   if (query.mobile && !matchesExportTextFilter(row.mobileNumber, query.mobile)) return false;
   if (query.email && !matchesExportTextFilter(row.email, query.email)) return false;
-  if (query.dob && !matchesExportDateFilter(row.dateOfBirth, query.dob)) return false;
+  if (query.dob && !matchesExportDateRangeFilter(row.dateOfBirth, query.dob, 'dob')) return false;
   if (query.pan && !matchesExportTextFilter(row.panNumber, query.pan)) return false;
   if (
     query.disbursedAt &&
@@ -202,7 +202,8 @@ function matchesTransactionReportExportFilters(
   if (query.gstOnPfPercent && !matchesExportNumberFilter(row.gstOnPfPercent, query.gstOnPfPercent))
     return false;
   if (query.gstAmount && !matchesExportNumberFilter(row.gstAmount, query.gstAmount)) return false;
-  if (query.dueDate && !matchesExportDateFilter(row.dueDate, query.dueDate)) return false;
+  if (query.dueDate && !matchesExportDateRangeFilter(row.dueDate, query.dueDate, 'dueDate'))
+    return false;
   if (
     query.repaymentAt &&
     !matchesExportDatetimeRangeFilter(row.repaymentAt, query.repaymentAt, 'repaymentAt')
@@ -250,8 +251,8 @@ function buildTransactionReportExportWhere(
   const emailText = query.email?.trim();
   if (emailText) and.push({ application: { details: { emailId: { contains: emailText } } } });
 
-  const dob = parseExportDateOnly(query.dob, 'dob');
-  if (dob) and.push({ application: { lead: { leadDetail: { dateOfBirth: dob } } } });
+  const dob = parseExportDateRange(query.dob, 'dob');
+  if (dob) and.push({ application: { lead: { leadDetail: { dateOfBirth: { gte: dob.start, lte: dob.end } } } } });
 
   const panText = query.pan?.trim();
   if (panText) and.push({ application: { lead: { leadDetail: { panNumber: { contains: panText } } } } });
@@ -275,8 +276,8 @@ function buildTransactionReportExportWhere(
     and.push({ application: { details: { gstPercentage: gstOnPfPercent } } });
   }
 
-  const dueDate = parseExportDateOnly(query.dueDate, 'dueDate');
-  if (dueDate) and.push({ loanMaturityDate: dueDate });
+  const dueDate = parseExportDateRange(query.dueDate, 'dueDate');
+  if (dueDate) and.push({ loanMaturityDate: { gte: dueDate.start, lte: dueDate.end } });
 
   return and.length > 0 ? { AND: and } : {};
 }

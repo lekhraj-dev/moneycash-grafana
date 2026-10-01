@@ -214,7 +214,7 @@ export function CustomersPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.createdAt,
       getSortValue: (row) => isoDateTimestamp(row.createdAt),
-      filter: { type: 'date' },
+      filter: { type: 'date-range', placeholder: 'Date range' },
       cellClassName: 'text-brand-muted text-[0.78rem] whitespace-nowrap',
       render: (customer) => formatDateTime(customer.createdAt),
     },
