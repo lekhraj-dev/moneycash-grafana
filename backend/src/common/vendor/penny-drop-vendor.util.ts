@@ -9,18 +9,20 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function collectPennyDropVendorMessage(vendor: unknown): string {
   const err = extractVendorServiceError(vendor);
-  const parts: string[] = [];
-  if (err?.message) parts.push(err.message);
+  // A Set: `serviceError.message` is reported by both extractVendorServiceError and the direct read.
+  const parts = new Set<string>();
+  const add = (m: unknown) => {
+    if (typeof m === 'string' && m.trim()) parts.add(m.trim());
+  };
+  add(err?.message);
 
   if (isRecord(vendor)) {
     const serviceError = isRecord(vendor.serviceError) ? vendor.serviceError : null;
-    if (serviceError && typeof serviceError.message === 'string') {
-      parts.push(serviceError.message);
-    }
-    if (typeof vendor.message === 'string') parts.push(vendor.message);
+    add(serviceError?.message);
+    add(vendor.message);
   }
 
-  return parts.join(' ').trim();
+  return [...parts].join(' ');
 }
 
 /**
