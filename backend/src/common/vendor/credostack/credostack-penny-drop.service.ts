@@ -58,7 +58,24 @@ export class CredostackPennyDropService {
 
     const { name: rawName, ...rest } = body.input;
     const name = sanitizeCredostackPennyDropName(rawName);
-    const outbound = { input: { ...rest, ...(name ? { name } : {}) } };
+    if (!name) {
+      // Credostack requires a 2–100 char name; don't spend a vendor call on a certain rejection.
+      this.logger.warn('Penny drop skipped: beneficiary name is empty after sanitization');
+      return {
+        configured: true,
+        ok: false,
+        httpStatus: 400,
+        vendorBody: {
+          status: 'error',
+          serviceStatusCode: 400,
+          serviceError: {
+            message: 'Invalid Input: beneficiary name is missing or has no valid characters',
+            code: 'INVALID_BENEFICIARY_NAME',
+          },
+        },
+      };
+    }
+    const outbound = { input: { ...rest, name } };
 
     const result = await this.vendorApi.request<unknown, typeof outbound>({
       providerName: 'Credostack',
