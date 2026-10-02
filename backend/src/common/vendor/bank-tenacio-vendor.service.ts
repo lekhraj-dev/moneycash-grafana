@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { CredostackPennyDropService } from './credostack/credostack-penny-drop.service';
 import { VendorApiService } from './vendor-api.service';
 
 export type TenacioPennyDropBody = {
@@ -38,9 +39,17 @@ const PENNY_DROP_TIMEOUT_MS = 60_000;
 export class BankTenacioVendorService {
   private readonly logger = new Logger(BankTenacioVendorService.name);
 
-  constructor(private readonly vendorApi: VendorApiService) {}
+  constructor(
+    private readonly vendorApi: VendorApiService,
+    private readonly credostackPennyDrop: CredostackPennyDropService,
+  ) {}
 
   async postPennyDrop(body: TenacioPennyDropBody, leadId: bigint | null): Promise<VendorCallResult> {
+    // Penny drop now goes through Credostack; set PENNY_DROP_PROVIDER=tenacio to use the old path.
+    if ((process.env.PENNY_DROP_PROVIDER ?? 'credostack').trim().toLowerCase() !== 'tenacio') {
+      return this.credostackPennyDrop.postPennyDrop(body, leadId);
+    }
+
     const auth = this.resolveAuth();
     if (!auth) {
       return this.authMissing();
