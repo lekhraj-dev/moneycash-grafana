@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { VendorApiService } from '../vendor-api.service';
 import {
-  credostackPennyDropToTenacioEnvelope,
+  credostackPennyDropToVendorEnvelope,
   sanitizeCredostackPennyDropName,
 } from './credostack-penny-drop-response.util';
 
@@ -13,7 +13,7 @@ type VendorCallResult = {
   vendorBody: unknown | null;
 };
 
-/** Same request body moneyCash already sends to Tenacio. */
+/** Penny-drop request body. */
 export type PennyDropRequestBody = {
   input: {
     mobileNumber: string;
@@ -35,7 +35,7 @@ const PENNY_DROP_TIMEOUT_MS = 60_000;
  * (`X-Client-Code`, `moneycash`), `CREDOSTACK_API_KEY` (`X-Api-Key`), optional
  * `CREDOSTACK_PENNY_DROP_PATH` (defaults to `penny-drop/verify`).
  *
- * The response is reshaped to the Tenacio envelope so callers need no changes.
+ * The response is reshaped to the `{ status, serviceStatusCode, serviceError }` envelope the callers read.
  */
 @Injectable()
 export class CredostackPennyDropService {
@@ -100,7 +100,7 @@ export class CredostackPennyDropService {
       configured: true,
       ok: result.ok,
       httpStatus: result.httpStatus,
-      vendorBody: credostackPennyDropToTenacioEnvelope(result.httpStatus, result.body),
+      vendorBody: credostackPennyDropToVendorEnvelope(result.httpStatus, result.body),
     };
   }
 }

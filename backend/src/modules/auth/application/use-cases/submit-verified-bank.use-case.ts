@@ -9,14 +9,12 @@ import {
 } from '../../../../common/constants/bank.constants';
 import { REJECTION_REASON } from '../../../../common/constants/rejection-reason.constants';
 import { SmsService } from '../../../../common/sms/sms.service';
-import { BankTenacioVendorService } from '../../../../common/vendor/bank-tenacio-vendor.service';
+import { CredostackPennyDropService } from '../../../../common/vendor/credostack/credostack-penny-drop.service';
+import { isPennyDropBusinessSuccess } from '../../../../common/vendor/credostack/credostack-penny-drop-response.util';
 import {
   isPennyDropInvalidInputOrAttemptLimit,
   pennyDropVendorFailMessage,
 } from '../../../../common/vendor/penny-drop-vendor.util';
-import {
-  isTenacioVendorBusinessSuccess,
-} from '../../../../common/kyc/aadhaar-vendor-parse.util';
 import { compareJourneyNameToPennyDrop, extractPennyDropBankName } from '../../../../common/kyc/penny-drop-name-match.util';
 import { CustomerRepository } from '../../infrastructure/repositories/customer.repository';
 import { LeadRepository } from '../../infrastructure/repositories/lead.repository';
@@ -44,7 +42,7 @@ export class SubmitVerifiedBankUseCase {
   constructor(
     private readonly customers: CustomerRepository,
     private readonly leads: LeadRepository,
-    private readonly bankVendor: BankTenacioVendorService,
+    private readonly bankVendor: CredostackPennyDropService,
     private readonly prisma: PrismaService,
     private readonly sms: SmsService,
     private readonly settings: SettingsRepository,
@@ -173,7 +171,7 @@ export class SubmitVerifiedBankUseCase {
     }
 
     const vendor = pennyOut.vendorBody ?? null;
-    const pennyOk = pennyOut.ok && isTenacioVendorBusinessSuccess(vendor);
+    const pennyOk = pennyOut.ok && isPennyDropBusinessSuccess(vendor);
 
     if (!pennyOk) {
       const nextAttemptsUsed = attemptsUsed + 1;

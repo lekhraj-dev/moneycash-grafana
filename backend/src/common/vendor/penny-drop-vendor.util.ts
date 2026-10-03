@@ -26,7 +26,7 @@ function collectPennyDropVendorMessage(vendor: unknown): string {
 }
 
 /**
- * Tenacio penny-drop envelopes such as:
+ * Penny-drop envelopes such as:
  * `{ status: "error", serviceStatusCode: 400, serviceError: { message: "Invalid Input" } }`
  * or messages about attempts exceeded / retry limit.
  */

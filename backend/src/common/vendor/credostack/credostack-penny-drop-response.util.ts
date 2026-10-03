@@ -6,14 +6,14 @@ const INVALID_INPUT_CODES = new Set(['INVALID_IFSC', 'INVALID_ACCOUNT_NUMBER', '
 
 /**
  * Credostack penny-drop returns `{ status: boolean, serviceStatusCode, data, error }`.
- * The rest of moneyCash was written against the Tenacio envelope, so reshape it:
+ * moneyCash callers read a `{ status, serviceStatusCode, serviceError }` envelope, so reshape it:
  *  - success → `{ status: "success", serviceStatusCode: 200, data }`
  *  - failure → `{ status: "error", serviceStatusCode, serviceError: { message } }`
  *
- * `INVALID_*` input errors become 400 "Invalid Input" (terminal, as with Tenacio). Bank-side
+ * `INVALID_*` input errors become 400 "Invalid Input" (terminal). Bank-side
  * `VERIFICATION_FAILED` becomes 422 so the customer can retry. Unrecognised bodies pass through.
  */
-export function credostackPennyDropToTenacioEnvelope(httpStatus: number | null, body: unknown): unknown {
+export function credostackPennyDropToVendorEnvelope(httpStatus: number | null, body: unknown): unknown {
   if (!isRecord(body)) return body;
 
   if (body.status === true) {
@@ -87,4 +87,9 @@ export function sanitizeCredostackPennyDropName(name: string): string | undefine
     .slice(0, 100)
     .trim();
   return cleaned.length >= 2 ? cleaned : undefined;
+}
+
+/** True when the (reshaped) penny-drop envelope reports success. */
+export function isPennyDropBusinessSuccess(vendor: unknown): boolean {
+  return isRecord(vendor) && vendor.status === 'success';
 }

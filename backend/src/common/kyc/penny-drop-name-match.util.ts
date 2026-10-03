@@ -38,7 +38,7 @@ const BANK_NAME_KEYS = [
 ] as const;
 
 /**
- * Best-effort account-holder name from a Tenacio / Sandbox-style penny-drop envelope.
+ * Best-effort account-holder name from a penny-drop envelope.
  * Prefers nested `data` / `output`, then root.
  */
 export function extractPennyDropBankName(vendor: unknown): string | null {
