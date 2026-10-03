@@ -25,30 +25,42 @@ export function credostackPennyDropToTenacioEnvelope(httpStatus: number | null, 
     };
   }
 
-  const error = isRecord(body.error) ? body.error : null;
-  if (!error) return body;
-
-  // Credostack's own business envelope (status: false + error object), or the generic
+  // Credostack's own business envelope (`status: false`), or the generic
   // `{ success: false, error }` envelope its exception filter uses for 400/401/403/5xx.
+  // `error` may be missing or a plain string; the body is still a failure either way.
   const isBusinessEnvelope = body.status === false;
   const isFilterEnvelope = body.success === false;
   if (!isBusinessEnvelope && !isFilterEnvelope) return body;
+
+  const error: Record<string, unknown> = isRecord(body.error)
+    ? body.error
+    : typeof body.error === 'string'
+      ? { message: body.error }
+      : {};
 
   const code = typeof error.code === 'string' ? error.code : null;
   const detail = typeof error.message === 'string' ? error.message.trim() : '';
 
   let serviceStatusCode: number;
   let message: string;
-  if ((code && INVALID_INPUT_CODES.has(code)) || (isFilterEnvelope && httpStatus === 400)) {
+  // Only customer-correctable codes and bank-side verification failures carry a message that is
+  // safe to show; everything else (auth, validation bugs, 5xx) gets a generic message and the raw
+  // upstream text is kept in `upstreamMessage`, which the customer-facing message never reads.
+  let customerSafe = true;
+  if (code && INVALID_INPUT_CODES.has(code)) {
     serviceStatusCode = 400;
     message = detail ? `Invalid Input: ${detail}` : 'Invalid Input';
   } else if (code === 'VERIFICATION_FAILED') {
     serviceStatusCode = 422;
     message = detail || 'Account could not be verified';
   } else {
+    customerSafe = false;
     const upstream = typeof body.serviceStatusCode === 'number' ? body.serviceStatusCode : null;
     serviceStatusCode = upstream ?? httpStatus ?? 502;
-    message = detail || 'Bank verification failed';
+    // A generic 400 (bad header, our own validation bug) is not proof the customer's input is
+    // wrong, so keep it off the terminal "Invalid Input" path and let the customer retry.
+    if (isFilterEnvelope && serviceStatusCode === 400) serviceStatusCode = 502;
+    message = 'Bank verification failed';
   }
 
   return {
@@ -57,6 +69,7 @@ export function credostackPennyDropToTenacioEnvelope(httpStatus: number | null, 
     ...(typeof body.requestId === 'string' ? { requestId: body.requestId } : {}),
     serviceError: {
       message,
+      ...(!customerSafe && detail ? { upstreamMessage: detail } : {}),
       ...(code ? { code } : {}),
       ...(typeof error.reasonCode === 'string' ? { reasonCode: error.reasonCode } : {}),
       ...(typeof error.retryable === 'boolean' ? { retryable: error.retryable } : {}),
