@@ -47,6 +47,7 @@ import { LosCheckCibilService } from './services/los-check-cibil.service';
 import {
   buildFilteredExportFilename,
   cleanExportFilterValue,
+  cleanExportRangeValue,
   joinExportFilterSummary,
 } from '../../common/xlsx/export-filename.util';
 
@@ -70,7 +71,7 @@ export class ExportLoansQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   grade?: string;
 
   /** Comma-separated `NEW`/`RECURRING`. */
@@ -79,10 +80,10 @@ export class ExportLoansQueryDto {
   @MaxLength(40)
   customerType?: string;
 
-  /** YYYY-MM-DD */
+  /** `from|to` date-range value (see `parseExportDatetimeRange`). */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   repayBy?: string;
 
   @IsOptional()
@@ -90,10 +91,10 @@ export class ExportLoansQueryDto {
   @MaxLength(40)
   status?: string;
 
-  /** YYYY-MM-DD */
+  /** `from|to` date-range value (see `parseExportDatetimeRange`). */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   disbursed?: string;
 
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored otherwise. */
@@ -108,11 +109,11 @@ function describeLoansExportFilters(query: ExportLoansQueryDto): string | null {
   return joinExportFilterSummary([
     query.loan ? `loan ${cleanExportFilterValue(query.loan)}` : null,
     query.borrower ? `borrower ${cleanExportFilterValue(query.borrower)}` : null,
-    query.grade ? `grade ${cleanExportFilterValue(query.grade, 1)?.toUpperCase()}` : null,
+    query.grade ? `grade ${cleanExportFilterValue(query.grade, 40)?.toUpperCase()}` : null,
     query.customerType ? `customer type ${cleanExportFilterValue(query.customerType, 40)}` : null,
-    query.repayBy ? `repay by ${cleanExportFilterValue(query.repayBy, 10)}` : null,
+    query.repayBy ? `repay by ${cleanExportRangeValue(query.repayBy)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
-    query.disbursed ? `disbursed ${cleanExportFilterValue(query.disbursed, 10)}` : null,
+    query.disbursed ? `disbursed ${cleanExportRangeValue(query.disbursed)}` : null,
   ]);
 }
 
@@ -149,7 +150,7 @@ export class ExportApplicationsQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   grade?: string;
 
   /** Comma-separated `NEW`/`RECURRING`. */
@@ -165,12 +166,12 @@ export class ExportApplicationsQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(60)
+  @MaxLength(300)
   stage?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(40)
+  @MaxLength(300)
   status?: string;
 
   @IsOptional()
@@ -181,13 +182,13 @@ export class ExportApplicationsQueryDto {
   /** YYYY-MM-DD */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   created?: string;
 
   /** YYYY-MM-DD */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   modified?: string;
 
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored otherwise. */
@@ -205,14 +206,14 @@ function describeApplicationsExportFilters(query: ExportApplicationsQueryDto): s
     query.mobile ? `mobile ${cleanExportFilterValue(query.mobile)}` : null,
     query.email ? `email ${cleanExportFilterValue(query.email)}` : null,
     query.cibil ? `cibil ${cleanExportFilterValue(query.cibil, 6)}` : null,
-    query.grade ? `grade ${cleanExportFilterValue(query.grade, 1)?.toUpperCase()}` : null,
+    query.grade ? `grade ${cleanExportFilterValue(query.grade, 40)?.toUpperCase()}` : null,
     query.customerType ? `customer type ${cleanExportFilterValue(query.customerType, 40)}` : null,
     query.loan ? `loan ${cleanExportFilterValue(query.loan, 12)}` : null,
     query.stage ? `stage ${cleanExportFilterValue(query.stage)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,
-    query.created ? `created ${cleanExportFilterValue(query.created, 10)}` : null,
-    query.modified ? `modified ${cleanExportFilterValue(query.modified, 10)}` : null,
+    query.created ? `created ${cleanExportRangeValue(query.created)}` : null,
+    query.modified ? `modified ${cleanExportRangeValue(query.modified)}` : null,
   ]);
 }
 
@@ -258,12 +259,12 @@ export class ExportLeadsQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(4)
+  @MaxLength(20)
   'pan-verified'?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(40)
+  @MaxLength(300)
   status?: string;
 
   @IsOptional()
@@ -279,7 +280,7 @@ export class ExportLeadsQueryDto {
   /** YYYY-MM-DD */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   created?: string;
 
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored otherwise. */
@@ -299,11 +300,11 @@ function describeLeadsExportFilters(query: ExportLeadsQueryDto): string | null {
     query.occupation ? `occupation ${cleanExportFilterValue(query.occupation)}` : null,
     query.city ? `city ${cleanExportFilterValue(query.city)}` : null,
     query.cibil ? `cibil ${cleanExportFilterValue(query.cibil, 6)}` : null,
-    query['pan-verified'] ? `pan status ${cleanExportFilterValue(query['pan-verified'], 4)}` : null,
+    query['pan-verified'] ? `pan status ${cleanExportFilterValue(query['pan-verified'], 20)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,
     query.source ? `source ${cleanExportFilterValue(query.source)}` : null,
-    query.created ? `created ${cleanExportFilterValue(query.created, 10)}` : null,
+    query.created ? `created ${cleanExportRangeValue(query.created)}` : null,
   ]);
 }
 
@@ -394,7 +395,7 @@ export class ExportLeadReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(120) customer?: string;
   @IsOptional() @IsString() @MaxLength(20) mobile?: string;
   @IsOptional() @IsString() @MaxLength(20) pan?: string;
-  @IsOptional() @IsString() @MaxLength(10) dob?: string;
+  @IsOptional() @IsString() @MaxLength(40) dob?: string;
   @IsOptional() @IsString() @MaxLength(300) city?: string;
   @IsOptional() @IsString() @MaxLength(300) state?: string;
   @IsOptional() @IsString() @MaxLength(300) purpose?: string;
@@ -437,7 +438,7 @@ export class ExportTransactionReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(120) customer?: string;
   @IsOptional() @IsString() @MaxLength(20) mobile?: string;
   @IsOptional() @IsString() @MaxLength(120) email?: string;
-  @IsOptional() @IsString() @MaxLength(10) dob?: string;
+  @IsOptional() @IsString() @MaxLength(40) dob?: string;
   @IsOptional() @IsString() @MaxLength(20) pan?: string;
   @IsOptional() @IsString() @MaxLength(40) disbursedAt?: string;
   @IsOptional() @IsString() @MaxLength(20) disbursedAmount?: string;
@@ -447,7 +448,7 @@ export class ExportTransactionReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(20) processingFeeAmount?: string;
   @IsOptional() @IsString() @MaxLength(20) gstOnPfPercent?: string;
   @IsOptional() @IsString() @MaxLength(20) gstAmount?: string;
-  @IsOptional() @IsString() @MaxLength(10) dueDate?: string;
+  @IsOptional() @IsString() @MaxLength(40) dueDate?: string;
   @IsOptional() @IsString() @MaxLength(40) repaymentAt?: string;
   @IsOptional() @IsString() @MaxLength(10) daysExceeded?: string;
   @IsOptional() @IsString() @MaxLength(20) penalCharges?: string;

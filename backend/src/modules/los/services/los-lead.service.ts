@@ -20,7 +20,8 @@ import { TENACIO_SERVICE_PAN_NAME_DOB } from '../../../common/vendor/tenacio/ten
 import { resolveCibilVendorDisplayName } from '../../../common/vendor/cibil-vendor.util';
 import {
   matchesExportTextFilter,
-  parseExportIstDayRange,
+  parseExportDatetimeRange,
+  parseExportMultiSelect,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import type { ExportLeadsQueryDto } from '../los-data.controller';
@@ -362,23 +363,22 @@ export class LosLeadService {
       and.push({ leadDetail: { bureauReport: { cibilScore } } });
     }
 
-    const panVerifiedText = query['pan-verified']?.trim();
-    if (panVerifiedText) {
-      const panVerified = Number(panVerifiedText);
-      if (!Number.isFinite(panVerified)) {
-        throw new BadRequestException('pan-verified must be a number.');
+    const panVerifiedValues = parseExportMultiSelect(query['pan-verified']).map(Number);
+    if (panVerifiedValues.length > 0) {
+      if (panVerifiedValues.some((value) => !Number.isInteger(value))) {
+        throw new BadRequestException('pan-verified must be one or more numbers.');
       }
-      and.push({ leadDetail: { panVerified } });
+      and.push({ leadDetail: { panVerified: { in: panVerifiedValues } } });
     }
 
-    const statusText = query.status?.trim();
-    if (statusText) {
-      and.push({ leadStatus: { name: statusText } });
+    const statuses = parseExportMultiSelect(query.status);
+    if (statuses.length > 0) {
+      and.push({ leadStatus: { name: { in: statuses } } });
     }
 
-    const createdRange = parseExportIstDayRange(query.created, 'created');
+    const createdRange = parseExportDatetimeRange(query.created, 'created');
     if (createdRange) {
-      and.push({ createdAt: { gte: createdRange.start, lt: createdRange.end } });
+      and.push({ createdAt: { gte: createdRange.start, lte: createdRange.end } });
     }
 
     return and.length > 0 ? { AND: and } : {};

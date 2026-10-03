@@ -29,6 +29,7 @@ import { APPLICATION_JOURNEY_STAGE_FILTER_OPTIONS } from '@/lib/constants/applic
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
 import { resolveApplicationStageLabel } from '@/lib/customer-journey';
 import { formatPersonName } from '@/lib/format-person-name';
+import { parseMultiSelect } from '@/lib/multi-select';
 import { BANK_DETAIL_FAILED_LABEL, PENNY_DROP_FAILED_LABEL } from '@/lib/penny-drop-grant-retry-eligibility';
 import { rejectionReasonDisplayLabel } from '@/lib/rejection-reason-label';
 import { MarkInternalTestingButton, useCanMarkInternalTesting } from '@/components/shared/mark-internal-testing-button';
@@ -461,9 +462,9 @@ export function ApplicationsPanel() {
       getFilterValue: (row) => row.cibilCreditAssessmentCategory ?? '',
       getSortValue: (row) => row.cibilCreditAssessmentCategory ?? '',
       filter: {
-        type: 'select',
+        type: 'multi-select',
+        placeholder: 'Grades',
         options: CUSTOMER_GRADE_FILTER_OPTIONS,
-        matches: (row, value) => row.cibilCreditAssessmentCategory === value,
       },
       render: (app) => <GradeBadge category={app.cibilCreditAssessmentCategory} />,
     },
@@ -500,9 +501,9 @@ export function ApplicationsPanel() {
       getFilterValue: (row) => applicationStageLabel(row),
       getSortValue: (row) => applicationStageLabel(row).toLowerCase(),
       filter: {
-        type: 'select',
+        type: 'multi-select',
+        placeholder: 'Stages',
         options: [...APPLICATION_JOURNEY_STAGE_FILTER_OPTIONS],
-        matches: (row, value) => applicationStageLabel(row) === value,
       },
       render: (app) => <StageCell app={app} />,
     },
@@ -513,14 +514,14 @@ export function ApplicationsPanel() {
       getFilterValue: (row) => applicationRowStatus(row).code,
       getSortValue: (row) => applicationRowStatus(row).label.toLowerCase(),
       filter: {
-        type: 'select',
+        type: 'multi-select',
+        placeholder: 'Statuses',
         options: statuses.map((s) => ({ value: s.code, label: s.displayName })),
         matches: (row, value) => {
-          const status = applicationRowStatus(row);
-          if (value === 'REJECTED') {
-            return status.code.toUpperCase().includes('REJECT');
-          }
-          return status.code === value;
+          const code = applicationRowStatus(row).code;
+          return parseMultiSelect(value).some((selected) =>
+            selected === 'REJECTED' ? code.toUpperCase().includes('REJECT') : code === selected,
+          );
         },
       },
       render: (app) => {
@@ -553,7 +554,7 @@ export function ApplicationsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.createdAt,
       getSortValue: (row) => isoDateTimestamp(row.createdAt),
-      filter: { type: 'date' },
+      filter: { type: 'datetime-range', placeholder: 'Date & time range' },
       cellClassName: 'text-brand-muted whitespace-nowrap text-[0.78rem]',
       render: (app) => formatDateTime(app.createdAt),
     },
@@ -563,7 +564,7 @@ export function ApplicationsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.updatedAt,
       getSortValue: (row) => isoDateTimestamp(row.updatedAt),
-      filter: { type: 'date' },
+      filter: { type: 'datetime-range', placeholder: 'Date & time range' },
       cellClassName: 'text-brand-muted whitespace-nowrap text-[0.78rem]',
       render: (app) => formatDateTime(app.updatedAt),
     },

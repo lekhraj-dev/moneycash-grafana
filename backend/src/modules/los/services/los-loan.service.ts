@@ -38,8 +38,9 @@ import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/si
 import {
   matchesExportMultiSelectFilter,
   matchesExportTextFilter,
-  parseExportDateOnly,
-  parseExportIstDayRange,
+  parseExportDateRange,
+  parseExportDatetimeRange,
+  parseExportMultiSelect,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
@@ -410,26 +411,26 @@ export class LosLoanService {
   private buildExportWhere(query: ExportLoansQueryDto): Prisma.LoanAccountWhereInput {
     const and: Prisma.LoanAccountWhereInput[] = [];
 
-    const grade = query.grade?.trim().toUpperCase();
-    if (grade) {
-      if (!CIBIL_GRADE_SET.has(grade as CibilGrade)) {
-        throw new BadRequestException('grade must be one of A-H.');
+    const grades = parseExportMultiSelect(query.grade).map((value) => value.toUpperCase());
+    if (grades.length > 0) {
+      if (grades.some((grade) => !CIBIL_GRADE_SET.has(grade as CibilGrade))) {
+        throw new BadRequestException('grade must be one or more of A-H.');
       }
       and.push({
         application: {
-          lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: grade } } } },
+          lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: { in: grades } } } } },
         },
       });
     }
 
-    const repayByDate = parseExportDateOnly(query.repayBy, 'repayBy');
-    if (repayByDate) {
-      and.push({ loanMaturityDate: repayByDate });
+    const repayByRange = parseExportDateRange(query.repayBy, 'repayBy');
+    if (repayByRange) {
+      and.push({ loanMaturityDate: { gte: repayByRange.start, lte: repayByRange.end } });
     }
 
-    const disbursedRange = parseExportIstDayRange(query.disbursed, 'disbursed');
+    const disbursedRange = parseExportDatetimeRange(query.disbursed, 'disbursed');
     if (disbursedRange) {
-      and.push({ disbursedAt: { gte: disbursedRange.start, lt: disbursedRange.end } });
+      and.push({ disbursedAt: { gte: disbursedRange.start, lte: disbursedRange.end } });
     }
 
     const statusText = query.status?.trim();

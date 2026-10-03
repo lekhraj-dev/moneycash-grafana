@@ -312,9 +312,9 @@ export function LoansPanel() {
       getFilterValue: (row) => row.cibilCreditAssessmentCategory ?? '',
       getSortValue: (row) => row.cibilCreditAssessmentCategory ?? '',
       filter: {
-        type: 'select',
+        type: 'multi-select',
+        placeholder: 'Grades',
         options: CUSTOMER_GRADE_FILTER_OPTIONS,
-        matches: (row, value) => row.cibilCreditAssessmentCategory === value,
       },
       render: (loan) => <GradeBadge category={loan.cibilCreditAssessmentCategory} />,
     },
@@ -401,7 +401,7 @@ export function LoansPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.loanMaturityDate ?? '',
       getSortValue: (row) => isoDateTimestamp(row.loanMaturityDate),
-      filter: { type: 'date' },
+      filter: { type: 'date-range', placeholder: 'Date range' },
       cellClassName: 'whitespace-nowrap text-brand-text',
       render: (loan) => {
         const overdue = isLoanPastDue(loan);
@@ -468,7 +468,7 @@ export function LoansPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.disbursedAt ?? '',
       getSortValue: (row) => isoDateTimestamp(row.disbursedAt),
-      filter: { type: 'date' },
+      filter: { type: 'date-range', placeholder: 'Date range' },
       cellClassName: 'whitespace-nowrap text-brand-muted',
       render: (loan) => formatDateTime(loan.disbursedAt),
     },

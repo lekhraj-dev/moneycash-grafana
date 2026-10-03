@@ -39,8 +39,8 @@ export type ListVendorApiLogsParams = {
   applicationNumber?: string;
   requestPath?: string;
   outcome?: string;
-  requestedFrom?: string;
-  requestedTo?: string;
+  /** Serialized `from|to` date range (see `lib/datetime-range.ts`). */
+  requestedAt?: string;
 };
 
 export type ListVendorApiLogsResponse = {
