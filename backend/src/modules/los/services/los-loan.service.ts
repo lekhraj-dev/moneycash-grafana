@@ -410,6 +410,11 @@ export class LosLoanService {
       });
     }
 
+    const customerTypes = parseCustomerTypeFilter(query.customerType);
+    if (customerTypes) {
+      and.push({ application: { lead: { customerType: { in: customerTypes } } } });
+    }
+
     const repayByRange = parseExportDateRange(query.repayBy, 'repayBy');
     if (repayByRange) {
       and.push({ loanMaturityDate: { gte: repayByRange.start, lte: repayByRange.end } });

@@ -1,6 +1,6 @@
 /** Fixed two-value badge for the "New" vs "Recurring" customer-type column, reused across Lead
  * Report, Bureau Report, Applications, and Loans — a customer is "Recurring" only once they have a
- * fully repaid loan under a *different* journey (see `customer-recurring-status.util.ts` on the
+ * disbursed loan under a *different* journey (see `customer-recurring-status.util.ts` on the
  * backend), so unlike other status columns this one only ever takes these two values. */
 export function CustomerTypeBadge({ customerType, label }: { customerType: 'NEW' | 'RECURRING'; label: string }) {
   const style =
