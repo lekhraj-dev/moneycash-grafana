@@ -7,6 +7,7 @@ import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constant
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
 import { generateLeadNumber } from '../../../common/loan/application-number.util';
 import { customerHasOpenLoan } from '../../../common/loan/customer-open-loan.util';
+import type { CustomerType } from '../../../common/constants/customer-type.constants';
 import { resolveCustomerTypeForNewLead } from '../../../common/loan/customer-recurring-status.util';
 import { loadBreSettings } from '../../../common/bre/bre-settings.loader';
 import { PreBreCheckService } from '../../../common/bre/pre-bre-check.service';
@@ -744,6 +745,7 @@ export class LosLeadService {
         leadStatusId: newStatus.id,
         sourceId: source.sourceId,
         isInternalTesting: source.isInternalTesting,
+        previousCustomerType: source.customerType as CustomerType | null,
         leadStatusNote: `Reapplied by LOS admin from rejected lead ${source.leadNumber}.`,
       });
 
@@ -905,9 +907,12 @@ export class LosLeadService {
       sourceId: number | null;
       isInternalTesting: boolean;
       leadStatusNote: string;
+      previousCustomerType?: CustomerType | null;
     },
   ) {
-    const customerType = await resolveCustomerTypeForNewLead(tx, data.customerId);
+    // Reapply keeps the old lead's customer type; otherwise derive it from loan history.
+    const customerType =
+      data.previousCustomerType ?? (await resolveCustomerTypeForNewLead(tx, data.customerId));
     let lastError: unknown;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {
