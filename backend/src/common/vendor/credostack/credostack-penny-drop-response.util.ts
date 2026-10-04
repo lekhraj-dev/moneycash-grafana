@@ -10,8 +10,9 @@ const INVALID_INPUT_CODES = new Set(['INVALID_IFSC', 'INVALID_ACCOUNT_NUMBER', '
  *  - success → `{ status: "success", serviceStatusCode: 200, data }`
  *  - failure → `{ status: "error", serviceStatusCode, serviceError: { message } }`
  *
- * `INVALID_*` input errors become 400 "Invalid Input" (terminal). Bank-side
- * `VERIFICATION_FAILED` becomes 422 so the customer can retry. Unrecognised bodies pass through.
+ * Nothing here is terminal on its own: `INVALID_*` input errors and bank-side `VERIFICATION_FAILED`
+ * become a retryable 422, and any other failure never keeps a 400 (it becomes 502). Only the
+ * attempt limit in the use case fails the application. Unrecognised bodies pass through.
  */
 export function credostackPennyDropToVendorEnvelope(httpStatus: number | null, body: unknown): unknown {
   if (!isRecord(body)) return body;
@@ -48,8 +49,8 @@ export function credostackPennyDropToVendorEnvelope(httpStatus: number | null, b
   // upstream text is kept in `upstreamMessage`, which the customer-facing message never reads.
   let customerSafe = true;
   if (code && INVALID_INPUT_CODES.has(code)) {
-    serviceStatusCode = 400;
-    message = detail ? `Invalid Input: ${detail}` : 'Invalid Input';
+    serviceStatusCode = 422;
+    message = detail ? `Invalid details: ${detail}` : 'Invalid bank details. Please check and try again.';
   } else if (code === 'VERIFICATION_FAILED') {
     serviceStatusCode = 422;
     message = detail || 'Account could not be verified';
@@ -58,8 +59,8 @@ export function credostackPennyDropToVendorEnvelope(httpStatus: number | null, b
     const upstream = typeof body.serviceStatusCode === 'number' ? body.serviceStatusCode : null;
     serviceStatusCode = upstream ?? httpStatus ?? 502;
     // A generic 400 (bad header, our own validation bug) is not proof the customer's input is
-    // wrong, so keep it off the terminal "Invalid Input" path and let the customer retry.
-    if (isFilterEnvelope && serviceStatusCode === 400) serviceStatusCode = 502;
+    // wrong, so report it as a retryable upstream failure for both envelopes.
+    if (serviceStatusCode === 400) serviceStatusCode = 502;
     message = 'Bank verification failed';
   }
 

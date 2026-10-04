@@ -11,10 +11,7 @@ import { REJECTION_REASON } from '../../../../common/constants/rejection-reason.
 import { SmsService } from '../../../../common/sms/sms.service';
 import { CredostackPennyDropService } from '../../../../common/vendor/credostack/credostack-penny-drop.service';
 import { isPennyDropBusinessSuccess } from '../../../../common/vendor/credostack/credostack-penny-drop-response.util';
-import {
-  isPennyDropInvalidInputOrAttemptLimit,
-  pennyDropVendorFailMessage,
-} from '../../../../common/vendor/penny-drop-vendor.util';
+import { pennyDropVendorFailMessage } from '../../../../common/vendor/penny-drop-vendor.util';
 import { compareJourneyNameToPennyDrop, extractPennyDropBankName } from '../../../../common/kyc/penny-drop-name-match.util';
 import { CustomerRepository } from '../../infrastructure/repositories/customer.repository';
 import { LeadRepository } from '../../infrastructure/repositories/lead.repository';
@@ -197,8 +194,8 @@ export class SubmitVerifiedBankUseCase {
         });
       });
       const retryLimitReached = nextAttemptsUsed >= attemptsAllowed;
-      const terminal =
-        retryLimitReached || isPennyDropInvalidInputOrAttemptLimit(vendor);
+      // Only the attempt limit is terminal; every vendor failure is retryable until then.
+      const terminal = retryLimitReached;
       const applicationStatus = terminal
         ? await this.markPennyDropFailed({
             applicationId: applicationRow.id,

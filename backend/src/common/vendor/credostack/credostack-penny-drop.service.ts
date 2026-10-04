@@ -60,17 +60,18 @@ export class CredostackPennyDropService {
     const name = sanitizeCredostackPennyDropName(rawName);
     if (!name) {
       // Credostack requires a 2–100 char name; don't spend a vendor call on a certain rejection.
+      // Retryable (422): the customer can correct the name, and the attempt limit still applies.
       this.logger.warn('Penny drop skipped: beneficiary name is empty after sanitization');
       return {
         configured: true,
         ok: false,
-        httpStatus: 400,
+        httpStatus: 422,
         vendorBody: {
           status: 'error',
-          serviceStatusCode: 400,
+          serviceStatusCode: 422,
           serviceError: {
-            message: 'Invalid Input: beneficiary name is missing or has no valid characters',
-            code: 'INVALID_BENEFICIARY_NAME',
+            message: 'Enter the account holder name using English letters and numbers only.',
+            code: 'INVALID_NAME_CHARACTERS',
           },
         },
       };
@@ -87,6 +88,8 @@ export class CredostackPennyDropService {
       sensitiveHeaderNames: ['x-api-key', 'x-client-code'],
       body: outbound,
       leadId,
+      // The bank use case handles retryable failures; an outage must not park the whole lead.
+      skipInternalErrorEscalation: true,
       timeoutMs: PENNY_DROP_TIMEOUT_MS,
       redactRequest: (b) => {
         const input = b?.input as Record<string, unknown> | undefined;

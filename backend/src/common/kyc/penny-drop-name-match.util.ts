@@ -37,17 +37,31 @@ const BANK_NAME_KEYS = [
   'name',
 ] as const;
 
+/** Candidate objects that may hold penny-drop fields, most specific first (e.g. `data.result`). */
+function collectPennyDropBags(vendor: Record<string, unknown>): Record<string, unknown>[] {
+  const bags: Record<string, unknown>[] = [];
+  const add = (v: unknown) => {
+    if (isRecord(v)) bags.push(v);
+  };
+  if (isRecord(vendor.data)) {
+    add(vendor.data.result);
+    add(vendor.data.output);
+    bags.push(vendor.data);
+  }
+  add(vendor.result);
+  add(vendor.output);
+  bags.push(vendor);
+  return bags;
+}
+
 /**
  * Best-effort account-holder name from a penny-drop envelope.
- * Prefers nested `data` / `output`, then root.
+ * Prefers nested `data.result` / `data.output` / `data`, then `result` / `output`, then root.
  */
 export function extractPennyDropBankName(vendor: unknown): string | null {
   if (!isRecord(vendor)) return null;
 
-  const bags: Record<string, unknown>[] = [];
-  if (isRecord(vendor.data)) bags.push(vendor.data);
-  if (isRecord(vendor.output)) bags.push(vendor.output);
-  bags.push(vendor);
+  const bags = collectPennyDropBags(vendor);
 
   for (const bag of bags) {
     const direct = pickString(bag, [...BANK_NAME_KEYS]);
@@ -73,10 +87,7 @@ export function extractPennyDropBankName(vendor: unknown): string | null {
 export function extractPennyDropNameMatchFlag(vendor: unknown): boolean | null {
   if (!isRecord(vendor)) return null;
 
-  const bags: Record<string, unknown>[] = [];
-  if (isRecord(vendor.data)) bags.push(vendor.data);
-  if (isRecord(vendor.output)) bags.push(vendor.output);
-  bags.push(vendor);
+  const bags = collectPennyDropBags(vendor);
 
   for (const bag of bags) {
     for (const key of ['nameMatch', 'name_match', 'isNameMatch', 'is_name_match', 'nameMatched'] as const) {
