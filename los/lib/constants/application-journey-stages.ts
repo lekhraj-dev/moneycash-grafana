@@ -1,14 +1,14 @@
 /**
  * Canonical customer-journey stages for an application.
- * Order matches customer portal: letter review → DigiLocker KYC (selfie) → liveness → bank → refs → sanction OTP.
+ * Order matches customer portal: letter review → Aadhaar KYC (selfie) → liveness → bank → refs → sanction OTP.
  */
 export const APPLICATION_JOURNEY_STAGES = [
   { id: 'profile', label: 'Profile' },
   { id: 'credit', label: 'PAN & bureau' },
   { id: 'loan', label: 'Loan offer' },
-  { id: 'email', label: 'Email OTP' },
+  { id: 'email', label: 'Email verification' },
   { id: 'letter', label: 'Sanction letter' },
-  { id: 'digilockerKyc', label: 'DigiLocker KYC' },
+  { id: 'digilockerKyc', label: 'Aadhaar KYC' },
   { id: 'livenessKyc', label: 'Liveness KYC' },
   { id: 'bank', label: 'Bank details' },
   { id: 'refs', label: 'References' },

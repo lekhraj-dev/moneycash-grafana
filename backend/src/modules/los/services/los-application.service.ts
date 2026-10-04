@@ -77,7 +77,8 @@ import {
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
 import {
   matchesExportTextFilter,
-  parseExportIstDayRange,
+  parseExportDatetimeRange,
+  parseExportMultiSelect,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import type { ExportApplicationsQueryDto } from '../los-data.controller';
@@ -395,9 +396,9 @@ const APPLICATION_DUMP_STAGE_ORDER = [
   { id: 'profile', label: 'Profile' },
   { id: 'credit', label: 'PAN & bureau' },
   { id: 'loan', label: 'Loan offer' },
-  { id: 'email', label: 'Email OTP' },
+  { id: 'email', label: 'Email verification' },
   { id: 'letter', label: 'Sanction letter' },
-  { id: 'digilockerKyc', label: 'DigiLocker KYC' },
+  { id: 'digilockerKyc', label: 'Aadhaar KYC' },
   { id: 'livenessKyc', label: 'Liveness KYC' },
   { id: 'bank', label: 'Bank details' },
   { id: 'refs', label: 'References' },
@@ -867,13 +868,13 @@ export class LosApplicationService {
       and.push({ lead: { leadDetail: { bureauReport: { cibilScore } } } });
     }
 
-    const grade = query.grade?.trim().toUpperCase();
-    if (grade) {
-      if (!CIBIL_GRADE_SET.has(grade as CibilGrade)) {
-        throw new BadRequestException('grade must be one of A-H.');
+    const grades = parseExportMultiSelect(query.grade).map((value) => value.toUpperCase());
+    if (grades.length > 0) {
+      if (grades.some((grade) => !CIBIL_GRADE_SET.has(grade as CibilGrade))) {
+        throw new BadRequestException('grade must be one or more of A-H.');
       }
       and.push({
-        lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: grade } } } },
+        lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: { in: grades } } } } },
       });
     }
 
@@ -886,28 +887,28 @@ export class LosApplicationService {
       and.push({ details: { selectedLoanAmount: loanAmount } });
     }
 
-    const statusText = query.status?.trim();
-    if (statusText) {
-      and.push(
-        statusText.toUpperCase() === 'REJECTED'
-          ? {
-              OR: [
-                { lead: { leadStatus: { name: { contains: 'REJECT' } } } },
-                { applicationStatus: { name: { contains: 'REJECT' } } },
-              ],
-            }
-          : { applicationStatus: { name: statusText } },
-      );
+    const statuses = parseExportMultiSelect(query.status);
+    if (statuses.length > 0) {
+      const names = statuses.filter((status) => status.toUpperCase() !== 'REJECTED');
+      const or: Prisma.ApplicationWhereInput[] = [];
+      if (names.length < statuses.length) {
+        or.push(
+          { lead: { leadStatus: { name: { contains: 'REJECT' } } } },
+          { applicationStatus: { name: { contains: 'REJECT' } } },
+        );
+      }
+      if (names.length > 0) or.push({ applicationStatus: { name: { in: names } } });
+      and.push({ OR: or });
     }
 
-    const createdRange = parseExportIstDayRange(query.created, 'created');
+    const createdRange = parseExportDatetimeRange(query.created, 'created');
     if (createdRange) {
-      and.push({ createdAt: { gte: createdRange.start, lt: createdRange.end } });
+      and.push({ createdAt: { gte: createdRange.start, lte: createdRange.end } });
     }
 
-    const modifiedRange = parseExportIstDayRange(query.modified, 'modified');
+    const modifiedRange = parseExportDatetimeRange(query.modified, 'modified');
     if (modifiedRange) {
-      and.push({ updatedAt: { gte: modifiedRange.start, lt: modifiedRange.end } });
+      and.push({ updatedAt: { gte: modifiedRange.start, lte: modifiedRange.end } });
     }
 
     return and.length > 0 ? { AND: and } : {};
@@ -977,6 +978,7 @@ export class LosApplicationService {
             fullName: true,
             mobileNumber: true,
             relation: { select: { name: true } },
+            createdAt: true,
           },
         },
         loanAccount: true,
@@ -1302,9 +1304,13 @@ export class LosApplicationService {
         uuid: lead.uuid,
         statusCode: lead.leadStatus.name,
         statusLabel: displayName(lead.leadStatus.name, lead.leadStatus.displayName),
+        updatedAt: lead.updatedAt.toISOString(),
         leadStatusNote: lead.leadStatusNote?.trim() || null,
         bureauFetchedNote: detail?.bureauFetchedNote?.trim() || null,
         bureauFetched: detail?.bureauFetched ?? 0,
+        bureauFetchedAt: detail?.bureauFetchedAt?.toISOString() ?? null,
+        profileSavedAt: detail?.createdAt.toISOString() ?? null,
+        panVerifiedAt: detail?.panVerifiedAt?.toISOString() ?? null,
         rejectionReason: mapLeadRejectionReason(lead.rejectionReason, application.applicationStatus.name),
         sourceName: lead.source?.name ?? null,
         sourceType: lead.source?.type ?? null,
@@ -1342,6 +1348,10 @@ export class LosApplicationService {
           : null,
       },
       referencesCount: application.references.length,
+      referencesSavedAt:
+        application.references.length > 0
+          ? new Date(Math.max(...application.references.map((ref) => ref.createdAt.getTime()))).toISOString()
+          : null,
       references: application.references.map((ref) => ({
         referenceIndex: ref.referenceIndex,
         fullName: formatLosPersonName(ref.fullName) ?? ref.fullName,

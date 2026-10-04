@@ -301,6 +301,8 @@ export class HandleEasebuzzRepaymentCallbackUseCase {
         loanAccountId: loan.id,
         amountInr: (fields.amount || intent?.amountInr || '0').slice(0, 20),
         vendorRef,
+        merchantTxnid: txnid,
+        gatewayTxnAt: parseEasebuzzAddedOn(fields.addedon),
         failureMessage,
         paidAt,
       });
@@ -421,6 +423,8 @@ export class HandleEasebuzzRepaymentCallbackUseCase {
         loanAccountId: loan.id,
         amountInr: (fields.amount || '0').slice(0, 20),
         vendorRef,
+        merchantTxnid: txnid,
+        gatewayTxnAt: parseEasebuzzAddedOn(fields.addedon),
         failureMessage,
         paidAt,
       });
@@ -467,6 +471,7 @@ export class HandleEasebuzzRepaymentCallbackUseCase {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: { error: message },
         message,
         retrieveUrl: '',
@@ -527,6 +532,8 @@ export class HandleEasebuzzRepaymentCallbackUseCase {
         amountInr: expectedAmount,
         bankRef,
         paidAt: input.paidAt,
+        gatewayTxnAt:
+          parseEasebuzzAddedOn(input.fields.addedon) ?? parseEasebuzzAddedOn(txn.addedOn),
       });
       const partial = !settled.closedLoan && settled.repaymentStatus === LOAN_REPAYMENT_STATUS.PARTIAL;
       this.logger.log(
@@ -606,6 +613,8 @@ export class HandleEasebuzzRepaymentCallbackUseCase {
     loanAccountId: bigint;
     amountInr: string;
     vendorRef: string;
+    merchantTxnid: string;
+    gatewayTxnAt: Date | null;
     failureMessage: string;
     paidAt: Date;
   }): Promise<void> {
@@ -628,6 +637,8 @@ export class HandleEasebuzzRepaymentCallbackUseCase {
           utr,
           failure_message,
           vendor_ref,
+          merchant_txnid,
+          gateway_txn_at,
           paid_at,
           created_at
         ) VALUES (
@@ -639,8 +650,10 @@ export class HandleEasebuzzRepaymentCallbackUseCase {
           ${null},
           ${input.failureMessage},
           ${vendorRef},
+          ${input.merchantTxnid.slice(0, 64) || null},
+          ${input.gatewayTxnAt},
           ${input.paidAt},
-          ${input.paidAt}
+          ${new Date()}
         )
       `;
     } catch (error) {

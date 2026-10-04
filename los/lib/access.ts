@@ -68,6 +68,14 @@ export function canDecideLosApplication(
   return !isAgentRole(roleName, hierarchyLevel);
 }
 
+/** Bulk "Check disbursal status" + "Download for manual disbursal" on the applications list — Admin only. */
+export function canBulkManageDisbursals(
+  roleName?: string | null,
+  hierarchyLevel?: number | null,
+): boolean {
+  return isLosAdminRole(roleName, hierarchyLevel);
+}
+
 /** Re-enable KYC selfie / bank verification retries — not available to Agent. */
 export function canRetryLosApplicationSteps(
   roleName?: string | null,

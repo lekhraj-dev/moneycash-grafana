@@ -11,6 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { VendorApiService } from '../vendor/vendor-api.service';
 import {
+  classifyEasebuzzDisbursementStatus,
   isEasebuzzDuplicateUniqueRequestNumber,
   parseEasebuzzQuickTransferInitiate,
   parseEasebuzzQuickTransferRetrieve,
@@ -26,6 +27,8 @@ export type EasebuzzQuickTransferInput = {
   phone: string;
   narration: string;
   leadId: bigint | null;
+  /** Overrides `EASEBUZZ_WIRE_PAYMENT_MODE` (e.g. from the `DISBURSEMENT_PAYMENT_MODE` setting). */
+  paymentMode?: string | null;
   udf1?: string;
   udf2?: string;
   udf3?: string;
@@ -653,6 +656,8 @@ export class EasebuzzWireService {
     amount: string | null;
     easepayid: string | null;
     bankRef: string | null;
+    /** Gateway `addedon` (IST, zone-less) for the retrieved attempt. */
+    addedOn: string | null;
     rawBody: unknown;
     message: string | null;
     retrieveUrl: string;
@@ -667,6 +672,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: null,
         message: 'txnid required',
         retrieveUrl,
@@ -685,6 +691,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: { skipped: true },
         message: null,
         retrieveUrl,
@@ -725,6 +732,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: result.body,
         message: 'Transaction retrieve failed',
         retrieveUrl,
@@ -806,6 +814,7 @@ export class EasebuzzWireService {
     amount: string | null;
     easepayid: string | null;
     bankRef: string | null;
+    addedOn: string | null;
     rawBody: unknown;
     message: string | null;
   } {
@@ -817,6 +826,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: body,
         message: 'Empty transaction response',
       };
@@ -845,6 +855,7 @@ export class EasebuzzWireService {
         amount: null,
         easepayid: null,
         bankRef: null,
+        addedOn: null,
         rawBody: body,
         message: 'txnid mismatch in transaction retrieve',
       };
@@ -858,6 +869,7 @@ export class EasebuzzWireService {
       row?.upi_va,
       row?.bank_reference_number,
     );
+    const addedOn = pickString(row?.addedon, row?.added_on, root.addedon);
 
     const successStatuses = new Set(['success', 'successful', 'captured', 'completed']);
     const apiRejected =
@@ -874,6 +886,7 @@ export class EasebuzzWireService {
       amount,
       easepayid,
       bankRef,
+      addedOn,
       rawBody: body,
       message: ok ? null : pickString(root.message, root.error, row?.error, row?.message),
     };
@@ -890,6 +903,7 @@ export class EasebuzzWireService {
     const accountNumber = input.accountNumber.replace(/\s+/g, '');
     const ifscCode = input.ifscCode.trim().toUpperCase();
     const uniqueRequestNumber = input.uniqueRequestNumber.trim().slice(0, 64);
+    const paymentMode = input.paymentMode?.trim().toUpperCase() || cfg.paymentMode;
 
     // Easebuzz quick-transfer body (no virtual_account_number) — amount sent as number with 2dp.
     const body: Record<string, unknown> = {
@@ -899,7 +913,7 @@ export class EasebuzzWireService {
       account_number: accountNumber,
       ifsc: ifscCode,
       unique_request_number: uniqueRequestNumber,
-      payment_mode: cfg.paymentMode,
+      payment_mode: paymentMode,
       amount: Number(amountStr),
       email: input.email.trim().slice(0, 120),
       phone: input.phone.replace(/\D/g, '').slice(-10),
@@ -923,7 +937,7 @@ export class EasebuzzWireService {
     };
 
     this.logger.log(
-      `[easebuzz] Initiating transfer unique=${uniqueRequestNumber} amount=${amountStr} mode=${cfg.paymentMode}`,
+      `[easebuzz] Initiating transfer unique=${uniqueRequestNumber} amount=${amountStr} mode=${paymentMode}`,
     );
 
     const result = await this.vendorApi.request<unknown, Record<string, unknown>>({
@@ -935,7 +949,7 @@ export class EasebuzzWireService {
       body,
       leadId: input.leadId,
       timeoutMs: cfg.timeoutMs,
-      sensitiveHeaderNames: [cfg.key],
+      plainAuditHeaderNames: ['Authorization', cfg.key],
     });
 
     if (!result.ok) {
@@ -967,6 +981,18 @@ export class EasebuzzWireService {
           parsed.message ?? 'A disbursement payment already exists for this request number.',
         );
       }
+      // Bank-terminal statuses are returned so LOS can set DISBURSAL_FAILED.
+      // Envelope rejects (invalid key, empty body) never created a payout.
+      if (classifyEasebuzzDisbursementStatus(parsed.vendorStatus) === 'failed') {
+        return {
+          ok: true,
+          httpStatus: result.httpStatus,
+          transferId: parsed.transferId,
+          uniqueRequestNumber: input.uniqueRequestNumber,
+          vendorStatus: parsed.vendorStatus,
+          rawBody: result.body,
+        };
+      }
       throw new UnprocessableEntityException(
         parsed.message ?? 'Easebuzz transfer failed. Loan was not disbursed.',
       );
@@ -991,7 +1017,7 @@ export class EasebuzzWireService {
     uniqueRequestNumber: string,
     leadId?: bigint | null,
   ): Promise<AdoptExistingQuickTransferResult> {
-    const existing = await this.retrieveQuickTransfer(uniqueRequestNumber, { leadId });
+    const existing = await this.retrieveTransferStatus(uniqueRequestNumber, { leadId });
     const existingParsed = parseEasebuzzQuickTransferRetrieve(existing.rawBody);
     if (existingParsed.accepted) {
       this.logger.log(
@@ -1027,15 +1053,16 @@ export class EasebuzzWireService {
   }
 
   /**
-   * Live Wire retrieve — GET /api/v1/transfers/?unique_request_number=
-   * Hash = SHA-512(key|unique_request_number|salt). Does not initiate a payout.
+   * Live status for one payout.
+   * GET /api/v1/transfers/{unique_request_number}/?key={key}
+   * Authorization = SHA-512(key|unique_request_number|salt), plus WIRE-API-KEY.
    */
-  async retrieveQuickTransfer(
+  async retrieveTransferStatus(
     uniqueRequestNumber: string,
     options?: { leadId?: bigint | null },
   ): Promise<EasebuzzQuickTransferRetrieveResult> {
     const cfg = this.assertTransferConfiguredOrThrow();
-    const urn = uniqueRequestNumber.trim().slice(0, 64);
+    const urn = uniqueRequestNumber.trim().slice(0, 40);
     if (!urn) {
       return {
         httpOk: false,
@@ -1050,28 +1077,29 @@ export class EasebuzzWireService {
       };
     }
 
-    const retrieveUrl = `${cfg.retrieveUrl.replace(/\/?$/, '/')}?unique_request_number=${encodeURIComponent(urn)}`;
+    const retrieveUrl =
+      `${cfg.retrieveUrl.replace(/\/+$/, '')}/${encodeURIComponent(urn)}/` +
+      `?key=${encodeURIComponent(cfg.key)}`;
     const authorization = createHash('sha512').update(`${cfg.key}|${urn}|${cfg.salt}`, 'utf8').digest('hex');
     const headers: Record<string, string> = {
       Accept: 'application/json',
       Authorization: authorization,
-      [cfg.key]: '',
+      'WIRE-API-KEY': cfg.key,
     };
 
     const result = await this.vendorApi.request<unknown, Record<string, unknown>>({
       providerName: 'Easebuzz',
-      serviceName: 'quick-transfer-retrieve',
+      serviceName: 'transfer-status',
       method: 'GET',
       absoluteUrl: retrieveUrl,
       headers,
-      // GET is sent without a body; this is stored on vendor_api_log.request_payload.
       body: {
         key: cfg.key,
         unique_request_number: urn,
       },
       leadId: options?.leadId ?? null,
       timeoutMs: cfg.timeoutMs,
-      sensitiveHeaderNames: [cfg.key],
+      plainAuditHeaderNames: ['Authorization', 'WIRE-API-KEY'],
     });
 
     const parsed = parseEasebuzzQuickTransferRetrieve(result.body);
@@ -1085,7 +1113,7 @@ export class EasebuzzWireService {
       status: parsed.vendorStatus,
       utr: parsed.transferId,
       failureReason: parsed.accepted ? null : parsed.message,
-      message: httpOk ? parsed.message : result.error?.message ?? parsed.message ?? 'Transfer retrieve failed.',
+      message: httpOk ? parsed.message : result.error?.message ?? parsed.message ?? 'Transfer status check failed.',
       rawBody: result.body,
     };
   }

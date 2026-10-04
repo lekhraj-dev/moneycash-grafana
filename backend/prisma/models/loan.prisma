@@ -67,6 +67,10 @@ model LoanRepayment {
   utr            String?                  @db.VarChar(50)
   failureMessage String?                  @map("failure_message") @db.VarChar(500)
   vendorRef      String?                  @map("vendor_ref") @db.VarChar(64)
+  /// txnid we sent to Easebuzz (Pay Now: loan number + timestamp; EasyCollect: loan number).
+  merchantTxnid  String?                  @map("merchant_txnid") @db.VarChar(64)
+  /// Transaction time reported by the gateway (`addedon`), not when we recorded it.
+  gatewayTxnAt   DateTime?                @map("gateway_txn_at") @db.DateTime(3)
   paidAt         DateTime                 @map("paid_at") @db.DateTime(3)
   createdAt      DateTime                 @default(now()) @map("created_at") @db.DateTime(3)
 
@@ -75,6 +79,7 @@ model LoanRepayment {
   @@index([loanAccountId, paidAt])
   @@index([loanAccountId, status])
   @@index([vendorRef, status])
+  @@index([merchantTxnid])
   @@map("loan_repayment")
 }
 

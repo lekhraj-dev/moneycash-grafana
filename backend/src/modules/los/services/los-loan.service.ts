@@ -36,8 +36,9 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
   matchesExportTextFilter,
-  parseExportDateOnly,
-  parseExportIstDayRange,
+  parseExportDateRange,
+  parseExportDatetimeRange,
+  parseExportMultiSelect,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
@@ -397,31 +398,26 @@ export class LosLoanService {
   private buildExportWhere(query: ExportLoansQueryDto): Prisma.LoanAccountWhereInput {
     const and: Prisma.LoanAccountWhereInput[] = [];
 
-    const grade = query.grade?.trim().toUpperCase();
-    if (grade) {
-      if (!CIBIL_GRADE_SET.has(grade as CibilGrade)) {
-        throw new BadRequestException('grade must be one of A-H.');
+    const grades = parseExportMultiSelect(query.grade).map((value) => value.toUpperCase());
+    if (grades.length > 0) {
+      if (grades.some((grade) => !CIBIL_GRADE_SET.has(grade as CibilGrade))) {
+        throw new BadRequestException('grade must be one or more of A-H.');
       }
       and.push({
         application: {
-          lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: grade } } } },
+          lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: { in: grades } } } } },
         },
       });
     }
 
-    const customerTypes = parseCustomerTypeFilter(query.customerType);
-    if (customerTypes) {
-      and.push({ application: { lead: { customerType: { in: customerTypes } } } });
+    const repayByRange = parseExportDateRange(query.repayBy, 'repayBy');
+    if (repayByRange) {
+      and.push({ loanMaturityDate: { gte: repayByRange.start, lte: repayByRange.end } });
     }
 
-    const repayByDate = parseExportDateOnly(query.repayBy, 'repayBy');
-    if (repayByDate) {
-      and.push({ loanMaturityDate: repayByDate });
-    }
-
-    const disbursedRange = parseExportIstDayRange(query.disbursed, 'disbursed');
+    const disbursedRange = parseExportDatetimeRange(query.disbursed, 'disbursed');
     if (disbursedRange) {
-      and.push({ disbursedAt: { gte: disbursedRange.start, lt: disbursedRange.end } });
+      and.push({ disbursedAt: { gte: disbursedRange.start, lte: disbursedRange.end } });
     }
 
     const statusText = query.status?.trim();
@@ -550,11 +546,15 @@ export class LosLoanService {
         status: string;
         utr: string | null;
         failure_message: string | null;
+        vendor_ref: string | null;
+        merchant_txnid: string | null;
+        gateway_txn_at: Date | null;
         paid_at: Date;
         created_at: Date;
       }>
     >`
-      SELECT uuid, amount, payment_mode, status, utr, failure_message, paid_at, created_at
+      SELECT uuid, amount, payment_mode, status, utr, failure_message, vendor_ref,
+             merchant_txnid, gateway_txn_at, paid_at, created_at
       FROM loan_repayment
       WHERE loan_account_id = ${loan.id}
       ORDER BY paid_at DESC
@@ -754,6 +754,9 @@ export class LosLoanService {
               : 'SUCCESS',
         utr: row.utr,
         failureMessage: row.failure_message,
+        merchantTxnid: row.merchant_txnid,
+        gatewayPaymentId: row.vendor_ref && row.vendor_ref !== row.merchant_txnid ? row.vendor_ref : null,
+        gatewayTxnAt: row.gateway_txn_at?.toISOString() ?? null,
         paidAt: row.paid_at.toISOString(),
         createdAt: row.created_at.toISOString(),
       })),

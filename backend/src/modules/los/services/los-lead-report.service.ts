@@ -20,12 +20,12 @@ import { TENACIO_SERVICE_PAN_NAME_DOB } from '../../../common/vendor/tenacio/ten
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
   EXPORT_EMPTY_FILTER_VALUE,
-  matchesExportDateFilter,
+  matchesExportDateRangeFilter,
   matchesExportDatetimeRangeFilter,
   matchesExportMultiSelectFilter,
   matchesExportNumberRangeFilter,
   matchesExportTextFilter,
-  parseExportDateOnly,
+  parseExportDateRange,
   parseExportDatetimeRange,
   parseExportNumberRange,
   requireAtLeastOneExportFilter,
@@ -461,7 +461,7 @@ export class LosLeadReportService {
       return false;
     if (query.mobile && !matchesExportTextFilter(row.mobileNumber, query.mobile)) return false;
     if (query.pan && !matchesExportTextFilter(row.panNumber, query.pan)) return false;
-    if (query.dob && !matchesExportDateFilter(row.dateOfBirth, query.dob)) return false;
+    if (query.dob && !matchesExportDateRangeFilter(row.dateOfBirth, query.dob, 'dob')) return false;
     if (query.city && !matchesExportMultiSelectFilter(row.city, query.city)) return false;
     if (query.state && !matchesExportMultiSelectFilter(row.state, query.state)) return false;
     if (query.purpose && !matchesExportMultiSelectFilter(row.purposeOfLoan, query.purpose)) return false;
@@ -615,8 +615,8 @@ export class LosLeadReportService {
     const panText = query.pan?.trim();
     if (panText) and.push({ leadDetail: { panNumber: { contains: panText } } });
 
-    const dob = parseExportDateOnly(query.dob, 'dob');
-    if (dob) and.push({ leadDetail: { dateOfBirth: dob } });
+    const dob = parseExportDateRange(query.dob, 'dob');
+    if (dob) and.push({ leadDetail: { dateOfBirth: { gte: dob.start, lte: dob.end } } });
 
     const cityValues = this.multiSelectSqlValues(query.city);
     if (cityValues) and.push({ leadDetail: { city: { name: { in: cityValues } } } });

@@ -1,5 +1,20 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { IsOptional, IsString, MaxLength } from 'class-validator';
 import type { Request, Response } from 'express';
 import { LosAuthGuard } from './auth/los-auth.guard';
@@ -8,6 +23,7 @@ import { LosAdminGuard } from './auth/los-admin.guard';
 import type { LosSessionPayload } from './auth/los-session.service';
 import { RejectWorkspaceRecordDto } from './dto/reject-workspace-record.dto';
 import { WaiveLoanChargesDto } from './dto/waive-loan-charges.dto';
+import { ManualDisbursalExportDto } from './dto/manual-disbursal-export.dto';
 import { LosLeadService } from './services/los-lead.service';
 import { LosApplicationService } from './services/los-application.service';
 import { LosPennyDropRecheckService } from './services/los-penny-drop-recheck.service';
@@ -16,6 +32,12 @@ import { LosDashboardService } from './services/los-dashboard.service';
 import { LosMasterService } from './services/los-master.service';
 import { LosRejectionService } from './services/los-rejection.service';
 import { LosDisbursementService } from './services/los-disbursement.service';
+import { LosManualDisbursalExportService } from './services/los-manual-disbursal-export.service';
+import {
+  LosManualDisbursalUploadService,
+  MAX_MANUAL_DISBURSAL_FILE_BYTES,
+} from './services/los-manual-disbursal-upload.service';
+import type { UploadedFileLike } from '../../common/types/uploaded-file';
 import { LosLoanService } from './services/los-loan.service';
 import { LosLoanRepaymentSyncService } from './services/los-loan-repayment-sync.service';
 import { LosBureauReportService } from './services/los-bureau-report.service';
@@ -25,6 +47,7 @@ import { LosCheckCibilService } from './services/los-check-cibil.service';
 import {
   buildFilteredExportFilename,
   cleanExportFilterValue,
+  cleanExportRangeValue,
   joinExportFilterSummary,
 } from '../../common/xlsx/export-filename.util';
 
@@ -48,7 +71,7 @@ export class ExportLoansQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   grade?: string;
 
   /** Comma-separated `NEW`/`RECURRING`. */
@@ -57,10 +80,10 @@ export class ExportLoansQueryDto {
   @MaxLength(40)
   customerType?: string;
 
-  /** YYYY-MM-DD */
+  /** `from|to` date-range value (see `parseExportDatetimeRange`). */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   repayBy?: string;
 
   @IsOptional()
@@ -68,10 +91,10 @@ export class ExportLoansQueryDto {
   @MaxLength(40)
   status?: string;
 
-  /** YYYY-MM-DD */
+  /** `from|to` date-range value (see `parseExportDatetimeRange`). */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   disbursed?: string;
 
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored otherwise. */
@@ -86,11 +109,11 @@ function describeLoansExportFilters(query: ExportLoansQueryDto): string | null {
   return joinExportFilterSummary([
     query.loan ? `loan ${cleanExportFilterValue(query.loan)}` : null,
     query.borrower ? `borrower ${cleanExportFilterValue(query.borrower)}` : null,
-    query.grade ? `grade ${cleanExportFilterValue(query.grade, 1)?.toUpperCase()}` : null,
+    query.grade ? `grade ${cleanExportFilterValue(query.grade, 40)?.toUpperCase()}` : null,
     query.customerType ? `customer type ${cleanExportFilterValue(query.customerType, 40)}` : null,
-    query.repayBy ? `repay by ${cleanExportFilterValue(query.repayBy, 10)}` : null,
+    query.repayBy ? `repay by ${cleanExportRangeValue(query.repayBy)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
-    query.disbursed ? `disbursed ${cleanExportFilterValue(query.disbursed, 10)}` : null,
+    query.disbursed ? `disbursed ${cleanExportRangeValue(query.disbursed)}` : null,
   ]);
 }
 
@@ -127,7 +150,7 @@ export class ExportApplicationsQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   grade?: string;
 
   /** Comma-separated `NEW`/`RECURRING`. */
@@ -143,12 +166,12 @@ export class ExportApplicationsQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(60)
+  @MaxLength(300)
   stage?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(40)
+  @MaxLength(300)
   status?: string;
 
   @IsOptional()
@@ -159,13 +182,13 @@ export class ExportApplicationsQueryDto {
   /** YYYY-MM-DD */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   created?: string;
 
   /** YYYY-MM-DD */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   modified?: string;
 
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored otherwise. */
@@ -183,14 +206,14 @@ function describeApplicationsExportFilters(query: ExportApplicationsQueryDto): s
     query.mobile ? `mobile ${cleanExportFilterValue(query.mobile)}` : null,
     query.email ? `email ${cleanExportFilterValue(query.email)}` : null,
     query.cibil ? `cibil ${cleanExportFilterValue(query.cibil, 6)}` : null,
-    query.grade ? `grade ${cleanExportFilterValue(query.grade, 1)?.toUpperCase()}` : null,
+    query.grade ? `grade ${cleanExportFilterValue(query.grade, 40)?.toUpperCase()}` : null,
     query.customerType ? `customer type ${cleanExportFilterValue(query.customerType, 40)}` : null,
     query.loan ? `loan ${cleanExportFilterValue(query.loan, 12)}` : null,
     query.stage ? `stage ${cleanExportFilterValue(query.stage)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,
-    query.created ? `created ${cleanExportFilterValue(query.created, 10)}` : null,
-    query.modified ? `modified ${cleanExportFilterValue(query.modified, 10)}` : null,
+    query.created ? `created ${cleanExportRangeValue(query.created)}` : null,
+    query.modified ? `modified ${cleanExportRangeValue(query.modified)}` : null,
   ]);
 }
 
@@ -236,12 +259,12 @@ export class ExportLeadsQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(4)
+  @MaxLength(20)
   'pan-verified'?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(40)
+  @MaxLength(300)
   status?: string;
 
   @IsOptional()
@@ -257,7 +280,7 @@ export class ExportLeadsQueryDto {
   /** YYYY-MM-DD */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   created?: string;
 
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored otherwise. */
@@ -277,11 +300,11 @@ function describeLeadsExportFilters(query: ExportLeadsQueryDto): string | null {
     query.occupation ? `occupation ${cleanExportFilterValue(query.occupation)}` : null,
     query.city ? `city ${cleanExportFilterValue(query.city)}` : null,
     query.cibil ? `cibil ${cleanExportFilterValue(query.cibil, 6)}` : null,
-    query['pan-verified'] ? `pan status ${cleanExportFilterValue(query['pan-verified'], 4)}` : null,
+    query['pan-verified'] ? `pan status ${cleanExportFilterValue(query['pan-verified'], 20)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,
     query.source ? `source ${cleanExportFilterValue(query.source)}` : null,
-    query.created ? `created ${cleanExportFilterValue(query.created, 10)}` : null,
+    query.created ? `created ${cleanExportRangeValue(query.created)}` : null,
   ]);
 }
 
@@ -372,7 +395,7 @@ export class ExportLeadReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(120) customer?: string;
   @IsOptional() @IsString() @MaxLength(20) mobile?: string;
   @IsOptional() @IsString() @MaxLength(20) pan?: string;
-  @IsOptional() @IsString() @MaxLength(10) dob?: string;
+  @IsOptional() @IsString() @MaxLength(40) dob?: string;
   @IsOptional() @IsString() @MaxLength(300) city?: string;
   @IsOptional() @IsString() @MaxLength(300) state?: string;
   @IsOptional() @IsString() @MaxLength(300) purpose?: string;
@@ -415,7 +438,7 @@ export class ExportTransactionReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(120) customer?: string;
   @IsOptional() @IsString() @MaxLength(20) mobile?: string;
   @IsOptional() @IsString() @MaxLength(120) email?: string;
-  @IsOptional() @IsString() @MaxLength(10) dob?: string;
+  @IsOptional() @IsString() @MaxLength(40) dob?: string;
   @IsOptional() @IsString() @MaxLength(20) pan?: string;
   @IsOptional() @IsString() @MaxLength(40) disbursedAt?: string;
   @IsOptional() @IsString() @MaxLength(20) disbursedAmount?: string;
@@ -425,7 +448,7 @@ export class ExportTransactionReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(20) processingFeeAmount?: string;
   @IsOptional() @IsString() @MaxLength(20) gstOnPfPercent?: string;
   @IsOptional() @IsString() @MaxLength(20) gstAmount?: string;
-  @IsOptional() @IsString() @MaxLength(10) dueDate?: string;
+  @IsOptional() @IsString() @MaxLength(40) dueDate?: string;
   @IsOptional() @IsString() @MaxLength(40) repaymentAt?: string;
   @IsOptional() @IsString() @MaxLength(10) daysExceeded?: string;
   @IsOptional() @IsString() @MaxLength(20) penalCharges?: string;
@@ -453,6 +476,8 @@ export class LosDataController {
     private readonly losMaster: LosMasterService,
     private readonly losRejection: LosRejectionService,
     private readonly losDisbursement: LosDisbursementService,
+    private readonly losManualDisbursalExport: LosManualDisbursalExportService,
+    private readonly losManualDisbursalUpload: LosManualDisbursalUploadService,
     private readonly losLoan: LosLoanService,
     private readonly losLoanRepaymentSync: LosLoanRepaymentSyncService,
     private readonly losBureauReport: LosBureauReportService,
@@ -623,6 +648,43 @@ export class LosDataController {
     await this.losApplication.exportApplicationsWorkbook(query, res);
   }
 
+  @Post('applications/manual-disbursal-export')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(LosAdminGuard)
+  @ApiOperation({
+    summary: 'Download selected APPROVED / DISBURSAL_FAILED applications as an IDFC FIRST Bank bulk payment (BLKPAY) workbook',
+    description:
+      'Admin role only. Builds the BLKPAY_YYYYMMDD_<n>.xlsx upload for manual NEFT payouts: bank-verified beneficiary name, account, IFSC, today\'s date, and the net disbursal amount the Disburse action would send today. Rejects the whole request if any application is not APPROVED or DISBURSAL_FAILED, already has a loan account, or is missing bank/amount details.',
+  })
+  async applicationsManualDisbursalExport(
+    @Body() body: ManualDisbursalExportDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    await this.losManualDisbursalExport.streamManualDisbursalWorkbook(body.applicationUuids, res);
+  }
+
+  @Post('applications/manual-disbursal-upload')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(LosAdminGuard)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_MANUAL_DISBURSAL_FILE_BYTES } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Mark manually paid applications DISBURSED from the IDFC bank summary sheet',
+    description:
+      'Admin role only. Multipart field `file` (.xlsx, BLKPAY layout plus a "Bank Transfer Status" column). For each row whose bank status is paid (e.g. "Disbursed - YES"), creates the loan account dated to the row\'s Transaction Date and sets the application DISBURSED without sending an Easebuzz payout. Only APPROVED / DISBURSAL_FAILED applications are accepted; amount, account and IFSC must match the application. Dry run (default) only validates; pass dryRun=false to apply.',
+  })
+  uploadManualDisbursal(
+    @Req() req: LosRequest,
+    @UploadedFile() file: UploadedFileLike | undefined,
+    @Query('dryRun') dryRun?: string,
+  ) {
+    return this.losManualDisbursalUpload.processUpload({
+      file,
+      dryRun: dryRun !== 'false',
+      uploadedByEmail: req.losUser.email,
+    });
+  }
+
   @Get('loans')
   @ApiOperation({ summary: 'List disbursed loans for LOS loan management' })
   loans() {
@@ -763,10 +825,20 @@ export class LosDataController {
   @UseGuards(LosDenyAgentGuard)
   @ApiOperation({
     summary:
-      'Disburse an APPROVED application: one Easebuzz IMPS payout (URN = application number + timestamp), create loan_account, set DISBURSED, email final sanction letter',
+      'Disburse an APPROVED application: one Easebuzz payout in the DISBURSEMENT_PAYMENT_MODE setting (IMPS or NEFT; falls back to EASEBUZZ_WIRE_PAYMENT_MODE). Loan is created and status becomes DISBURSED only when Easebuzz reports Success. Accepted, In Process, Pending, and Unapproved become DISBURSAL_INPROCESS.',
   })
   disburseApplication(@Param('applicationUuid') applicationUuid: string) {
     return this.losDisbursement.disburseApplication(applicationUuid);
+  }
+
+  @Post('applications/:applicationUuid/check-disbursement-status')
+  @UseGuards(LosDenyAgentGuard)
+  @ApiOperation({
+    summary:
+      'Poll Easebuzz GET /transfers/{unique_request_number}/ for an application in any status and update it: Success disburses the loan (or restores DISBURSED when a loan exists), in-flight sets DISBURSAL_INPROCESS, and Reversed, Cancelled, Failure, and Rejected set DISBURSAL_FAILED (an existing loan account is kept for manual cleanup). Returns outcome no_transfer when no payout exists.',
+  })
+  checkApplicationDisbursementStatus(@Param('applicationUuid') applicationUuid: string) {
+    return this.losDisbursement.checkDisbursementStatus(applicationUuid);
   }
 
   @Post('applications/:applicationUuid/kyc/enable-re-kyc')

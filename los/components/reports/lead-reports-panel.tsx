@@ -282,7 +282,7 @@ export function LeadReportsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.dateOfBirth ?? '',
       getSortValue: (row) => row.dateOfBirth ?? '',
-      filter: { type: 'date', placeholder: 'Date' },
+      filter: { type: 'date-range', placeholder: 'Date range' },
       cellClassName: 'whitespace-nowrap text-[0.82rem] text-brand-text',
       render: (row) => formatReviewDateOnly(row.dateOfBirth),
     },

@@ -127,6 +127,18 @@ export class LosMastersController {
     return this.losMaster.updateReasonForLoan(id, body);
   }
 
+  @Post('rejection-reasons')
+  @ApiOperation({ summary: 'Create rejection-reason master record' })
+  createRejectionReason(@Body() body: CreateNamedMasterDto) {
+    return this.losMaster.createRejectionReason(body.name, body.isActive ?? true);
+  }
+
+  @Patch('rejection-reasons/:id')
+  @ApiOperation({ summary: 'Update rejection-reason master (name and/or active state)' })
+  updateRejectionReason(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateNamedMasterDto) {
+    return this.losMaster.updateRejectionReason(id, body);
+  }
+
   @Post('states')
   @ApiOperation({ summary: 'Create state master record' })
   createState(@Body() body: CreateStateMasterDto) {

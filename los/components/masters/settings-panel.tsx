@@ -19,8 +19,15 @@ import {
 
 const BANK_NAME_FUZZ_SCORE_KEY = 'PENNY_DROP_NAME_MATCH_MIN_SCORE';
 
+const DISBURSEMENT_PAYMENT_MODE_KEY = 'DISBURSEMENT_PAYMENT_MODE';
+const DISBURSEMENT_PAYMENT_MODES = ['IMPS', 'NEFT'] as const;
+
 function isPercentScoreSetting(key: string): boolean {
   return key === BANK_NAME_FUZZ_SCORE_KEY;
+}
+
+function isDisbursementPaymentModeSetting(key: string): boolean {
+  return key === DISBURSEMENT_PAYMENT_MODE_KEY;
 }
 
 function SettingModal({
@@ -38,6 +45,7 @@ function SettingModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const percentSetting = isPercentScoreSetting(item.key);
+  const paymentModeSetting = isDisbursementPaymentModeSetting(item.key);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -85,6 +93,19 @@ function SettingModal({
               />
               <span className="text-[0.88rem] font-bold text-brand-muted">%</span>
             </span>
+          ) : paymentModeSetting ? (
+            <select
+              className="los-input"
+              value={value.trim().toUpperCase()}
+              onChange={(event) => setValue(event.target.value)}
+              required
+            >
+              {DISBURSEMENT_PAYMENT_MODES.map((mode) => (
+                <option key={mode} value={mode}>
+                  {mode}
+                </option>
+              ))}
+            </select>
           ) : (
             <input
               className="los-input"
@@ -96,6 +117,8 @@ function SettingModal({
           )}
           {percentSetting ? (
             <span className="text-[0.78rem] text-brand-muted">Allowed range is 0–100%. Bank name scores below this stay In Review at Bank details.</span>
+          ) : paymentModeSetting ? (
+            <span className="text-[0.78rem] text-brand-muted">Applies to the next Disburse click. NEFT settles in bank batches, so payouts stay Disbursal in process longer than IMPS.</span>
           ) : null}
         </label>
 

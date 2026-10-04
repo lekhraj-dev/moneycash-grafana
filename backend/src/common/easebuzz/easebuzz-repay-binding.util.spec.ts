@@ -115,6 +115,20 @@ describe('parseEasebuzzAddedOn', () => {
     assert.ok(parsed instanceof Date);
     assert.equal(Number.isNaN(parsed.getTime()), false);
   });
+
+  it('treats zone-less addedon as IST', () => {
+    assert.equal(
+      parseEasebuzzAddedOn('2026-09-30 12:05:12.000000')?.toISOString(),
+      '2026-09-30T06:35:12.000Z',
+    );
+  });
+
+  it('keeps an explicit zone', () => {
+    assert.equal(
+      parseEasebuzzAddedOn('2026-09-30T06:35:12Z')?.toISOString(),
+      '2026-09-30T06:35:12.000Z',
+    );
+  });
 });
 
 describe('easebuzzPaymentVendorRef', () => {

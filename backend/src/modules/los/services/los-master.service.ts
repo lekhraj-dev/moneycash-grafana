@@ -2,6 +2,10 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { LeadSourceType, Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { isoDateOnlyUtc, parseIsoDateUtc } from '../../../common/loan/repayment-due-date.util';
+import {
+  DISBURSEMENT_PAYMENT_MODES,
+  parseDisbursementPaymentMode,
+} from '../../../common/loan/disbursement-payment-mode.util';
 import { ELIGIBILITY_CRITERIA } from '../../../common/constants/eligibility-criteria.constants';
 import { SettingKey } from '../../../common/constants/setting.constants';
 import type { UpdateLeadSourceMasterDto } from '../dto/update-lead-source-master.dto';
@@ -531,6 +535,52 @@ export class LosMasterService {
     } catch (error) {
       if (isPrismaUniqueConflict(error)) {
         throw new ConflictException('A reason for loan with this name already exists.');
+      }
+      throw error;
+    }
+  }
+
+  async createRejectionReason(name: string, isActive = true) {
+    const trimmed = this.trimMasterName(name, 'Rejection reason', 50);
+
+    try {
+      const row = await this.prisma.client.rejectionReason.create({
+        data: { name: trimmed, isActive },
+      });
+      return this.mapNamed(row);
+    } catch (error) {
+      if (isPrismaUniqueConflict(error)) {
+        throw new ConflictException('A rejection reason with this name already exists.');
+      }
+      throw error;
+    }
+  }
+
+  async updateRejectionReason(id: number, dto: UpdateNamedMasterDto) {
+    this.requireNameOrActive(dto, 'rejection reason');
+
+    const existing = await this.prisma.client.rejectionReason.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException('Rejection reason not found');
+    }
+
+    const data: { name?: string; isActive?: boolean } = {};
+    if (dto.name !== undefined) {
+      data.name = this.trimMasterName(dto.name, 'Rejection reason', 50);
+    }
+    if (dto.isActive !== undefined) {
+      data.isActive = dto.isActive;
+    }
+
+    try {
+      const row = await this.prisma.client.rejectionReason.update({
+        where: { id },
+        data,
+      });
+      return this.mapNamed(row);
+    } catch (error) {
+      if (isPrismaUniqueConflict(error)) {
+        throw new ConflictException('A rejection reason with this name already exists.');
       }
       throw error;
     }
@@ -1101,7 +1151,17 @@ export class LosMasterService {
           );
         }
       }
-      data.value = trimmed;
+      if (existing.key === SettingKey.DISBURSEMENT_PAYMENT_MODE.key) {
+        const mode = parseDisbursementPaymentMode(trimmed);
+        if (!mode) {
+          throw new BadRequestException(
+            `Disbursement payment mode must be one of: ${DISBURSEMENT_PAYMENT_MODES.join(', ')}.`,
+          );
+        }
+        data.value = mode;
+      } else {
+        data.value = trimmed;
+      }
     }
     if (hasDescription) {
       const trimmed = dto.description!.trim();

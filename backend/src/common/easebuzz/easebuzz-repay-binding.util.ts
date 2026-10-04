@@ -111,11 +111,16 @@ export function checkEasyCollectLoanBinding(
   return null;
 }
 
-/** Easebuzz `addedon` is usually `YYYY-MM-DD HH:mm:ss[.ffffff]` without a zone. */
-export function parseEasebuzzAddedOn(value: string | undefined): Date | null {
+/**
+ * Easebuzz `addedon` is usually `YYYY-MM-DD HH:mm:ss[.ffffff]` in IST without a zone.
+ * Servers run in UTC, so a zone-less value must be pinned to +05:30 explicitly.
+ */
+export function parseEasebuzzAddedOn(value: string | null | undefined): Date | null {
   const raw = (value ?? '').trim();
   if (!raw) return null;
-  const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  let normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  normalized = normalized.replace(/(\.\d{3})\d+/, '$1');
+  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) normalized += '+05:30';
   const parsed = Date.parse(normalized);
   if (!Number.isFinite(parsed)) return null;
   return new Date(parsed);

@@ -38,7 +38,7 @@ export class ListVendorApiLogsQueryDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(60)
   requestMethod?: string;
 
   @IsOptional()
@@ -69,8 +69,15 @@ export class ListVendorApiLogsQueryDto {
   @IsOptional()
   @IsString()
   @MaxLength(40)
+  requestedAt?: string;
+
+  /** @deprecated Legacy open-ended lower bound; kept so older clients/scripts don't 400. Prefer `requestedAt`. Ignored when `requestedAt` is set. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
   requestedFrom?: string;
 
+  /** @deprecated Legacy open-ended upper bound; see `requestedFrom`. */
   @IsOptional()
   @IsString()
   @MaxLength(40)

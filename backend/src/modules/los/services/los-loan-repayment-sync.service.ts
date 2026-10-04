@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { COLLECTED_REPAYMENT_STATUSES, LOAN_REPAYMENT_STATUS } from '../../../common/constants/loan-repayment.constants';
 import { isClosedLoanStatus } from '../../../common/constants/loan.constants';
+import { parseEasebuzzAddedOn } from '../../../common/easebuzz/easebuzz-repay-binding.util';
 import { EasebuzzWireService } from '../../../common/easebuzz/easebuzz-wire.service';
 import {
   amountsMatchInr,
@@ -329,6 +330,7 @@ export class LosLoanRepaymentSyncService {
           vendorRef: txn.easepayid || candidate.txnid,
           amountInr,
           bankRef,
+          gatewayTxnAt: parseEasebuzzAddedOn(txn.addedOn),
         });
         settled.push({
           txnid: candidate.txnid,

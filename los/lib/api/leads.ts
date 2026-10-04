@@ -343,9 +343,14 @@ export type LosApplicationDetails = {
     uuid: string;
     statusCode: string;
     statusLabel: string;
+    updatedAt?: string;
     leadStatusNote: string | null;
     bureauFetchedNote: string | null;
     bureauFetched: number;
+    bureauFetchedAt?: string | null;
+    /** When the customer first saved the profile step (`lead_detail.created_at`). */
+    profileSavedAt?: string | null;
+    panVerifiedAt?: string | null;
     rejectionReason: { code: string; label: string } | null;
     sourceName: string | null;
     sourceType: string | null;
@@ -370,6 +375,7 @@ export type LosApplicationDetails = {
     panStatus: string | null;
   } | null;
   referencesCount: number;
+  referencesSavedAt?: string | null;
   references: Array<{
     referenceIndex: number;
     fullName: string;

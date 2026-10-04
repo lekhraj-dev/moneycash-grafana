@@ -81,6 +81,7 @@ model LeadDetail {
   @@index([panNumber])
   @@index([bureauReportId])
   @@index([occupationId])
+  @@index([dateOfBirth])
   @@map("lead_detail")
 }
 

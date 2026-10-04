@@ -280,16 +280,7 @@ export function VendorApiLogsPanel() {
         pageSize,
         sortBy: sort?.key ?? 'requestedAt',
         sortDir: sort?.dir ?? 'desc',
-        providerName: debouncedFilters.providerName,
-        serviceName: debouncedFilters.serviceName,
-        requestMethod: debouncedFilters.requestMethod,
-        httpStatus: debouncedFilters.httpStatus,
-        id: debouncedFilters.id,
-        leadId: debouncedFilters.leadId,
-        applicationNumber: debouncedFilters.applicationNumber,
-        outcome: debouncedFilters.outcome,
-        requestedFrom: debouncedFilters.requestedFrom,
-        requestedTo: debouncedFilters.requestedTo,
+        ...debouncedFilters,
       });
       setItems(res.items);
       setTotal(res.total);
@@ -353,16 +344,7 @@ export function VendorApiLogsPanel() {
       downloadVendorApiLogsExport(token, {
         sortBy: sort?.key ?? 'requestedAt',
         sortDir: sort?.dir ?? 'desc',
-        providerName: debouncedFilters.providerName,
-        serviceName: debouncedFilters.serviceName,
-        requestMethod: debouncedFilters.requestMethod,
-        httpStatus: debouncedFilters.httpStatus,
-        id: debouncedFilters.id,
-        leadId: debouncedFilters.leadId,
-        applicationNumber: debouncedFilters.applicationNumber,
-        outcome: debouncedFilters.outcome,
-        requestedFrom: debouncedFilters.requestedFrom,
-        requestedTo: debouncedFilters.requestedTo,
+        ...debouncedFilters,
       }),
     [sort, debouncedFilters],
   );
@@ -462,20 +444,13 @@ export function VendorApiLogsPanel() {
                       sort={sort}
                       onSort={toggleSort}
                     >
-                      <div className="mt-1.5 grid gap-1">
-                        <DataTableColumnFilter
-                          type="date"
-                          value={columnFilters.requestedFrom ?? ''}
-                          onChange={(value) => setColumnFilter('requestedFrom', value)}
-                          aria-label="Requested from"
-                        />
-                        <DataTableColumnFilter
-                          type="date"
-                          value={columnFilters.requestedTo ?? ''}
-                          onChange={(value) => setColumnFilter('requestedTo', value)}
-                          aria-label="Requested to"
-                        />
-                      </div>
+                      <DataTableColumnFilter
+                        type="date-range"
+                        value={columnFilters.requestedAt ?? ''}
+                        onChange={(value) => setColumnFilter('requestedAt', value)}
+                        placeholder="Date range"
+                        aria-label="Filter requested date range"
+                      />
                     </DataTableColumnHeader>
                   </th>
                   <th className="px-3 py-2 align-bottom">
@@ -505,10 +480,11 @@ export function VendorApiLogsPanel() {
                   <th className="px-3 py-2 align-bottom">
                     <DataTableColumnHeader label="Method" sortKey="requestMethod" sort={sort} onSort={toggleSort}>
                       <DataTableColumnFilter
-                        type="select"
+                        type="multi-select"
                         value={columnFilters.requestMethod ?? ''}
                         onChange={(value) => setColumnFilter('requestMethod', value)}
                         options={METHOD_OPTIONS}
+                        placeholder="Methods"
                         aria-label="Filter method"
                       />
                     </DataTableColumnHeader>

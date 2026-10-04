@@ -111,6 +111,7 @@ const navGroups: { section: string; color: string; items: NavItem[] }[] = [
           { href: '/masters/sms-templates', label: 'SMS Templates' },
           { href: '/masters/vendor-apis', label: 'Vendor APIs' },
           { href: '/masters/due-dates', label: 'Due Dates' },
+          { href: '/masters/rejection-reason', label: 'Rejection Reasons' },
         ],
       },
     ],

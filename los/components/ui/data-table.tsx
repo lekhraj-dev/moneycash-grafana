@@ -3,10 +3,10 @@
 import { DatetimeRangeFilter } from '@/components/ui/datetime-range-filter';
 import { MultiSelectFilter } from '@/components/ui/multi-select-filter';
 import { NumberRangeFilter } from '@/components/ui/number-range-filter';
-import { matchesDatetimeRange } from '@/lib/datetime-range';
+import { matchesDateRange, matchesDatetimeRange } from '@/lib/datetime-range';
 import { matchesMultiSelect } from '@/lib/multi-select';
 import { matchesNumberRange, type NumberRangePreset } from '@/lib/number-range';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 export const LOS_TABLE_PAGE_SIZE = 20;
 export const LOS_LISTING_PAGE_SIZE = 100;
@@ -21,6 +21,7 @@ export type DataTableFilterType =
   | 'select'
   | 'multi-select'
   | 'date'
+  | 'date-range'
   | 'datetime-range'
   | 'number'
   | 'number-range';
@@ -80,7 +81,42 @@ export type DataTableProps<T, K extends string = string> = {
   initialSort?: SortState<K>;
   /** Fires whenever the filtered (pre-pagination) rows change — e.g. to gate a "download dump" button and forward the active column filter values to a server-side export. */
   onFilteredItemsChange?: (items: T[], filtersActive: boolean, columnFilters: ColumnFilters) => void;
+  /** Enables a leading checkbox column; keys come from `getRowKey`. The header checkbox toggles the current page. */
+  selectedKeys?: ReadonlySet<DataTableRowKey>;
+  onSelectedKeysChange?: (keys: Set<DataTableRowKey>) => void;
 };
+
+export type DataTableRowKey = string | number;
+
+function SelectionCheckbox({
+  checked,
+  indeterminate = false,
+  disabled = false,
+  onChange,
+  'aria-label': ariaLabel,
+}: {
+  checked: boolean;
+  indeterminate?: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+  'aria-label': string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      checked={checked}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.checked)}
+      aria-label={ariaLabel}
+      className="h-4 w-4 cursor-pointer accent-[#1496f3] disabled:cursor-not-allowed disabled:opacity-40"
+    />
+  );
+}
 
 export const FILTER_CONTROL_CLASS =
   'mt-1.5 w-full min-w-[72px] h-[28px] rounded-[6px] border border-[rgba(23,44,113,0.12)] bg-white px-1.5 text-[0.72rem] font-medium text-brand-text';
@@ -256,9 +292,10 @@ export function DataTableColumnFilter({
     );
   }
 
-  if (type === 'datetime-range') {
+  if (type === 'datetime-range' || type === 'date-range') {
     return (
       <DatetimeRangeFilter
+        dateOnly={type === 'date-range'}
         value={value}
         onChange={onChange}
         placeholder={placeholder ?? 'Date & time'}
@@ -470,6 +507,9 @@ function defaultColumnMatches<T, K extends string>(
   if (filter.type === 'datetime-range') {
     return matchesDatetimeRange(raw, filterValue);
   }
+  if (filter.type === 'date-range') {
+    return matchesDateRange(raw == null ? null : String(raw), filterValue);
+  }
   if (filter.type === 'number-range') {
     return matchesNumberRange(raw, filterValue);
   }
@@ -544,6 +584,8 @@ export function DataTable<T, K extends string = string>({
   showPagination = true,
   initialSort = null,
   onFilteredItemsChange,
+  selectedKeys,
+  onSelectedKeysChange,
 }: DataTableProps<T, K>) {
   const defaultPageSize = pageSizeProp ?? pageSizeOptions?.[0] ?? LOS_TABLE_PAGE_SIZE;
   const [pageSize, setPageSize] = useState(defaultPageSize);
@@ -592,6 +634,29 @@ export function DataTable<T, K extends string = string>({
 
   const hasFilters = hasActiveColumnFilters(columnFilters) || sort != null;
   const anyFilterable = columns.some((column) => getColumnFilterConfig(column) != null);
+
+  const selectable = selectedKeys != null && onSelectedKeysChange != null;
+  const isRowSelected = (key: DataTableRowKey) => selectedKeys?.has(key) ?? false;
+  const pageKeys = selectable ? paginated.map((item, index) => getRowKey(item, index)) : [];
+  const pageSelectedCount = pageKeys.filter(isRowSelected).length;
+  const allPageSelected = pageKeys.length > 0 && pageSelectedCount === pageKeys.length;
+  const totalColumns = columns.length + (selectable ? 1 : 0);
+
+  const togglePageSelection = (checked: boolean) => {
+    const next = new Set(selectedKeys);
+    for (const key of pageKeys) {
+      if (checked) next.add(key);
+      else next.delete(key);
+    }
+    onSelectedKeysChange?.(next);
+  };
+
+  const toggleRowSelection = (key: DataTableRowKey, checked: boolean) => {
+    const next = new Set(selectedKeys);
+    if (checked) next.add(key);
+    else next.delete(key);
+    onSelectedKeysChange?.(next);
+  };
 
   const shellClass = bordered
     ? `overflow-hidden rounded-[14px] border border-[rgba(23,44,113,0.1)] ${className ?? ''}`
@@ -655,6 +720,17 @@ export function DataTable<T, K extends string = string>({
                 }
               >
                 <tr className="border-b border-[rgba(23,44,113,0.07)] bg-[rgba(248,250,255,0.9)]">
+                  {selectable ? (
+                    <th className="w-[36px] px-3 py-2 align-top">
+                      <SelectionCheckbox
+                        checked={allPageSelected}
+                        indeterminate={pageSelectedCount > 0 && !allPageSelected}
+                        disabled={pageKeys.length === 0}
+                        onChange={togglePageSelection}
+                        aria-label={`Select all ${entityLabel} on this page`}
+                      />
+                    </th>
+                  ) : null}
                   {columns.map((column) => (
                     <th
                       key={column.key}
@@ -695,7 +771,7 @@ export function DataTable<T, K extends string = string>({
                 {paginated.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={columns.length}
+                      colSpan={totalColumns}
                       className="px-4 py-12 text-center text-[0.86rem] text-brand-muted"
                     >
                       {hasFilters
@@ -704,26 +780,38 @@ export function DataTable<T, K extends string = string>({
                     </td>
                   </tr>
                 ) : (
-                  paginated.map((item, index) => (
-                    <tr
-                      key={getRowKey(item, index)}
-                      className={
-                        renderRowClassName?.(item, index) ??
-                        `border-b border-[rgba(23,44,113,0.05)] transition-colors hover:bg-[rgba(20,150,243,0.025)] ${
-                          index === paginated.length - 1 ? 'border-b-0' : ''
-                        }`
-                      }
-                    >
-                      {columns.map((column) => (
-                        <td
-                          key={column.key}
-                          className={`px-3 py-2.5 align-middle ${column.cellClassName ?? ''}`}
-                        >
-                          {column.render(item, index)}
-                        </td>
-                      ))}
-                    </tr>
-                  ))
+                  paginated.map((item, index) => {
+                    const rowKey = getRowKey(item, index);
+                    return (
+                      <tr
+                        key={rowKey}
+                        className={
+                          renderRowClassName?.(item, index) ??
+                          `border-b border-[rgba(23,44,113,0.05)] transition-colors hover:bg-[rgba(20,150,243,0.025)] ${
+                            index === paginated.length - 1 ? 'border-b-0' : ''
+                          }`
+                        }
+                      >
+                        {selectable ? (
+                          <td className="w-[36px] px-3 py-2.5 align-middle">
+                            <SelectionCheckbox
+                              checked={isRowSelected(rowKey)}
+                              onChange={(checked) => toggleRowSelection(rowKey, checked)}
+                              aria-label="Select row"
+                            />
+                          </td>
+                        ) : null}
+                        {columns.map((column) => (
+                          <td
+                            key={column.key}
+                            className={`px-3 py-2.5 align-middle ${column.cellClassName ?? ''}`}
+                          >
+                            {column.render(item, index)}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

@@ -379,6 +379,7 @@ export class InitiateCustomerRepaymentUseCase {
           utr,
           failure_message,
           vendor_ref,
+          merchant_txnid,
           paid_at,
           created_at
         ) VALUES (
@@ -389,6 +390,7 @@ export class InitiateCustomerRepaymentUseCase {
           ${LOAN_REPAYMENT_STATUS.SUCCESS},
           ${vendorRef},
           ${null},
+          ${txnid},
           ${txnid},
           ${paidAt},
           ${paidAt}
@@ -462,6 +464,7 @@ export class InitiateCustomerRepaymentUseCase {
           utr,
           failure_message,
           vendor_ref,
+          merchant_txnid,
           paid_at,
           created_at
         ) VALUES (
@@ -472,6 +475,7 @@ export class InitiateCustomerRepaymentUseCase {
           ${LOAN_REPAYMENT_STATUS.FAILED},
           ${null},
           ${input.failureMessage},
+          ${input.uniqueCode},
           ${input.uniqueCode},
           ${input.paidAt},
           ${input.paidAt}
