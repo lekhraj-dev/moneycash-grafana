@@ -9,7 +9,7 @@ import { generateLeadNumber } from '../../../common/loan/application-number.util
 import { customerHasOpenLoan } from '../../../common/loan/customer-open-loan.util';
 import {
   CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilter,
+  parseCustomerTypeFilterOrThrow,
   toCustomerType,
   type CustomerType,
 } from '../../../common/constants/customer-type.constants';
@@ -368,11 +368,8 @@ export class LosLeadService {
       and.push({ leadDetail: { bureauReport: { cibilScore: exportNumberRangeBounds(cibilRange) } } });
     }
 
-    const customerTypes = parseCustomerTypeFilter(query.customerType);
+    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
     if (customerTypes) {
-      if (customerTypes.length === 0) {
-        throw new BadRequestException('customerType must be one or more of NEW, RECURRING.');
-      }
       and.push({ customerType: { in: customerTypes } });
     }
 

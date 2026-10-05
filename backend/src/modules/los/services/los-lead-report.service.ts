@@ -6,7 +6,7 @@ import { LOAN_STATUS } from '../../../common/constants/loan.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
 import {
   CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilter,
+  parseCustomerTypeFilterOrThrow,
   toCustomerType,
 } from '../../../common/constants/customer-type.constants';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
@@ -682,7 +682,7 @@ export class LosLeadReportService {
       });
     }
 
-    const customerTypes = parseCustomerTypeFilter(query.customerType);
+    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
     if (customerTypes) and.push({ customerType: { in: customerTypes } });
 
     const leadStatusValues = this.multiSelectSqlValues(query.leadStatus);

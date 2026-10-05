@@ -59,7 +59,7 @@ import {
 import { overdueDaysFromMaturity } from '../../../common/loan/bounce-charge.util';
 import {
   CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilter,
+  parseCustomerTypeFilterOrThrow,
   toCustomerType,
 } from '../../../common/constants/customer-type.constants';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
@@ -840,7 +840,7 @@ export class LosApplicationService {
       and.push({ customer: { mobileNumber: { contains: mobileText } } });
     }
 
-    const customerTypes = parseCustomerTypeFilter(query.customerType);
+    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
     if (customerTypes) {
       and.push({ lead: { customerType: { in: customerTypes } } });
     }

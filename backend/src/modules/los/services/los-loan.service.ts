@@ -23,7 +23,7 @@ import { BounceChargeTierResolverService } from '../../../common/loan/bounce-cha
 import { billDueNowAfterWaiverInr, waivedAmountFromLoan } from '../../../common/loan/loan-charge-waiver.util';
 import {
   CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilter,
+  parseCustomerTypeFilterOrThrow,
   toCustomerType,
 } from '../../../common/constants/customer-type.constants';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
@@ -410,7 +410,7 @@ export class LosLoanService {
       });
     }
 
-    const customerTypes = parseCustomerTypeFilter(query.customerType);
+    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
     if (customerTypes) {
       and.push({ application: { lead: { customerType: { in: customerTypes } } } });
     }

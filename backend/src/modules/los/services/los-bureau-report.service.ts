@@ -9,7 +9,7 @@ import {
 } from '../../../common/cibil/cibil-assessment-export';
 import {
   CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilter,
+  parseCustomerTypeFilterOrThrow,
   toCustomerType,
 } from '../../../common/constants/customer-type.constants';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
@@ -166,7 +166,7 @@ export class LosBureauReportService {
   private buildExportWhere(query: ExportBureauReportsQueryDto): Prisma.BureauReportWhereInput {
     const and: Prisma.BureauReportWhereInput[] = [];
 
-    const customerTypes = parseCustomerTypeFilter(query.customerType);
+    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
     if (customerTypes) {
       and.push({ leadDetails: { some: { lead: { customerType: { in: customerTypes } } } } });
     }
