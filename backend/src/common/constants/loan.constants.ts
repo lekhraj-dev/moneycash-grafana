@@ -9,6 +9,12 @@ export const LOAN_STATUS = {
 /** Fully repaid loans: CLOSED, or SETTLED (paid in full after a charge waiver). Written-off does not count. */
 export const REPAID_LOAN_STATUS_NAMES = [LOAN_STATUS.CLOSED, LOAN_STATUS.SETTLED];
 
+/** Shared `loan_account` filter for "fully repaid": repaid status name (active status row) and a closed date. */
+export const REPAID_LOAN_ACCOUNT_WHERE = {
+  closedAt: { not: null },
+  loanStatus: { name: { in: REPAID_LOAN_STATUS_NAMES }, isActive: true },
+} as const satisfies { closedAt: { not: null }; loanStatus: { name: { in: string[] }; isActive: boolean } };
+
 export type LoanStatusName = (typeof LOAN_STATUS)[keyof typeof LOAN_STATUS];
 
 export function isClosedLoanStatus(name: string | null | undefined): boolean {
