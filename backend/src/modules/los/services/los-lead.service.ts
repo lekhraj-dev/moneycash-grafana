@@ -370,6 +370,9 @@ export class LosLeadService {
 
     const customerTypes = parseCustomerTypeFilter(query.customerType);
     if (customerTypes) {
+      if (customerTypes.length === 0) {
+        throw new BadRequestException('customerType must be one or more of NEW, RECURRING.');
+      }
       and.push({ customerType: { in: customerTypes } });
     }
 

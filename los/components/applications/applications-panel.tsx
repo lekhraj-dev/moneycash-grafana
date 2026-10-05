@@ -9,6 +9,7 @@ import {
   type DataTableColumn,
   type DataTableRowKey,
 } from '@/components/ui/data-table';
+import { CIBIL_SCORE_RANGE_FILTER } from '@/lib/constants/cibil-score-filter';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
 import { ManualDisbursalUploadButton } from '@/components/applications/manual-disbursal-upload-button';
@@ -456,18 +457,7 @@ export function ApplicationsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.cibilScore,
       getSortValue: (row) => row.cibilScore,
-      filter: {
-        type: 'number-range',
-        placeholder: 'Score range',
-        min: -1,
-        max: 900,
-        presets: [
-          { label: '750+', min: 750 },
-          { label: '700–749', min: 700, max: 749 },
-          { label: '650–699', min: 650, max: 699 },
-          { label: 'Below 650', min: 300, max: 649 },
-        ],
-      },
+      filter: CIBIL_SCORE_RANGE_FILTER,
       render: (app) => <CibilBadge score={app.cibilScore} />,
     },
     {

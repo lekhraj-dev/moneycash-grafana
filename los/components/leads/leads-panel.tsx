@@ -8,6 +8,7 @@ import {
   useDataTableFilterState,
   type DataTableColumn,
 } from '@/components/ui/data-table';
+import { CIBIL_SCORE_RANGE_FILTER } from '@/lib/constants/cibil-score-filter';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { getNewLeads, downloadLeadsExport, getMasters, markLeadInternalTesting, type LosLead } from '@/lib/api';
 import { formatCibilScoreLabel, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
@@ -267,18 +268,7 @@ export function LeadsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.cibilScore,
       getSortValue: (row) => row.cibilScore,
-      filter: {
-        type: 'number-range',
-        placeholder: 'Score range',
-        min: -1,
-        max: 900,
-        presets: [
-          { label: '750+', min: 750 },
-          { label: '700–749', min: 700, max: 749 },
-          { label: '650–699', min: 650, max: 699 },
-          { label: 'Below 650', min: 300, max: 649 },
-        ],
-      },
+      filter: CIBIL_SCORE_RANGE_FILTER,
       cellClassName: 'whitespace-nowrap',
       render: (lead) =>
         lead.cibilScore != null ? (
