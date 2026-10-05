@@ -11,6 +11,8 @@ export type LosLead = {
   occupation: string | null;
   city: string | null;
   cibilScore: number | null;
+  customerType: 'NEW' | 'RECURRING';
+  customerTypeLabel: string;
   panVerified: number;
   panVerifiedLabel: string;
   rejectionReason: { code: string; label: string } | null;

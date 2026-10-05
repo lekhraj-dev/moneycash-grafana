@@ -266,6 +266,7 @@ export function ApplicationsPanel() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [statuses, setStatuses] = useState<Array<{ code: string; displayName: string }>>([]);
   const [customerTypeOptions, setCustomerTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [rejectionReasonOptions, setRejectionReasonOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [busyUuid, setBusyUuid] = useState<string | null>(null);
   const [selectedUuids, setSelectedUuids] = useState<Set<DataTableRowKey>>(() => new Set());
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
@@ -290,6 +291,9 @@ export function ApplicationsPanel() {
       setApplications(appsRes);
       setStatuses(masters.applicationStatuses.filter((s) => s.isActive).map((s) => ({ code: s.code, displayName: s.displayName })));
       setCustomerTypeOptions(masters.customerTypes);
+      setRejectionReasonOptions(
+        masters.rejectionReasons.map((r) => ({ value: r.name, label: rejectionReasonDisplayLabel(r.name) })),
+      );
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Failed to load applications');
     } finally { setLoading(false); }
@@ -452,7 +456,18 @@ export function ApplicationsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.cibilScore,
       getSortValue: (row) => row.cibilScore,
-      filter: { type: 'number', placeholder: 'Score…' },
+      filter: {
+        type: 'number-range',
+        placeholder: 'Score range',
+        min: -1,
+        max: 900,
+        presets: [
+          { label: '750+', min: 750 },
+          { label: '700–749', min: 700, max: 749 },
+          { label: '650–699', min: 650, max: 699 },
+          { label: 'Below 650', min: 300, max: 649 },
+        ],
+      },
       render: (app) => <CibilBadge score={app.cibilScore} />,
     },
     {
@@ -490,7 +505,7 @@ export function ApplicationsPanel() {
         const n = Number(row.selectedLoanAmount);
         return Number.isFinite(n) ? n : null;
       },
-      filter: { type: 'number', placeholder: 'Amount…' },
+      filter: { type: 'number-range', placeholder: 'Amount range', min: 0 },
       cellClassName: 'font-extrabold text-brand-navy whitespace-nowrap',
       render: (app) => formatINR(app.selectedLoanAmount),
     },
@@ -533,18 +548,12 @@ export function ApplicationsPanel() {
       key: 'reason',
       label: 'Rejection reason',
       headerClassName: 'min-w-[160px]',
-      getFilterValue: (row) => row.leadRejectionReason?.label ?? '',
+      getFilterValue: (row) => row.leadRejectionReason?.code ?? '',
       getSortValue: (row) => (row.leadRejectionReason?.label ?? '').toLowerCase(),
       filter: {
-        type: 'text',
-        placeholder: 'Search reason…',
-        matches: (row, value) => {
-          const reasonText = [row.leadRejectionReason?.code, row.leadRejectionReason?.label, row.leadStatusNote]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-          return reasonText.includes(value.toLowerCase());
-        },
+        type: 'multi-select',
+        placeholder: 'Reasons',
+        options: rejectionReasonOptions,
       },
       render: (app) => <RejectionReasonCell app={app} />,
     },
@@ -581,7 +590,7 @@ export function ApplicationsPanel() {
         />
       ),
     },
-  ], [statuses, customerTypeOptions, busyUuid, markAsInternalTesting]);
+  ], [statuses, customerTypeOptions, rejectionReasonOptions, busyUuid, markAsInternalTesting]);
 
   const columns = canMarkTesting
     ? allColumns

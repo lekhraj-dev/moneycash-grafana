@@ -5,7 +5,7 @@ import {
   isoDateTimestamp,
   type DataTableColumn,
 } from '@/components/ui/data-table';
-import { getCustomers, type LosCustomer } from '@/lib/api';
+import { getCustomers, getMasters, type LosCustomer } from '@/lib/api';
 import { LOS_STORAGE_KEY } from '@/lib/auth';
 import { formatPersonName } from '@/lib/format-person-name';
 import Link from 'next/link';
@@ -31,6 +31,11 @@ function formatDateTime(iso: string) {
     minute: '2-digit',
   });
 }
+
+const KYC_FILTER_OPTIONS = [
+  { value: 'verified', label: 'Verified' },
+  { value: 'pending', label: 'Pending' },
+];
 
 function getInitials(name: string | null | undefined) {
   if (!name?.trim()) return '?';
@@ -91,6 +96,7 @@ export function CustomersPanel() {
   const [customers, setCustomers] = useState<LosCustomer[]>([]);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [leadStatusOptions, setLeadStatusOptions] = useState<Array<{ value: string; label: string }>>([]);
 
   const loadCustomers = useCallback(async () => {
     setLoading(true);
@@ -102,7 +108,11 @@ export function CustomersPanel() {
       return;
     }
     try {
-      setCustomers(await getCustomers(token));
+      const [customersRes, masters] = await Promise.all([getCustomers(token), getMasters(token)]);
+      setCustomers(customersRes);
+      setLeadStatusOptions(
+        masters.leadStatuses.filter((s) => s.isActive).map((s) => ({ value: s.code, label: s.displayName })),
+      );
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Failed to load customers');
     } finally {
@@ -178,9 +188,9 @@ export function CustomersPanel() {
       key: 'latestLead',
       label: 'Latest lead',
       headerClassName: 'whitespace-nowrap',
-      getFilterValue: (row) => row.latestLeadStatusLabel ?? '',
+      getFilterValue: (row) => row.latestLeadStatusCode ?? '',
       getSortValue: (row) => (row.latestLeadStatusLabel ?? '').toLowerCase(),
-      filter: { type: 'text', placeholder: 'Search status…' },
+      filter: { type: 'multi-select', placeholder: 'Statuses', options: leadStatusOptions },
       render: (customer) =>
         customer.latestLeadStatusLabel ? (
           <StatusPill
@@ -197,7 +207,7 @@ export function CustomersPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => (row.kycVerifiedAt ? 'verified' : 'pending'),
       getSortValue: (row) => (row.kycVerifiedAt ? 0 : 1),
-      filter: false,
+      filter: { type: 'multi-select', placeholder: 'KYC status', options: KYC_FILTER_OPTIONS },
       cellClassName: 'whitespace-nowrap',
       render: (customer) =>
         customer.kycVerifiedAt ? (
@@ -218,7 +228,7 @@ export function CustomersPanel() {
       cellClassName: 'text-brand-muted text-[0.78rem] whitespace-nowrap',
       render: (customer) => formatDateTime(customer.createdAt),
     },
-  ], []);
+  ], [leadStatusOptions]);
 
   const withApplications = customers.filter((customer) => customer.applicationCount > 0).length;
   const kycVerified = customers.filter((customer) => customer.kycVerifiedAt).length;

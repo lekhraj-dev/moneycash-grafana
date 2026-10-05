@@ -114,6 +114,13 @@ export function parseExportNumberRange(
   return { min, max };
 }
 
+/** Prisma `gte`/`lte` bounds for a parsed `min|max` range (swapped when entered backwards, same as the frontend). */
+export function exportNumberRangeBounds(range: { min: number | null; max: number | null }): { gte?: number; lte?: number } {
+  let { min, max } = range;
+  if (min != null && max != null && min > max) [min, max] = [max, min];
+  return { ...(min != null ? { gte: min } : {}), ...(max != null ? { lte: max } : {}) };
+}
+
 export function matchesExportNumberRangeFilter(
   actual: number | string | null | undefined,
   filterValue: string,

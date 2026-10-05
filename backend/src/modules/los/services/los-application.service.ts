@@ -76,9 +76,11 @@ import {
 } from '../../../common/vendor/pan-nsdl-snapshot.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
 import {
+  exportNumberRangeBounds,
   matchesExportTextFilter,
   parseExportDatetimeRange,
   parseExportMultiSelect,
+  parseExportNumberRange,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import type { ExportApplicationsQueryDto } from '../los-data.controller';
@@ -773,21 +775,21 @@ export class LosApplicationService {
       'Apply at least one filter before downloading the applications dump.',
     );
     const where = this.buildExportWhere(query);
-    const stage = query.stage?.trim();
-    const reason = query.reason?.trim().toLowerCase();
+    const stages = parseExportMultiSelect(query.stage);
+    const reasons = parseExportMultiSelect(query.reason).map((code) => code.toUpperCase());
     const name = query.name?.trim();
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Applications',
       headers: APPLICATION_DUMP_HEADERS,
-      rows: this.streamApplicationsForExport(where, stage, reason, name),
+      rows: this.streamApplicationsForExport(where, stages, reasons, name),
     });
   }
 
   private async *streamApplicationsForExport(
     extraWhere: Prisma.ApplicationWhereInput,
-    stage: string | undefined,
-    reason: string | undefined,
+    stages: string[],
+    reasons: string[],
     name: string | undefined,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
@@ -806,14 +808,8 @@ export class LosApplicationService {
 
       for (const record of batch) {
         const app = this.toApplicationListItem(record, liveRepayDate);
-        if (stage && dumpApplicationStageLabel(app) !== stage) continue;
-        if (reason) {
-          const haystack = [app.leadRejectionReason?.code, app.leadRejectionReason?.label, app.leadStatusNote]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-          if (!haystack.includes(reason)) continue;
-        }
+        if (stages.length > 0 && !stages.includes(dumpApplicationStageLabel(app))) continue;
+        if (reasons.length > 0 && !reasons.includes((app.leadRejectionReason?.code ?? '').toUpperCase())) continue;
         if (name && !matchesExportTextFilter(app.fullName ?? 'Details pending', name)) continue;
         yield this.applicationRowCells(app);
       }
@@ -861,11 +857,8 @@ export class LosApplicationService {
 
     const cibilText = query.cibil?.trim();
     if (cibilText) {
-      const cibilScore = Number(cibilText);
-      if (!Number.isFinite(cibilScore)) {
-        throw new BadRequestException('cibil must be a number.');
-      }
-      and.push({ lead: { leadDetail: { bureauReport: { cibilScore } } } });
+      const cibilRange = parseExportNumberRange(cibilText, 'cibil')!;
+      and.push({ lead: { leadDetail: { bureauReport: { cibilScore: exportNumberRangeBounds(cibilRange) } } } });
     }
 
     const grades = parseExportMultiSelect(query.grade).map((value) => value.toUpperCase());
@@ -880,11 +873,8 @@ export class LosApplicationService {
 
     const loanText = query.loan?.trim();
     if (loanText) {
-      const loanAmount = Number(loanText);
-      if (!Number.isFinite(loanAmount)) {
-        throw new BadRequestException('loan must be a number.');
-      }
-      and.push({ details: { selectedLoanAmount: loanAmount } });
+      const loanRange = parseExportNumberRange(loanText, 'loan')!;
+      and.push({ details: { selectedLoanAmount: exportNumberRangeBounds(loanRange) } });
     }
 
     const statuses = parseExportMultiSelect(query.status);
