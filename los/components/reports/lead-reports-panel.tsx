@@ -78,6 +78,24 @@ const GRADE_TONE: Record<string, { background: string; color: string }> = {
   H: { background: 'rgba(239,68,68,0.1)', color: '#ef4444' },
 };
 
+function HighestDpdCell({ days }: { days: number | null }) {
+  if (days == null) return <span className="text-brand-muted">—</span>;
+  const style =
+    days >= 90
+      ? { background: 'rgba(239,68,68,0.1)', color: '#ef4444' }
+      : days >= 30
+        ? { background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }
+        : { background: 'rgba(16,185,129,0.1)', color: '#10b981' };
+  return (
+    <span
+      className="inline-flex items-center justify-center min-w-[46px] h-7 px-2 rounded-[7px] text-[0.8rem] font-extrabold"
+      style={style}
+    >
+      {days}
+    </span>
+  );
+}
+
 function GradeBadge({ category }: { category: string | null | undefined }) {
   if (!category) return <span className="text-brand-muted">—</span>;
   const style = GRADE_TONE[category] ?? { background: 'rgba(99,102,241,0.12)', color: '#4f46e5' };
@@ -352,6 +370,27 @@ export function LeadReportsPanel() {
       render: (row) => <CibilScorePill score={row.cibilScore} />,
     },
     {
+      key: 'highestDpd',
+      label: 'Highest DPD',
+      headerClassName: 'min-w-[128px] whitespace-nowrap',
+      getFilterValue: (row) => row.highestDpd,
+      getSortValue: (row) => row.highestDpd,
+      filter: {
+        type: 'number-range',
+        placeholder: 'DPD range',
+        min: 0,
+        max: 999,
+        presets: [
+          { label: '90+', min: 90 },
+          { label: '30–89', min: 30, max: 89 },
+          { label: '1–29', min: 1, max: 29 },
+          { label: '0', min: 0, max: 0 },
+        ],
+      },
+      cellClassName: 'whitespace-nowrap',
+      render: (row) => <HighestDpdCell days={row.highestDpd} />,
+    },
+    {
       key: 'grade',
       label: 'Grade',
       headerClassName: 'min-w-[108px] whitespace-nowrap',
@@ -527,7 +566,7 @@ export function LeadReportsPanel() {
         onRetry={() => void load()}
         emptyMessage="No leads have been recorded yet."
         noResultsMessage="No leads match your filters."
-        minWidth="2950px"
+        minWidth="3080px"
         pageSize={LOS_LISTING_PAGE_SIZE}
         pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
         initialSort={{ key: 'created', dir: 'desc' }}

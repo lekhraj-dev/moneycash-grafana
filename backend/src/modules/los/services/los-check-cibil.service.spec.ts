@@ -5,7 +5,7 @@ import { APPLICATION_STATUS } from '../../../common/constants/application.consta
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
 import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { REJECTION_REASON } from '../../../common/constants/rejection-reason.constants';
-import { isCibilVendorServiceName, isRecoverableBureauSoftPullRejection, LosCheckCibilService, wrapCibilHitJson } from './los-check-cibil.service';
+import { isCibilVendorServiceName, isRecoverableBureauSoftPullRejection, LosCheckCibilService, matchBureauReportUuids, wrapCibilHitJson } from './los-check-cibil.service';
 
 describe('isRecoverableBureauSoftPullRejection', () => {
   it('matches the dedicated soft-pull rejection reason', () => {
@@ -54,6 +54,31 @@ describe('isCibilVendorServiceName', () => {
     assert.equal(isCibilVendorServiceName('pan-name-dob'), false);
     assert.equal(isCibilVendorServiceName('digilocker-download-aadhaar'), false);
     assert.equal(isCibilVendorServiceName('sms-rejection'), false);
+  });
+});
+
+describe('matchBureauReportUuids', () => {
+  it('gives a later pull the later snapshot when both fall in the same window', () => {
+    const assigned = matchBureauReportUuids(
+      [
+        { key: 'new', at: new Date('2026-10-07T01:04:13.000Z'), outcome: 'success' },
+        { key: 'old', at: new Date('2026-10-07T01:00:00.000Z'), outcome: 'success' },
+      ],
+      [
+        { uuid: 'rep-old', createdAt: new Date('2026-10-07T01:00:08.000Z') },
+        { uuid: 'rep-new', createdAt: new Date('2026-10-07T01:04:20.000Z') },
+      ],
+    );
+    assert.equal(assigned.get('old'), 'rep-old');
+    assert.equal(assigned.get('new'), 'rep-new');
+  });
+
+  it('does not attach a snapshot to a failed pull', () => {
+    const assigned = matchBureauReportUuids(
+      [{ key: 'fail', at: new Date('2026-10-07T01:00:00.000Z'), outcome: 'failure' }],
+      [{ uuid: 'rep-1', createdAt: new Date('2026-10-07T01:00:08.000Z') }],
+    );
+    assert.equal(assigned.size, 0);
   });
 });
 
@@ -365,9 +390,62 @@ describe('LosCheckCibilService', () => {
     const hits = await service.listHitsForLead(leadId, customerId, createdAt);
     assert.equal(hits.hitCount, 1);
     assert.equal(hits.hits[0]?.vendorLogUuid, 'log-1');
+    assert.equal(hits.hits[0]?.bureauReportUuid, null);
     assert.deepEqual(hits.hits[0]?.originalJson, { status: 'success' });
     assert.deepEqual(hits.hits[0]?.wrappedJson, { status: 'success' });
-    assert.equal(flags.bureauFindManyCalled, false);
+    assert.equal(flags.bureauFindManyCalled, true);
+  });
+
+  it('links each successful vendor pull to the bureau report saved for that pull', async () => {
+    const { service } = buildService({
+      vendorLogs: [
+        {
+          id: 2n,
+          uuid: 'log-new',
+          providerName: 'CIBIL07',
+          serviceName: 'cibil-soft-pull',
+          httpStatus: 200,
+          requestedAt: new Date('2026-10-07T01:04:13.000Z'),
+          responsePayload: { success: true },
+        },
+        {
+          id: 1n,
+          uuid: 'log-old',
+          providerName: 'CIBIL07',
+          serviceName: 'cibil-soft-pull',
+          httpStatus: 200,
+          requestedAt: new Date('2026-10-06T18:36:33.000Z'),
+          responsePayload: { success: true },
+        },
+      ],
+      reports: [
+        {
+          id: 2n,
+          uuid: 'rep-new',
+          cibilScore: 742,
+          dummyFetched: false,
+          serviceStatusCode: 200,
+          createdAt: new Date('2026-10-07T01:04:20.000Z'),
+        },
+        {
+          id: 1n,
+          uuid: 'rep-old',
+          cibilScore: 730,
+          dummyFetched: false,
+          serviceStatusCode: 200,
+          createdAt: new Date('2026-10-06T18:36:40.000Z'),
+        },
+      ],
+    });
+
+    const hits = await service.listHitsForLead(leadId, customerId, createdAt);
+    assert.deepEqual(
+      hits.hits.map((hit) => [hit.vendorLogUuid, hit.bureauReportUuid]),
+      [
+        ['log-new', 'rep-new'],
+        ['log-old', 'rep-old'],
+      ],
+    );
   });
 
   it('unwraps truncated vendor-log JSON and converts it to Tenacio', async () => {

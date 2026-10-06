@@ -16,6 +16,8 @@ import {
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
+import { highestDpdDaysFromBureauPayload } from '../../../common/cibil/cibil-bureau-rules.parser';
+import { storeHighestDpd, warmHighestDpd } from '../../../common/cibil/highest-dpd';
 import type { ExportBureauReportsQueryDto } from '../los-data.controller';
 
 const EXPORT_BATCH_SIZE = 25;
@@ -30,6 +32,7 @@ export class LosBureauReportService {
   ) {}
 
   async listBureauReports() {
+    const filled = await warmHighestDpd(this.prisma.client);
     const reports = await this.prisma.read.bureauReport.findMany({
       orderBy: { createdAt: 'desc' },
       // Uncapped listing: select only list columns (never `include` the parent row —
@@ -37,6 +40,7 @@ export class LosBureauReportService {
       select: {
         uuid: true,
         cibilScore: true,
+        highestDpd: true,
         dummyFetched: true,
         createdAt: true,
         customer: { select: { uuid: true, mobileNumber: true } },
@@ -80,6 +84,7 @@ export class LosBureauReportService {
         mobileNumber: row.customer.mobileNumber,
         panNumber: attached?.panNumber?.trim().toUpperCase() || null,
         cibilScore: row.cibilScore,
+        highestDpd: row.highestDpd ?? filled.get(row.uuid) ?? null,
         cibilCreditAssessmentCategory: row.cibilCreditAssessment?.category ?? null,
         customerType,
         customerTypeLabel: customerTypeLabel,
@@ -106,7 +111,7 @@ export class LosBureauReportService {
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Sheet1',
-      headers: ['Lead ID', 'Customer type', ...CIBIL_ASSESSMENT_EXPORT_HEADERS],
+      headers: ['Lead ID', 'Customer type', 'Highest DPD', ...CIBIL_ASSESSMENT_EXPORT_HEADERS],
       rows: this.streamRowsForExport(where),
     });
   }
@@ -129,6 +134,7 @@ export class LosBureauReportService {
           id: true,
           rawPayload: true,
           cibilScore: true,
+          highestDpd: true,
           customer: { select: { mobileNumber: true } },
           leadDetails: {
             orderBy: { createdAt: 'desc' },
@@ -139,10 +145,22 @@ export class LosBureauReportService {
       });
       if (batch.length === 0) return;
 
+      const missing = batch.filter((report) => report.highestDpd == null);
+      const stored =
+        missing.length > 0
+          ? await storeHighestDpd(
+              this.prisma.client,
+              missing.map((report) => ({ id: report.id, rawPayload: report.rawPayload })),
+            )
+          : new Map<string, number>();
+
       for (const report of batch) {
         const lead = report.leadDetails[0]?.lead ?? null;
-        const customerType = lead?.customerType?.customerTypeKey ?? CUSTOMER_TYPE_KEY.NEW;
-      const customerTypeLabel = lead?.customerType?.displayName ?? '';
+        const customerTypeLabel = lead?.customerType?.displayName ?? '';
+        const highestDpd =
+          report.highestDpd ??
+          stored.get(report.id.toString()) ??
+          highestDpdDaysFromBureauPayload(report.rawPayload);
 
         index += 1;
         let featureCells: SimpleXlsxCell[];
@@ -156,7 +174,7 @@ export class LosBureauReportService {
           );
           featureCells = CIBIL_ASSESSMENT_EXPORT_HEADERS.map(() => null);
         }
-        yield [lead?.leadNumber ?? '', customerTypeLabel, ...featureCells];
+        yield [lead?.leadNumber ?? '', customerTypeLabel, highestDpd, ...featureCells];
       }
 
       cursorId = batch[batch.length - 1]!.id;
@@ -199,6 +217,16 @@ export class LosBureauReportService {
         cibilScore: {
           ...(cibilRange.min != null ? { gte: cibilRange.min } : {}),
           ...(cibilRange.max != null ? { lte: cibilRange.max } : {}),
+        },
+      });
+    }
+
+    const highestDpdRange = parseExportNumberRange(query.highestDpd, 'highestDpd');
+    if (highestDpdRange) {
+      and.push({
+        highestDpd: {
+          ...(highestDpdRange.min != null ? { gte: highestDpdRange.min } : {}),
+          ...(highestDpdRange.max != null ? { lte: highestDpdRange.max } : {}),
         },
       });
     }

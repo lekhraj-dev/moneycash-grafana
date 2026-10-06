@@ -12,6 +12,8 @@ export type LosBureauReportListItem = {
   mobileNumber: string;
   panNumber: string | null;
   cibilScore: number | null;
+  /** Highest days-past-due on the bureau payment history. Null until computed. */
+  highestDpd: number | null;
   /** Rule-based CIBIL credit-assessment category (A best .. H worst); null if not yet computed. */
   cibilCreditAssessmentCategory: string | null;
   /** 'NEW' (no prior repaid loan) or 'RECURRING' (has a fully repaid loan under a different lead). */

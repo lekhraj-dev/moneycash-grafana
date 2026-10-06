@@ -19,6 +19,8 @@ export type LosLeadReportListItem = {
   address: string | null;
   netMonthlyIncome: string | null;
   cibilScore: number | null;
+  /** Highest days-past-due on the lead's bureau payment history. Null when no bureau report is stored. */
+  highestDpd: number | null;
   /** CIBIL credit-assessment grade (A–H) from the current bureau report. */
   cibilCreditAssessmentCategory: string | null;
   /** 'NEW' (no prior repaid loan) or 'RECURRING' (has a fully repaid loan under a different lead). */

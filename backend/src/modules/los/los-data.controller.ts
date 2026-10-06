@@ -354,6 +354,12 @@ export class ExportBureauReportsQueryDto {
   @MaxLength(20)
   cibil?: string;
 
+  /** `min|max` highest DPD (days), either side optional. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  highestDpd?: string;
+
   /** Comma-separated grades, e.g. `A,B,C`. */
   @IsOptional()
   @IsString()
@@ -387,6 +393,7 @@ function describeBureauReportsExportFilters(query: ExportBureauReportsQueryDto):
     query.mobile ? `mobile ${cleanExportFilterValue(query.mobile)}` : null,
     query.pan ? `pan ${cleanExportFilterValue(query.pan)}` : null,
     query.cibil ? `cibil ${cleanExportFilterValue(query.cibil, 20)}` : null,
+    query.highestDpd ? `highest dpd ${cleanExportFilterValue(query.highestDpd, 20)}` : null,
     query.grade ? `grade ${cleanExportFilterValue(query.grade, 20)?.toUpperCase()}` : null,
     query.source ? `source ${cleanExportFilterValue(query.source, 10)}` : null,
     query.customerType ? `customer type ${cleanExportFilterValue(query.customerType, 40)}` : null,
@@ -397,8 +404,8 @@ function describeBureauReportsExportFilters(query: ExportBureauReportsQueryDto):
 /**
  * Mirrors the LOS Lead Report table's own column filters. `city`/`state`/`purpose`/`grade`/
  * `leadStatus`/`applicationStatus`/`loanStatus`/`repaymentStatus` are comma-separated multi-select
- * values (`__none__` selects rows with no value); `offerAmount`/`selectedAmount`/`cibil` are
- * `min|max` range values; `created` is an ISO `from|to` datetime range; `dob` is `YYYY-MM-DD`.
+ * values (`__none__` selects rows with no value); `offerAmount`/`selectedAmount`/`cibil`/
+ * `highestDpd` are `min|max` range values; `created` is an ISO `from|to` datetime range; `dob` is `YYYY-MM-DD`.
  * This endpoint is called via an authenticated `fetch` (Bearer header), so it takes no
  * `access_token` field.
  */
@@ -414,6 +421,7 @@ export class ExportLeadReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(20) offerAmount?: string;
   @IsOptional() @IsString() @MaxLength(20) selectedAmount?: string;
   @IsOptional() @IsString() @MaxLength(20) cibil?: string;
+  @IsOptional() @IsString() @MaxLength(20) highestDpd?: string;
   @IsOptional() @IsString() @MaxLength(40) grade?: string;
   @IsOptional() @IsString() @MaxLength(40) customerType?: string;
   @IsOptional() @IsString() @MaxLength(200) leadStatus?: string;
@@ -516,7 +524,7 @@ export class LosDataController {
   @ApiOperation({
     summary: 'Download filtered stored CIBIL bureau reports as a Credit Assessment data workbook (.xlsx)',
     description:
-      'Requires at least one filter (lead, customer, mobile, PAN, CIBIL range, grade, source, or a fetched date/time range) to avoid an unbounded dump — the button stays disabled until a filter matches at least one report.',
+      'Requires at least one filter (lead, customer, mobile, PAN, CIBIL range, highest DPD, grade, source, or a fetched date/time range) to avoid an unbounded dump — the button stays disabled until a filter matches at least one report.',
   })
   async bureauReportsExport(
     @Query() query: ExportBureauReportsQueryDto,
@@ -964,6 +972,21 @@ export class LosDataController {
     return this.losLead.getLeadCibilReport(leadUuid);
   }
 
+  @Get('leads/:leadUuid/cibil-hits/:kind/:sourceUuid/pdf')
+  @ApiOperation({ summary: 'Stream the CIBIL summary PDF for one bureau pull on a lead' })
+  async leadCibilHitPdf(
+    @Param('leadUuid') leadUuid: string,
+    @Param('kind') kind: string,
+    @Param('sourceUuid') sourceUuid: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const pdf = await this.losCheckCibil.pdfForLeadHit(leadUuid, `${kind}:${sourceUuid}`);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="cibil-summary-report.pdf"');
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.send(pdf);
+  }
+
   @Get('leads/:leadUuid/cibil-hits')
   @ApiOperation({ summary: 'CIBIL / bureau hit log for a lead (vendor pulls and stored reports)' })
   leadCibilHits(@Param('leadUuid') leadUuid: string) {
@@ -978,6 +1001,21 @@ export class LosDataController {
   })
   checkLeadCibil(@Param('leadUuid') leadUuid: string) {
     return this.losCheckCibil.checkForLead(leadUuid);
+  }
+
+  @Get('applications/:applicationUuid/cibil-hits/:kind/:sourceUuid/pdf')
+  @ApiOperation({ summary: 'Stream the CIBIL summary PDF for one bureau pull on an application' })
+  async applicationCibilHitPdf(
+    @Param('applicationUuid') applicationUuid: string,
+    @Param('kind') kind: string,
+    @Param('sourceUuid') sourceUuid: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    const pdf = await this.losCheckCibil.pdfForApplicationHit(applicationUuid, `${kind}:${sourceUuid}`);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="cibil-summary-report.pdf"');
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.send(pdf);
   }
 
   @Get('applications/:applicationUuid/cibil-hits')

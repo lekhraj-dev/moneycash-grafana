@@ -118,6 +118,42 @@ function hitOutcomeFromHttpStatus(httpStatus: number | null): 'success' | 'failu
   return httpStatus >= 200 && httpStatus < 300 ? 'success' : 'failure';
 }
 
+/** A bureau snapshot is written just after the vendor call returns. */
+const BUREAU_REPORT_MATCH_WINDOW_MS = 10 * 60 * 1000;
+const BUREAU_REPORT_MATCH_SKEW_MS = 5_000;
+
+/**
+ * Pair each successful bureau pull with the stored `bureau_report` created for that pull.
+ * Hits are matched oldest-first to the earliest unused snapshot in a short window after the call.
+ */
+export function parseCibilHitId(hitId: string): { kind: LosCibilHitKind; uuid: string } | null {
+  const match = /^(vendor|report):([0-9a-f-]{8,})$/i.exec(hitId.trim());
+  if (!match?.[1] || !match[2]) return null;
+  return { kind: match[1].toLowerCase() as LosCibilHitKind, uuid: match[2] };
+}
+
+export function matchBureauReportUuids(
+  hits: Array<{ key: string; at: Date; outcome: 'success' | 'failure' }>,
+  reports: Array<{ uuid: string; createdAt: Date }>,
+): Map<string, string> {
+  const unused = [...reports].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const assigned = new Map<string, string>();
+  const ordered = [...hits].sort((a, b) => a.at.getTime() - b.at.getTime());
+  for (const hit of ordered) {
+    if (hit.outcome !== 'success') continue;
+    const start = hit.at.getTime() - BUREAU_REPORT_MATCH_SKEW_MS;
+    const end = hit.at.getTime() + BUREAU_REPORT_MATCH_WINDOW_MS;
+    const index = unused.findIndex((report) => {
+      const at = report.createdAt.getTime();
+      return at >= start && at <= end;
+    });
+    if (index < 0) continue;
+    const report = unused.splice(index, 1)[0];
+    if (report) assigned.set(hit.key, report.uuid);
+  }
+  return assigned;
+}
+
 /** Convert a stored vendor CIBIL body into a Tenacio-shaped bureau response JSON. */
 export function wrapCibilHitJson(params: {
   providerName: string | null;
@@ -354,6 +390,15 @@ export class LosCheckCibilService {
     return this.listHitsForLeadUuid(await this.resolveLeadUuidForApplication(applicationUuid));
   }
 
+  async pdfForLeadHit(leadUuid: string, hitId: string): Promise<Buffer> {
+    const lead = await this.loadHitPdfLead(leadUuid);
+    return this.pdfForHit(lead, hitId);
+  }
+
+  async pdfForApplicationHit(applicationUuid: string, hitId: string): Promise<Buffer> {
+    return this.pdfForLeadHit(await this.resolveLeadUuidForApplication(applicationUuid), hitId);
+  }
+
   async listHitsForLead(
     leadId: bigint,
     customerId: bigint,
@@ -383,17 +428,19 @@ export class LosCheckCibilService {
       .filter((row) => isCibilVendorServiceName(row.serviceName))
       .map((row) => {
         const originalJson = unwrapVendorApiLogPayload(row.responsePayload ?? null);
+        const outcome = hitOutcomeFromHttpStatus(row.httpStatus);
         return {
           id: `vendor:${row.uuid}`,
           kind: 'vendor' as const,
           at: row.requestedAt.toISOString(),
+          requestedAt: row.requestedAt,
           providerName: row.providerName,
           serviceName: row.serviceName,
           httpStatus: row.httpStatus,
-          outcome: hitOutcomeFromHttpStatus(row.httpStatus),
+          outcome,
           dummyFetched: false,
           vendorLogUuid: row.uuid,
-          bureauReportUuid: null,
+          bureauReportUuid: null as string | null,
           originalJson,
           wrappedJson: wrapCibilHitJson({
             providerName: row.providerName,
@@ -405,7 +452,20 @@ export class LosCheckCibilService {
       });
 
     if (vendorHits.length > 0) {
-      return { hitCount: vendorHits.length, hits: vendorHits };
+      const reports = await this.prisma.read.bureauReport.findMany({
+        where: { customerId, createdAt: { gte: new Date(leadCreatedAt.getTime() - BUREAU_REPORT_MATCH_SKEW_MS) } },
+        orderBy: { createdAt: 'asc' },
+        select: { uuid: true, createdAt: true },
+      });
+      const assigned = matchBureauReportUuids(
+        vendorHits.map((hit) => ({ key: hit.id, at: hit.requestedAt, outcome: hit.outcome })),
+        reports,
+      );
+      const hits = vendorHits.map(({ requestedAt: _requestedAt, ...hit }) => ({
+        ...hit,
+        bureauReportUuid: assigned.get(hit.id) ?? null,
+      }));
+      return { hitCount: hits.length, hits };
     }
 
     const reports = await this.prisma.read.bureauReport.findMany({
@@ -915,6 +975,155 @@ export class LosCheckCibilService {
     if (lead.leadStatus.name === LEAD_STATUS.BLACKLISTED) {
       throw new BadRequestException('CIBIL cannot be checked for a blacklisted lead.');
     }
+  }
+
+  private async loadHitPdfLead(leadUuid: string) {
+    const lead = await this.prisma.read.lead.findUnique({
+      where: { uuid: leadUuid },
+      select: {
+        id: true,
+        customerId: true,
+        createdAt: true,
+        customer: { select: { uuid: true } },
+      },
+    });
+    if (!lead) {
+      throw new NotFoundException('Lead not found');
+    }
+    return lead;
+  }
+
+  private async pdfForHit(
+    lead: {
+      id: bigint;
+      customerId: bigint;
+      createdAt: Date;
+      customer: { uuid: string };
+    },
+    hitId: string,
+  ): Promise<Buffer> {
+    const parsed = parseCibilHitId(hitId);
+    if (!parsed) {
+      throw new NotFoundException('CIBIL hit not found');
+    }
+
+    if (parsed.kind === 'report') {
+      const report = await this.findLeadBureauReport(lead, parsed.uuid);
+      if (!report) {
+        throw new NotFoundException('CIBIL report not found for this pull');
+      }
+      return this.pdfBytesForBureauReport(lead.customer.uuid, report);
+    }
+
+    const log = await this.prisma.read.vendorApiLog.findFirst({
+      where: { uuid: parsed.uuid, leadId: lead.id },
+      select: {
+        uuid: true,
+        providerName: true,
+        serviceName: true,
+        httpStatus: true,
+        requestedAt: true,
+        responsePayload: true,
+      },
+    });
+    if (!log || !isCibilVendorServiceName(log.serviceName)) {
+      throw new NotFoundException('CIBIL hit not found');
+    }
+
+    const originalJson = unwrapVendorApiLogPayload(log.responsePayload ?? null);
+    const wrappedJson = wrapCibilHitJson({
+      providerName: log.providerName,
+      serviceName: log.serviceName,
+      httpStatus: log.httpStatus,
+      originalJson,
+    });
+    const outcome = hitOutcomeFromHttpStatus(log.httpStatus);
+    if (outcome !== 'success') {
+      throw new NotFoundException('CIBIL report PDF is only available for a successful pull.');
+    }
+
+    const report = await this.matchedBureauReportForVendorLog(lead, log.uuid);
+    if (report?.rawPayload != null) {
+      return this.pdfBytesForBureauReport(lead.customer.uuid, report);
+    }
+
+    const vendorBody = wrappedJson ?? originalJson;
+    if (vendorBody == null) {
+      throw new NotFoundException('CIBIL report PDF is not available for this pull.');
+    }
+    try {
+      const pdf = await this.bureauReportPdf.generateEphemeralPdf(vendorBody);
+      return Buffer.from(pdf);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'CIBIL report PDF generation failed.';
+      throw new BadRequestException(message);
+    }
+  }
+
+  /** Same pairing as the hit list, so a later pull does not open the previous report's PDF. */
+  private async matchedBureauReportForVendorLog(
+    lead: { id: bigint; customerId: bigint; createdAt: Date },
+    vendorLogUuid: string,
+  ) {
+    const logs = await this.prisma.read.vendorApiLog.findMany({
+      where: {
+        leadId: lead.id,
+        OR: CIBIL_HIT_SERVICE_NAME_FILTERS.map((token) => ({
+          serviceName: { contains: token },
+        })),
+      },
+      orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }],
+      take: 50,
+      select: { uuid: true, serviceName: true, httpStatus: true, requestedAt: true },
+    });
+    const hits = logs
+      .filter((row) => isCibilVendorServiceName(row.serviceName))
+      .map((row) => ({
+        key: row.uuid,
+        at: row.requestedAt,
+        outcome: hitOutcomeFromHttpStatus(row.httpStatus),
+      }));
+    const reports = await this.prisma.read.bureauReport.findMany({
+      where: {
+        customerId: lead.customerId,
+        createdAt: { gte: new Date(lead.createdAt.getTime() - BUREAU_REPORT_MATCH_SKEW_MS) },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, uuid: true, createdAt: true, rawPayload: true },
+    });
+    const assigned = matchBureauReportUuids(hits, reports);
+    const reportUuid = assigned.get(vendorLogUuid);
+    return reportUuid ? reports.find((row) => row.uuid === reportUuid) : undefined;
+  }
+
+  private async findLeadBureauReport(
+    lead: { customerId: bigint; createdAt: Date },
+    bureauReportUuid: string,
+  ) {
+    return this.prisma.read.bureauReport.findFirst({
+      where: {
+        uuid: bureauReportUuid,
+        customerId: lead.customerId,
+        createdAt: { gte: new Date(lead.createdAt.getTime() - BUREAU_REPORT_MATCH_SKEW_MS) },
+      },
+      select: { id: true, uuid: true, rawPayload: true },
+    });
+  }
+
+  private async pdfBytesForBureauReport(
+    customerUuid: string,
+    report: { id: bigint; uuid: string; rawPayload: unknown },
+  ): Promise<Buffer> {
+    const ensured = await this.bureauReportPdf.ensurePdfForReport({
+      bureauReportId: report.id,
+      customerUuid,
+      bureauReportUuid: report.uuid,
+      vendorBody: report.rawPayload ?? undefined,
+    });
+    if (!ensured?.relativePath) {
+      throw new NotFoundException('CIBIL report PDF is not available for this pull.');
+    }
+    return this.bureauReportPdf.readStoredPdf(ensured.relativePath);
   }
 
   private async resolveLeadUuidForApplication(applicationUuid: string): Promise<string> {

@@ -12,6 +12,7 @@ import {
 } from '../../../common/loan/lead-report-repayment-status.util';
 import { computeFeeAmountsFromLoanDetail } from '../../../common/loan/loan-disbursement-view.util';
 import { overlayLiveRepaymentDueDateIfSelected, resolveRepaymentDueDateUtc } from '../../../common/loan/repayment-due-date.util';
+import { storeHighestDpd, warmHighestDpd } from '../../../common/cibil/highest-dpd';
 import { TENACIO_SERVICE_PAN_NAME_DOB } from '../../../common/vendor/tenacio/tenacio-client.service';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
@@ -176,7 +177,10 @@ const leadReportInclude = {
       occupation: { select: { name: true } },
       bureauReport: {
         select: {
+          id: true,
+          uuid: true,
           cibilScore: true,
+          highestDpd: true,
           cibilCreditAssessment: { select: { category: true } },
         },
       },
@@ -249,6 +253,7 @@ function moneyOrNull(value: number | null | undefined): string | null {
 function mapLeadReport(
   lead: LeadReportRecord,
   liveRepayDate: Date | null | undefined,
+  filledHighestDpd?: Map<string, number>,
 ) {
   const profile = lead.leadDetail;
   const application = lead.applications[0] ?? null;
@@ -315,6 +320,9 @@ function mapLeadReport(
     address: [profile?.addressLine1, profile?.addressLine2].filter(Boolean).join(', ') || null,
     netMonthlyIncome: profile?.netMonthlyIncome?.toString() ?? null,
     cibilScore: profile?.bureauReport?.cibilScore ?? null,
+    highestDpd:
+      profile?.bureauReport?.highestDpd ??
+      (profile?.bureauReport ? filledHighestDpd?.get(profile.bureauReport.uuid) ?? null : null),
     cibilCreditAssessmentCategory: profile?.bureauReport?.cibilCreditAssessment?.category ?? null,
     leadStatusCode: lead.leadStatus.name,
     leadStatusLabel: displayName(lead.leadStatus.name, lead.leadStatus.displayName),
@@ -380,6 +388,7 @@ const LEAD_REPORT_HEADERS = [
   'Address',
   'Monthly income',
   'CIBIL',
+  'Highest DPD',
   'Grade',
   'Customer type',
   'Purpose of loan',
@@ -428,7 +437,8 @@ export class LosLeadReportService {
   ) {}
 
   async listLeadReports() {
-    const [leads, liveRepayDate] = await Promise.all([
+    const [filledHighestDpd, leads, liveRepayDate] = await Promise.all([
+      warmHighestDpd(this.prisma.client),
       this.prisma.read.lead.findMany({
         where: { isInternalTesting: false },
         orderBy: { createdAt: 'desc' },
@@ -436,7 +446,7 @@ export class LosLeadReportService {
       }),
       resolveRepaymentDueDateUtc(this.prisma.client),
     ]);
-    return leads.map((lead) => mapLeadReport(lead, liveRepayDate));
+    return leads.map((lead) => mapLeadReport(lead, liveRepayDate, filledHighestDpd));
   }
 
   async getLeadReportDetails(leadUuid: string) {
@@ -450,6 +460,7 @@ export class LosLeadReportService {
     if (!lead) {
       throw new NotFoundException('Lead not found');
     }
+    await this.fillMissingHighestDpd([lead]);
     return mapLeadReport(lead, liveRepayDate);
   }
 
@@ -477,6 +488,11 @@ export class LosLeadReportService {
     )
       return false;
     if (query.cibil && !matchesExportNumberRangeFilter(row.cibilScore, query.cibil, 'cibil')) return false;
+    if (
+      query.highestDpd &&
+      !matchesExportNumberRangeFilter(row.highestDpd, query.highestDpd, 'highestDpd')
+    )
+      return false;
     if (query.grade && !matchesExportMultiSelectFilter(row.cibilCreditAssessmentCategory, query.grade))
       return false;
     if (query.leadStatus && !matchesExportMultiSelectFilter(row.leadStatusCode, query.leadStatus))
@@ -527,6 +543,7 @@ export class LosLeadReportService {
       row.address,
       toExcelNumber(row.netMonthlyIncome),
       toExcelNumber(row.cibilScore),
+      toExcelNumber(row.highestDpd),
       row.cibilCreditAssessmentCategory,
       row.customerTypeLabel,
       row.purposeOfLoan,
@@ -676,6 +693,20 @@ export class LosLeadReportService {
       });
     }
 
+    const highestDpdRange = parseExportNumberRange(query.highestDpd, 'highestDpd');
+    if (highestDpdRange) {
+      and.push({
+        leadDetail: {
+          bureauReport: {
+            highestDpd: {
+              ...(highestDpdRange.min != null ? { gte: highestDpdRange.min } : {}),
+              ...(highestDpdRange.max != null ? { lte: highestDpdRange.max } : {}),
+            },
+          },
+        },
+      });
+    }
+
     const gradeValues = this.multiSelectSqlValues(query.grade);
     if (gradeValues) {
       and.push({
@@ -763,6 +794,38 @@ export class LosLeadReportService {
     return selected;
   }
 
+  /** Computes highest DPD for exported or opened leads whose bureau row is not stored yet. */
+  private async fillMissingHighestDpd(leads: LeadReportRecord[]): Promise<void> {
+    const missingIds: bigint[] = [];
+    const seen = new Set<string>();
+    for (const lead of leads) {
+      const bureau = lead.leadDetail?.bureauReport;
+      if (!bureau || bureau.highestDpd != null) continue;
+      const key = bureau.id.toString();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      missingIds.push(bureau.id);
+    }
+    if (missingIds.length === 0) return;
+
+    const stored = new Map<string, number>();
+    for (let offset = 0; offset < missingIds.length; offset += 20) {
+      const slice = missingIds.slice(offset, offset + 20);
+      const payloads = await this.prisma.client.bureauReport.findMany({
+        where: { id: { in: slice } },
+        select: { id: true, rawPayload: true },
+      });
+      const batchStored = await storeHighestDpd(this.prisma.client, payloads);
+      for (const [id, days] of batchStored) stored.set(id, days);
+    }
+    for (const lead of leads) {
+      const bureau = lead.leadDetail?.bureauReport;
+      if (!bureau || bureau.highestDpd != null) continue;
+      const days = stored.get(bureau.id.toString());
+      if (days != null) bureau.highestDpd = days;
+    }
+  }
+
   private async *streamLeadReportsForExport(
     where: Prisma.LeadWhereInput,
     query: ExportLeadReportsQueryDto,
@@ -779,6 +842,8 @@ export class LosLeadReportService {
         include: leadReportInclude,
       });
       if (batch.length === 0) return;
+
+      await this.fillMissingHighestDpd(batch);
 
       for (const record of batch) {
         const row = mapLeadReport(record, liveRepayDate);

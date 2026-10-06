@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { highestDpdDaysFromBureauPayload } from '../../../../common/cibil/cibil-bureau-rules.parser';
 import type { ParsedTenacioBureauFields } from '../../../../common/vendor/tenacio-bureau-payload.mapper';
 import { resolveCibilVendorDisplayName, type CibilVendorKind } from '../../../../common/vendor/cibil-vendor.util';
 import { PrismaService } from '../../../../prisma/prisma.service';
@@ -29,6 +30,7 @@ export class BureauReportRepository {
         data: {
           customerId: params.customerId,
           cibilScore: params.parsed.bureauScore,
+          highestDpd: highestDpdDaysFromBureauPayload(params.vendorBody),
           vendorRequestId: params.parsed.vendorRequestId,
           serviceStatusCode: params.httpStatus,
           responseStatus: params.parsed.responseStatus,

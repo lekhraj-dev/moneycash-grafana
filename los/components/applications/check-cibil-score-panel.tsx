@@ -5,6 +5,7 @@ import { formatCibilScoreLabel } from '@/lib/application-review-format';
 import {
   checkApplicationCibilScore,
   checkLeadCibilScore,
+  fetchCibilHitPdf,
   getApplicationCibilHits,
   getLeadCibilHits,
   type LosCheckCibilResult,
@@ -112,7 +113,71 @@ function JsonViewButton({ label, value }: { label: string; value: unknown }) {
   );
 }
 
-function CibilHitLogs({ hits }: { hits: LosCibilHitLog[] }) {
+function hitPdfAvailable(hit: LosCibilHitLog): boolean {
+  if (hit.outcome !== 'success') return false;
+  return hit.bureauReportUuid != null || hit.wrappedJson != null || hit.originalJson != null;
+}
+
+function PdfViewButton({
+  hit,
+  applicationUuid,
+  leadUuid,
+}: {
+  hit: LosCibilHitLog;
+  applicationUuid?: string;
+  leadUuid?: string;
+}) {
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!hitPdfAvailable(hit) || (!applicationUuid && !leadUuid)) {
+    return <span className="text-brand-muted">—</span>;
+  }
+
+  async function handleView() {
+    const token = getToken();
+    if (!token) {
+      setError('Session expired.');
+      return;
+    }
+    setOpening(true);
+    setError(null);
+    try {
+      const blob = await fetchCibilHitPdf(token, hit.id, { applicationUuid, leadUuid });
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener');
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to open PDF.');
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  return (
+    <div className="grid justify-items-start gap-1">
+      <button
+        type="button"
+        className="inline-flex min-h-[30px] items-center rounded-[8px] border border-[rgba(23,44,113,0.12)] bg-white px-2.5 text-[0.72rem] font-bold text-brand-blue hover:border-[rgba(20,150,243,0.35)] disabled:cursor-not-allowed disabled:opacity-50"
+        disabled={opening}
+        onClick={() => void handleView()}
+      >
+        {opening ? 'Opening…' : 'View PDF'}
+      </button>
+      {error ? <span className="max-w-[12rem] text-[0.68rem] font-semibold text-[#8d3434]">{error}</span> : null}
+    </div>
+  );
+}
+
+function CibilHitLogs({
+  hits,
+  applicationUuid,
+  leadUuid,
+}: {
+  hits: LosCibilHitLog[];
+  applicationUuid?: string;
+  leadUuid?: string;
+}) {
   if (hits.length === 0) {
     return (
       <div className="los-card border border-dashed border-[rgba(23,44,113,0.16)] bg-[rgba(248,250,255,0.88)] p-6">
@@ -135,12 +200,13 @@ function CibilHitLogs({ hits }: { hits: LosCibilHitLog[] }) {
           CIBIL hit logs · {hits.length} {hits.length === 1 ? 'pull' : 'pulls'}
         </h3>
         <p className="m-0 mt-1 text-[0.78rem] leading-relaxed text-brand-muted">
-          Each row is a bureau call or stored report snapshot. Original JSON is the raw vendor
-          response. Tenacio JSON is that payload converted to a Tenacio-style response.
+          Each row is a bureau call or stored report snapshot. View PDF opens that pull&apos;s
+          summary report. Original JSON is the raw vendor response. Tenacio JSON is that payload
+          converted to a Tenacio-style response.
         </p>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[780px] border-collapse text-left text-[0.78rem]">
+        <table className="w-full min-w-[880px] border-collapse text-left text-[0.78rem]">
           <thead>
             <tr className="border-b border-[rgba(23,44,113,0.08)] bg-[rgba(255,255,255,0.7)] text-[0.66rem] font-extrabold uppercase tracking-[0.08em] text-brand-muted">
               <th className="px-4 py-2.5 font-extrabold">When</th>
@@ -148,6 +214,7 @@ function CibilHitLogs({ hits }: { hits: LosCibilHitLog[] }) {
               <th className="px-4 py-2.5 font-extrabold">Service</th>
               <th className="px-4 py-2.5 font-extrabold">HTTP</th>
               <th className="px-4 py-2.5 font-extrabold">Outcome</th>
+              <th className="px-4 py-2.5 font-extrabold">PDF</th>
               <th className="px-4 py-2.5 font-extrabold">Original JSON</th>
               <th className="px-4 py-2.5 font-extrabold">Tenacio JSON</th>
             </tr>
@@ -176,6 +243,9 @@ function CibilHitLogs({ hits }: { hits: LosCibilHitLog[] }) {
                   >
                     {hit.outcome === 'success' ? 'Success' : 'Failure'}
                   </span>
+                </td>
+                <td className="px-4 py-2.5">
+                  <PdfViewButton hit={hit} applicationUuid={applicationUuid} leadUuid={leadUuid} />
                 </td>
                 <td className="px-4 py-2.5">
                   <JsonViewButton label="Original vendor JSON" value={hit.originalJson} />
@@ -341,7 +411,9 @@ export function CheckCibilScorePanel({
       <>
         {error ? <p className="m-0 text-[0.82rem] font-semibold text-[#8d3434]">{error}</p> : null}
         {result ? <CheckResultBanner result={result} /> : null}
-        {!hideHitLogs && hits ? <CibilHitLogs hits={hits.hits} /> : null}
+        {!hideHitLogs && hits ? (
+          <CibilHitLogs hits={hits.hits} applicationUuid={applicationUuid} leadUuid={leadUuid} />
+        ) : null}
       </>
     );
 
@@ -361,7 +433,9 @@ export function CheckCibilScorePanel({
         </div>
         {error ? <p className="m-0 text-[0.82rem] font-semibold text-[#8d3434]">{error}</p> : null}
         {result ? <CheckResultBanner result={result} /> : null}
-        {!hideHitLogs && hits ? <CibilHitLogs hits={hits.hits} /> : null}
+        {!hideHitLogs && hits ? (
+          <CibilHitLogs hits={hits.hits} applicationUuid={applicationUuid} leadUuid={leadUuid} />
+        ) : null}
       </div>
     );
   }
@@ -386,7 +460,7 @@ export function CheckCibilScorePanel({
         ) : null}
         {hits ? (
           <div className="mt-4">
-            <CibilHitLogs hits={hits.hits} />
+            <CibilHitLogs hits={hits.hits} applicationUuid={applicationUuid} leadUuid={leadUuid} />
           </div>
         ) : null}
       </div>
@@ -398,7 +472,7 @@ export function CheckCibilScorePanel({
       {button}
       {error ? <p className="m-0 text-[0.82rem] font-semibold text-[#8d3434]">{error}</p> : null}
       {result ? <CheckResultBanner result={result} /> : null}
-      {hits ? <CibilHitLogs hits={hits.hits} /> : null}
+      {hits ? <CibilHitLogs hits={hits.hits} applicationUuid={applicationUuid} leadUuid={leadUuid} /> : null}
     </div>
   );
 }
@@ -462,5 +536,5 @@ export function CibilHitLogsPanel({ applicationUuid, leadUuid, refreshKey }: Cib
     );
   }
 
-  return <CibilHitLogs hits={hits ?? []} />;
+  return <CibilHitLogs hits={hits ?? []} applicationUuid={applicationUuid} leadUuid={leadUuid} />;
 }
