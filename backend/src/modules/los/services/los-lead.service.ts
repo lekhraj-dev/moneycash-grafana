@@ -7,6 +7,8 @@ import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constant
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
 import { generateLeadNumber } from '../../../common/loan/application-number.util';
 import { customerHasOpenLoan } from '../../../common/loan/customer-open-loan.util';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
+import { resolveCustomerTypeForNewLead } from '../../../common/loan/customer-recurring-status.util';
 import { loadBreSettings } from '../../../common/bre/bre-settings.loader';
 import { PreBreCheckService } from '../../../common/bre/pre-bre-check.service';
 import { BureauReportPdfService } from '../../../common/cibil/bureau-report-pdf.service';
@@ -19,9 +21,11 @@ import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/si
 import { TENACIO_SERVICE_PAN_NAME_DOB } from '../../../common/vendor/tenacio/tenacio-client.service';
 import { resolveCibilVendorDisplayName } from '../../../common/vendor/cibil-vendor.util';
 import {
+  exportNumberRangeBounds,
   matchesExportTextFilter,
   parseExportDatetimeRange,
   parseExportMultiSelect,
+  parseExportNumberRange,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import type { ExportLeadsQueryDto } from '../los-data.controller';
@@ -120,6 +124,7 @@ const LEAD_DUMP_HEADERS = [
   'CIBIL score',
   'Occupation',
   'City',
+  'Customer type',
   'Status',
   'Rejection reason',
   'Rejection note',
@@ -140,6 +145,7 @@ export class LosLeadService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
     private readonly bureauReportPdf: BureauReportPdfService,
     private readonly kycFiles: KycFilesService,
     private readonly cibilCreditAssessment: CibilCreditAssessmentService,
@@ -148,6 +154,7 @@ export class LosLeadService {
   ) {}
 
   private readonly leadListInclude = {
+    customerType: { select: { customerTypeKey: true, displayName: true } },
     customer: { select: { uuid: true, mobileNumber: true } },
     leadStatus: { select: { name: true, displayName: true } },
     rejectionReason: { select: { name: true } },
@@ -181,6 +188,8 @@ export class LosLeadService {
     const stateCode = detail?.city?.state?.code ?? null;
     const city = cityName != null ? (stateCode ? `${cityName}, ${stateCode}` : cityName) : null;
     const cibilScore = detail?.bureauReport?.cibilScore ?? null;
+    const customerType = lead.customerType.customerTypeKey;
+    const customerTypeLabel = lead.customerType.displayName;
 
     return {
       id: Number(lead.id),
@@ -195,6 +204,8 @@ export class LosLeadService {
       occupation: detail?.occupation?.name ?? null,
       city,
       cibilScore,
+      customerType,
+      customerTypeLabel: customerTypeLabel,
       panVerified: detail?.panVerified ?? 0,
       panVerifiedLabel: panVerifiedStatusLabel(detail?.panVerified ?? 0),
       rejectionReason: toRejectionReasonDto(lead.rejectionReason),
@@ -252,21 +263,21 @@ export class LosLeadService {
       Object.values(filterFields),
       'Apply at least one filter before downloading the leads dump.',
     );
-    const where = this.buildExportWhere(query);
-    const reason = query.reason?.trim().toLowerCase();
+    const where = await this.buildExportWhere(query);
+    const reasons = parseExportMultiSelect(query.reason).map((code) => code.toUpperCase());
     const city = query.city?.trim();
     const source = query.source?.trim();
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Leads',
       headers: LEAD_DUMP_HEADERS,
-      rows: this.streamLeadsForExport(where, reason, city, source),
+      rows: this.streamLeadsForExport(where, reasons, city, source),
     });
   }
 
   private async *streamLeadsForExport(
     extraWhere: Prisma.LeadWhereInput,
-    reason: string | undefined,
+    reasons: string[],
     city: string | undefined,
     source: string | undefined,
   ): AsyncGenerator<SimpleXlsxCell[]> {
@@ -285,13 +296,7 @@ export class LosLeadService {
 
       for (const record of batch) {
         const lead = this.toLeadListItem(record);
-        if (reason) {
-          const haystack = [lead.rejectionReason?.code, lead.rejectionReason?.label, lead.leadStatusNote]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-          if (!haystack.includes(reason)) continue;
-        }
+        if (reasons.length > 0 && !reasons.includes((lead.rejectionReason?.code ?? '').toUpperCase())) continue;
         if (city && !matchesExportTextFilter(lead.city, city)) continue;
         if (source && !matchesExportTextFilter(leadSourceLabel(lead) ?? 'Unattributed', source)) continue;
         yield [
@@ -305,6 +310,7 @@ export class LosLeadService {
           toExcelNumber(lead.cibilScore),
           lead.occupation,
           lead.city,
+          lead.customerTypeLabel,
           lead.statusLabel,
           lead.rejectionReason?.label ?? null,
           lead.leadStatusNote,
@@ -326,7 +332,7 @@ export class LosLeadService {
   }
 
   /** Builds the export's Prisma `where` from the LOS Leads table's own filters. Throws when none are set. */
-  private buildExportWhere(query: ExportLeadsQueryDto): Prisma.LeadWhereInput {
+  private async buildExportWhere(query: ExportLeadsQueryDto): Promise<Prisma.LeadWhereInput> {
     const and: Prisma.LeadWhereInput[] = [];
 
     const leadIdText = query['lead-id']?.trim();
@@ -356,11 +362,13 @@ export class LosLeadService {
 
     const cibilText = query.cibil?.trim();
     if (cibilText) {
-      const cibilScore = Number(cibilText);
-      if (!Number.isFinite(cibilScore)) {
-        throw new BadRequestException('cibil must be a number.');
-      }
-      and.push({ leadDetail: { bureauReport: { cibilScore } } });
+      const cibilRange = parseExportNumberRange(cibilText, 'cibil')!;
+      and.push({ leadDetail: { bureauReport: { cibilScore: exportNumberRangeBounds(cibilRange) } } });
+    }
+
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
+    if (customerTypes) {
+      and.push({ customerType: { customerTypeKey: { in: customerTypes } } });
     }
 
     const panVerifiedValues = parseExportMultiSelect(query['pan-verified']).map(Number);
@@ -743,6 +751,7 @@ export class LosLeadService {
         leadStatusId: newStatus.id,
         sourceId: source.sourceId,
         isInternalTesting: source.isInternalTesting,
+        previousCustomerTypeId: source.customerTypeId,
         leadStatusNote: `Reapplied by LOS admin from rejected lead ${source.leadNumber}.`,
       });
 
@@ -904,14 +913,20 @@ export class LosLeadService {
       sourceId: number | null;
       isInternalTesting: boolean;
       leadStatusNote: string;
+      previousCustomerTypeId?: number | null;
     },
   ) {
+    // Reapply keeps the old lead's customer type; otherwise derive it from loan history.
+    const customerTypeId =
+      data.previousCustomerTypeId ??
+      (await this.customerTypeService.getIdByKey(await resolveCustomerTypeForNewLead(tx, data.customerId)));
     let lastError: unknown;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {
         return await tx.lead.create({
           data: {
             customerId: data.customerId,
+            customerTypeId,
             leadStatusId: data.leadStatusId,
             leadNumber: generateLeadNumber(),
             sourceId: data.sourceId,

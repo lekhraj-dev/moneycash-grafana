@@ -8,11 +8,14 @@ import {
   useDataTableFilterState,
   type DataTableColumn,
 } from '@/components/ui/data-table';
+import { CIBIL_SCORE_RANGE_FILTER } from '@/lib/constants/cibil-score-filter';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { getNewLeads, downloadLeadsExport, getMasters, markLeadInternalTesting, type LosLead } from '@/lib/api';
 import { formatCibilScoreLabel, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
 import { getLosToken as getToken } from '@/lib/auth';
 import { formatPersonName } from '@/lib/format-person-name';
+import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
+import { rejectionReasonDisplayLabel } from '@/lib/rejection-reason-label';
 import { MarkInternalTestingButton, useCanMarkInternalTesting } from '@/components/shared/mark-internal-testing-button';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -132,6 +135,8 @@ export function LeadsPanel() {
   const [loading,          setLoading]          = useState(true);
   const [fetchError,       setFetchError]       = useState<string | null>(null);
   const [statuses,         setStatuses]         = useState<Array<{ code: string; displayName: string }>>([]);
+  const [customerTypeOptions, setCustomerTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [rejectionReasonOptions, setRejectionReasonOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [busyUuid,         setBusyUuid]         = useState<string | null>(null);
   const { filteredCount, filtersActive, activeColumnFilters, onFilteredItemsChange } = useDataTableFilterState();
   const canMarkTesting = useCanMarkInternalTesting();
@@ -145,6 +150,10 @@ export function LeadsPanel() {
       const [leadsRes, masters] = await Promise.all([getNewLeads(token), getMasters(token)]);
       setLeads(leadsRes);
       setStatuses(masters.leadStatuses.filter((s) => s.isActive).map((s) => ({ code: s.code, displayName: s.displayName })));
+      setCustomerTypeOptions(masters.customerTypes);
+      setRejectionReasonOptions(
+        masters.rejectionReasons.map((r) => ({ value: r.name, label: rejectionReasonDisplayLabel(r.name) })),
+      );
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Failed to load leads');
     } finally {
@@ -259,7 +268,7 @@ export function LeadsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.cibilScore,
       getSortValue: (row) => row.cibilScore,
-      filter: { type: 'number', placeholder: 'Score…' },
+      filter: CIBIL_SCORE_RANGE_FILTER,
       cellClassName: 'whitespace-nowrap',
       render: (lead) =>
         lead.cibilScore != null ? (
@@ -280,6 +289,19 @@ export function LeadsPanel() {
         ) : (
           <span className="text-brand-muted">—</span>
         ),
+    },
+    {
+      key: 'customerType',
+      label: 'Customer type',
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.customerType,
+      getSortValue: (row) => row.customerTypeLabel.toLowerCase(),
+      filter: {
+        type: 'select',
+        options: customerTypeOptions,
+        matches: (row, value) => row.customerType === value,
+      },
+      render: (lead) => <CustomerTypeBadge label={lead.customerTypeLabel} />,
     },
     {
       key: 'pan-verified',
@@ -311,24 +333,13 @@ export function LeadsPanel() {
       key: 'reason',
       label: 'Rejection reason',
       headerClassName: 'min-w-[160px]',
-      getFilterValue: (row) =>
-        [row.rejectionReason?.label, row.leadStatusNote].filter(Boolean).join(' '),
+      getFilterValue: (row) => row.rejectionReason?.code ?? '',
       getSortValue: (row) =>
         (row.rejectionReason?.label ?? row.leadStatusNote ?? '').toLowerCase(),
       filter: {
-        type: 'text',
-        placeholder: 'Search reason…',
-        matches: (row, value) => {
-          const reasonText = [
-            row.rejectionReason?.code,
-            row.rejectionReason?.label,
-            row.leadStatusNote,
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-          return reasonText.includes(value.toLowerCase());
-        },
+        type: 'multi-select',
+        placeholder: 'Reasons',
+        options: rejectionReasonOptions,
       },
       render: (lead) => <RejectionReasonCell lead={lead} />,
     },
@@ -344,7 +355,7 @@ export function LeadsPanel() {
     },
     {
       key: 'created',
-      label: 'Date',
+      label: 'Created',
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.createdAt,
       getSortValue: (row) => isoDateTimestamp(row.createdAt),
@@ -365,7 +376,7 @@ export function LeadsPanel() {
         />
       ),
     },
-  ], [statuses, busyUuid, markAsInternalTesting]);
+  ], [statuses, customerTypeOptions, rejectionReasonOptions, busyUuid, markAsInternalTesting]);
 
   const columns = canMarkTesting
     ? allColumns

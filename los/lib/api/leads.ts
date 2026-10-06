@@ -11,6 +11,8 @@ export type LosLead = {
   occupation: string | null;
   city: string | null;
   cibilScore: number | null;
+  customerType: string;
+  customerTypeLabel: string;
   panVerified: number;
   panVerifiedLabel: string;
   rejectionReason: { code: string; label: string } | null;
@@ -40,7 +42,7 @@ export type LosApplication = {
   /** Rule-based CIBIL credit-assessment category (A best .. H worst); null if not yet computed. */
   cibilCreditAssessmentCategory: string | null;
   /** 'NEW' (no prior repaid loan) or 'RECURRING' (has a fully repaid loan under a different lead). */
-  customerType: 'NEW' | 'RECURRING';
+  customerType: string;
   customerTypeLabel: string;
   eligibleLoanAmount: string | null;
   selectedLoanAmount: string | null;

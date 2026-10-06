@@ -11,7 +11,7 @@ import {
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { losStatusPillStyles } from '@/components/shared/los-status-pill';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
-import { downloadLeadReportsExport, getLeadReports, type LosLeadReportListItem } from '@/lib/api';
+import { downloadLeadReportsExport, getLeadReports, getMasters, type LosLeadReportListItem } from '@/lib/api';
 import { formatCibilScoreLabel, formatReviewDateOnly, formatReviewInr, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
 import { getLosToken } from '@/lib/auth';
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
@@ -167,6 +167,7 @@ export function LeadReportsPanel() {
   const [reports, setReports] = useState<LosLeadReportListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [customerTypeOptions, setCustomerTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
   const { filteredCount, filtersActive, activeColumnFilters, onFilteredItemsChange } = useDataTableFilterState();
 
   const load = useCallback(async () => {
@@ -179,7 +180,9 @@ export function LeadReportsPanel() {
       return;
     }
     try {
-      setReports(await getLeadReports(token));
+      const [reportsRes, masters] = await Promise.all([getLeadReports(token), getMasters(token)]);
+      setReports(reportsRes);
+      setCustomerTypeOptions(masters.customerTypes);
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Failed to load lead reports');
     } finally {
@@ -217,10 +220,6 @@ export function LeadReportsPanel() {
   );
   const repaymentStatusOptions = useMemo(
     () => uniqueValueOptions(reports, (row) => row.repaymentStatusCode, (row) => row.repaymentStatusLabel),
-    [reports],
-  );
-  const customerTypeOptions = useMemo(
-    () => uniqueValueOptions(reports, (row) => row.customerType, (row) => row.customerTypeLabel),
     [reports],
   );
 
@@ -374,7 +373,7 @@ export function LeadReportsPanel() {
       getSortValue: (row) => row.customerTypeLabel.toLowerCase(),
       filter: { type: 'multi-select', placeholder: 'Type', options: customerTypeOptions },
       cellClassName: 'whitespace-nowrap',
-      render: (row) => <CustomerTypeBadge customerType={row.customerType} label={row.customerTypeLabel} />,
+      render: (row) => <CustomerTypeBadge label={row.customerTypeLabel} />,
     },
     {
       key: 'leadStatus',

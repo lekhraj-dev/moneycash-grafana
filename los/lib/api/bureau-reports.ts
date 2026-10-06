@@ -15,7 +15,7 @@ export type LosBureauReportListItem = {
   /** Rule-based CIBIL credit-assessment category (A best .. H worst); null if not yet computed. */
   cibilCreditAssessmentCategory: string | null;
   /** 'NEW' (no prior repaid loan) or 'RECURRING' (has a fully repaid loan under a different lead). */
-  customerType: 'NEW' | 'RECURRING';
+  customerType: string;
   customerTypeLabel: string;
   dummyFetched: boolean;
   fetchedAt: string;

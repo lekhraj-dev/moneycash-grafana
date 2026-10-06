@@ -143,9 +143,10 @@ export class ExportApplicationsQueryDto {
   @MaxLength(150)
   email?: string;
 
+  /** `min|max` number range (see `parseExportNumberRange`). */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   cibil?: string;
 
   @IsOptional()
@@ -159,9 +160,10 @@ export class ExportApplicationsQueryDto {
   @MaxLength(40)
   customerType?: string;
 
+  /** `min|max` number range (see `parseExportNumberRange`). */
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(40)
   loan?: string;
 
   @IsOptional()
@@ -174,9 +176,10 @@ export class ExportApplicationsQueryDto {
   @MaxLength(300)
   status?: string;
 
+  /** Comma-separated rejection reason codes. */
   @IsOptional()
   @IsString()
-  @MaxLength(120)
+  @MaxLength(600)
   reason?: string;
 
   /** YYYY-MM-DD */
@@ -205,10 +208,10 @@ function describeApplicationsExportFilters(query: ExportApplicationsQueryDto): s
     query.name ? `name ${cleanExportFilterValue(query.name)}` : null,
     query.mobile ? `mobile ${cleanExportFilterValue(query.mobile)}` : null,
     query.email ? `email ${cleanExportFilterValue(query.email)}` : null,
-    query.cibil ? `cibil ${cleanExportFilterValue(query.cibil, 6)}` : null,
+    query.cibil ? `cibil ${cleanExportRangeValue(query.cibil)}` : null,
     query.grade ? `grade ${cleanExportFilterValue(query.grade, 40)?.toUpperCase()}` : null,
     query.customerType ? `customer type ${cleanExportFilterValue(query.customerType, 40)}` : null,
-    query.loan ? `loan ${cleanExportFilterValue(query.loan, 12)}` : null,
+    query.loan ? `loan ${cleanExportRangeValue(query.loan)}` : null,
     query.stage ? `stage ${cleanExportFilterValue(query.stage)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,
@@ -252,10 +255,17 @@ export class ExportLeadsQueryDto {
   @MaxLength(80)
   city?: string;
 
+  /** `min|max` number range (see `parseExportNumberRange`). */
   @IsOptional()
   @IsString()
-  @MaxLength(10)
+  @MaxLength(40)
   cibil?: string;
+
+  /** Comma-separated `NEW`/`RECURRING`. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  customerType?: string;
 
   @IsOptional()
   @IsString()
@@ -267,9 +277,10 @@ export class ExportLeadsQueryDto {
   @MaxLength(300)
   status?: string;
 
+  /** Comma-separated rejection reason codes. */
   @IsOptional()
   @IsString()
-  @MaxLength(120)
+  @MaxLength(600)
   reason?: string;
 
   @IsOptional()
@@ -299,7 +310,8 @@ function describeLeadsExportFilters(query: ExportLeadsQueryDto): string | null {
     query.mobile ? `mobile ${cleanExportFilterValue(query.mobile)}` : null,
     query.occupation ? `occupation ${cleanExportFilterValue(query.occupation)}` : null,
     query.city ? `city ${cleanExportFilterValue(query.city)}` : null,
-    query.cibil ? `cibil ${cleanExportFilterValue(query.cibil, 6)}` : null,
+    query.cibil ? `cibil ${cleanExportRangeValue(query.cibil)}` : null,
+    query.customerType ? `customer type ${cleanExportFilterValue(query.customerType, 40)}` : null,
     query['pan-verified'] ? `pan status ${cleanExportFilterValue(query['pan-verified'], 20)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,

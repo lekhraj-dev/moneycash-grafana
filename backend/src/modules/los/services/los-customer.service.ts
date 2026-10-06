@@ -58,7 +58,6 @@ export class LosCustomerService {
         },
         _count: { select: { leads: true, applications: true } },
       },
-      take: 500,
     });
 
     return customers.map((customer) => {

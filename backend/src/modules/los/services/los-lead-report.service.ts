@@ -4,12 +4,7 @@ import type { Response } from 'express';
 import { APPLICATION_STATUS } from '../../../common/constants/application.constants';
 import { LOAN_STATUS } from '../../../common/constants/loan.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
-import { CUSTOMER_TYPE_LABEL } from '../../../common/constants/customer-type.constants';
-import {
-  loadClosedLoanLeadIdsByCustomer,
-  resolveCustomerType,
-  type ClosedLoanLeadIdsByCustomer,
-} from '../../../common/loan/customer-recurring-status.util';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import {
   LEAD_REPORT_REPAYMENT_STATUS,
@@ -162,6 +157,7 @@ function repaymentStatusRawLoanStatusSuperset(effective: string): string[] | nul
 }
 
 const leadReportInclude = {
+  customerType: { select: { customerTypeKey: true, displayName: true } },
   customer: { select: { uuid: true, mobileNumber: true } },
   leadStatus: { select: { name: true, displayName: true } },
   rejectionReason: { select: { name: true } },
@@ -253,7 +249,6 @@ function moneyOrNull(value: number | null | undefined): string | null {
 function mapLeadReport(
   lead: LeadReportRecord,
   liveRepayDate: Date | null | undefined,
-  closedLoanLeadIds: ClosedLoanLeadIdsByCustomer,
 ) {
   const profile = lead.leadDetail;
   const application = lead.applications[0] ?? null;
@@ -279,7 +274,8 @@ function mapLeadReport(
   });
   const enteredName = formatLosPersonName(profile?.fullName);
   const rejectionReason = mapLeadRejectionReason(lead.rejectionReason, application?.applicationStatus.name);
-  const customerType = resolveCustomerType(closedLoanLeadIds, lead.customerId, lead.id);
+  const customerType = lead.customerType.customerTypeKey;
+  const customerTypeLabel = lead.customerType.displayName;
   const panLog = lead.vendorApiLogs[0];
   const latestUtm = lead.leadUtms[0] ?? null;
   const fees = computeFeeAmountsFromLoanDetail(
@@ -326,7 +322,7 @@ function mapLeadReport(
     rejectionReasonLabel: rejectionReason?.label ?? null,
     rejectionNote: lead.leadStatusNote?.trim() || null,
     customerType,
-    customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
+    customerTypeLabel: customerTypeLabel,
     utmSource: latestUtm?.utmSource ?? null,
     utmMedium: latestUtm?.utmMedium ?? null,
     utmCampaign: latestUtm?.utmCampaign ?? null,
@@ -426,34 +422,35 @@ const LEAD_REPORT_HEADERS = [
 
 @Injectable()
 export class LosLeadReportService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
+  ) {}
 
   async listLeadReports() {
-    const [leads, liveRepayDate, closedLoanLeadIds] = await Promise.all([
+    const [leads, liveRepayDate] = await Promise.all([
       this.prisma.read.lead.findMany({
         where: { isInternalTesting: false },
         orderBy: { createdAt: 'desc' },
         include: leadReportInclude,
       }),
       resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
     ]);
-    return leads.map((lead) => mapLeadReport(lead, liveRepayDate, closedLoanLeadIds));
+    return leads.map((lead) => mapLeadReport(lead, liveRepayDate));
   }
 
   async getLeadReportDetails(leadUuid: string) {
-    const [lead, liveRepayDate, closedLoanLeadIds] = await Promise.all([
+    const [lead, liveRepayDate] = await Promise.all([
       this.prisma.read.lead.findUnique({
         where: { uuid: leadUuid },
         include: leadReportInclude,
       }),
       resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
     ]);
     if (!lead) {
       throw new NotFoundException('Lead not found');
     }
-    return mapLeadReport(lead, liveRepayDate, closedLoanLeadIds);
+    return mapLeadReport(lead, liveRepayDate);
   }
 
   private matchesExportFilters(
@@ -481,8 +478,6 @@ export class LosLeadReportService {
       return false;
     if (query.cibil && !matchesExportNumberRangeFilter(row.cibilScore, query.cibil, 'cibil')) return false;
     if (query.grade && !matchesExportMultiSelectFilter(row.cibilCreditAssessmentCategory, query.grade))
-      return false;
-    if (query.customerType && !matchesExportMultiSelectFilter(row.customerType, query.customerType))
       return false;
     if (query.leadStatus && !matchesExportMultiSelectFilter(row.leadStatusCode, query.leadStatus))
       return false;
@@ -593,7 +588,7 @@ export class LosLeadReportService {
       Object.values(query),
       'Apply at least one filter before downloading the lead report dump.',
     );
-    const where = this.buildExportWhere(query);
+    const where = await this.buildExportWhere(query);
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Lead report',
@@ -609,7 +604,7 @@ export class LosLeadReportService {
    * condition. Either way `matchesExportFilters` still re-checks every row afterward, so a bug here
    * can only ever over-fetch, never silently drop a row that should be in the report.
    */
-  private buildExportWhere(query: ExportLeadReportsQueryDto): Prisma.LeadWhereInput {
+  private async buildExportWhere(query: ExportLeadReportsQueryDto): Promise<Prisma.LeadWhereInput> {
     const and: Prisma.LeadWhereInput[] = [];
 
     const leadText = query.lead?.trim();
@@ -687,6 +682,9 @@ export class LosLeadReportService {
         leadDetail: { bureauReport: { cibilCreditAssessment: { category: { in: gradeValues } } } },
       });
     }
+
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
+    if (customerTypes) and.push({ customerType: { customerTypeKey: { in: customerTypes } } });
 
     const leadStatusValues = this.multiSelectSqlValues(query.leadStatus);
     if (leadStatusValues) and.push({ leadStatus: { name: { in: leadStatusValues } } });
@@ -770,10 +768,7 @@ export class LosLeadReportService {
     query: ExportLeadReportsQueryDto,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
-    const [liveRepayDate, closedLoanLeadIds] = await Promise.all([
-      resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
-    ]);
+    const liveRepayDate = await resolveRepaymentDueDateUtc(this.prisma.client);
 
     for (;;) {
       const batch = await this.prisma.read.lead.findMany({
@@ -786,7 +781,7 @@ export class LosLeadReportService {
       if (batch.length === 0) return;
 
       for (const record of batch) {
-        const row = mapLeadReport(record, liveRepayDate, closedLoanLeadIds);
+        const row = mapLeadReport(record, liveRepayDate);
         if (!this.matchesExportFilters(row, query)) continue;
         yield this.leadReportRowCells(row);
       }

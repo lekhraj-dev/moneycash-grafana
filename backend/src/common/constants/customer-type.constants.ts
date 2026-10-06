@@ -1,11 +1,7 @@
-export const CUSTOMER_TYPE = {
+/** `customer_type.customer_type_key` values seeded by the master migration. */
+export const CUSTOMER_TYPE_KEY = {
   NEW: 'NEW',
   RECURRING: 'RECURRING',
 } as const;
 
-export type CustomerType = (typeof CUSTOMER_TYPE)[keyof typeof CUSTOMER_TYPE];
-
-export const CUSTOMER_TYPE_LABEL: Record<CustomerType, string> = {
-  [CUSTOMER_TYPE.NEW]: 'New',
-  [CUSTOMER_TYPE.RECURRING]: 'Recurring',
-};
+export type CustomerTypeKey = (typeof CUSTOMER_TYPE_KEY)[keyof typeof CUSTOMER_TYPE_KEY];
