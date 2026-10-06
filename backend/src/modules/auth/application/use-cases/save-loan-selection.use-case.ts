@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request } from 'express';
 import { ApplicationRepository } from '../../infrastructure/repositories/application.repository';
@@ -6,6 +6,7 @@ import { CustomerRepository } from '../../infrastructure/repositories/customer.r
 import { LeadRepository } from '../../infrastructure/repositories/lead.repository';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { SettingsRepository } from '../../infrastructure/repositories/settings.repository';
+import { PostBureauOfferService } from '../services/post-bureau-offer.service';
 import { CheckLoanEligibilityUseCase } from './check-loan-eligibility.use-case';
 import type { SaveLoanSelectionDto } from '../dto/save-loan-selection.dto';
 import { computeTenureDays, istCalendarDateUtc } from '../../../../common/loan/loan-calculation.util';
@@ -20,6 +21,7 @@ export class SaveLoanSelectionUseCase {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsRepository,
     private readonly checkLoanEligibility: CheckLoanEligibilityUseCase,
+    private readonly postBureauOffer: PostBureauOfferService,
   ) {}
 
   async execute(req: Request, dto: SaveLoanSelectionDto): Promise<{ success: true }> {
@@ -36,6 +38,15 @@ export class SaveLoanSelectionUseCase {
     const lead = await this.leads.findActiveSummaryForCustomer(customer.id);
     if (!lead) {
       throw new NotFoundException('No active lead found.');
+    }
+
+    const postBreRejected = await this.postBureauOffer.rejectIfPostBreFailed({
+      leadId: lead.id,
+      customerId: customer.id,
+      leadUuid: lead.uuid,
+    });
+    if (postBreRejected) {
+      throw new ForbiddenException('We are unable to offer a loan based on your current credit profile.');
     }
 
     const loanSettings = await this.settings.loadLoanCalculationSettings();

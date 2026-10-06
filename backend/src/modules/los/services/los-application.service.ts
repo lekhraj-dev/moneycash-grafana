@@ -40,6 +40,7 @@ import { parsePersistedSelfieFaceValidation } from '../../../common/kyc/kyc-self
 import { KycFilesService } from '../../../common/kyc/kyc-files.service';
 import { resolveLivenessVideoRelativePath } from '../../../common/kyc/kyc-liveness-video-path.util';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { LosCheckCibilService } from './los-check-cibil.service';
 import { formatLosPersonName } from '../format-los-person-name';
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
@@ -536,6 +537,7 @@ export class LosApplicationService {
     private readonly loanDocs: LoanDocumentApplicationService,
     private readonly cibilCreditAssessment: CibilCreditAssessmentService,
     private readonly kycCompletion: KycCompletionService,
+    private readonly losCheckCibil: LosCheckCibilService,
   ) {}
 
   private applicationQueueWhere(
@@ -903,8 +905,10 @@ export class LosApplicationService {
   }
 
   async getApplicationDetails(applicationUuid: string) {
+    const rejectedNow = await this.losCheckCibil.rejectOpenJourneyIfPostBreFailed(applicationUuid);
+    const db = rejectedNow ? this.prisma.client : this.prisma.read;
     const [application, pennyDropAttemptsAllowed] = await Promise.all([
-      this.prisma.read.application.findUnique({
+      db.application.findUnique({
         where: { uuid: applicationUuid },
         include: {
         customer: {

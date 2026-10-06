@@ -10,7 +10,10 @@ import { BureauReportPdfService } from '../../../common/cibil/bureau-report-pdf.
 import { CibilCreditAssessmentService } from '../../../common/cibil/cibil-credit-assessment.service';
 import { computeOpenUnsecuredExposureBreakdown } from '../../../common/cibil/cibil-tradeline.parser';
 import { CreditLimitTierResolverService } from '../../../common/cibil/credit-limit-tier-resolver.service';
-import { APPLICATION_STATUS } from '../../../common/constants/application.constants';
+import {
+  APPLICATION_STATUS,
+  isPostBreRejectionEnforceable,
+} from '../../../common/constants/application.constants';
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
 import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
@@ -278,6 +281,62 @@ export class LosCheckCibilService {
 
   async checkForApplication(applicationUuid: string): Promise<LosCheckCibilResult> {
     return this.checkForLead(await this.resolveLeadUuidForApplication(applicationUuid));
+  }
+
+  /**
+   * In-journey applications whose stored bureau file now fails post-BRE are rejected
+   * here, including when the original offer was saved before the failing rules ran.
+   * Returns true when the lead and application were just rejected.
+   */
+  async rejectOpenJourneyIfPostBreFailed(applicationUuid: string): Promise<boolean> {
+    const application = await this.prisma.client.application.findUnique({
+      where: { uuid: applicationUuid },
+      select: {
+        leadId: true,
+        customerId: true,
+        loanAccount: { select: { id: true } },
+        applicationStatus: { select: { name: true } },
+        lead: {
+          select: {
+            leadStatus: { select: { name: true } },
+            leadDetail: { select: { bureauFetched: true } },
+          },
+        },
+      },
+    });
+    if (!application) return false;
+    if ((application.lead.leadDetail?.bureauFetched ?? 0) !== BUREAU_FETCHED.SUCCESS) return false;
+    if (
+      !isPostBreRejectionEnforceable({
+        applicationStatusName: application.applicationStatus.name,
+        hasLoanAccount: application.loanAccount != null,
+        leadStatusName: application.lead.leadStatus.name,
+      })
+    ) {
+      return false;
+    }
+
+    try {
+      const postBre = await this.postBreCheck.run({
+        leadId: application.leadId,
+        customerId: application.customerId,
+      });
+      if (postBre.passed) return false;
+
+      await this.rejectLeadAndApplication({
+        leadId: application.leadId,
+        customerId: application.customerId,
+        note: postBre.rejectReason ?? 'Post-BRE check failed',
+        rejectionReasonCode: postBre.rejectionReasonCode,
+        ineligibleReason: postBre.rejectReason,
+      });
+      return true;
+    } catch (err) {
+      this.logger.error(
+        `Post-BRE re-check failed (applicationUuid=${applicationUuid}): ${err instanceof Error ? err.stack : String(err)}`,
+      );
+      return false;
+    }
   }
 
   async listHitsForLeadUuid(leadUuid: string): Promise<LosCibilHitsPayload> {
@@ -687,6 +746,7 @@ export class LosCheckCibilService {
             applicationStatusId: rejectedAppStatus.id,
             preApprovedLoanAmount: null,
             applicationStatusNote: (params.ineligibleReason ?? params.note).slice(0, 256),
+            ...(rejectionReason ? { rejectionReasonId: rejectionReason.id } : {}),
           },
         });
       }

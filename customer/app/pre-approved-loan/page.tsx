@@ -172,6 +172,11 @@ export default function PreApprovedLoanPage() {
     (async () => {
       setError(null);
 
+      if (session?.authenticated && session.lead && isLeadRejectedAndLocked(session.lead)) {
+        router.replace('/thank-you-interest');
+        return;
+      }
+
       // 1) Fast path: amount already on session (post-BRE).
       const fromSession = readPreApprovedAmount(session);
       if (fromSession != null) {

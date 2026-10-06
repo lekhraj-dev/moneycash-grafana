@@ -20,11 +20,9 @@ import {
   mergePortalProfileWithPriorPrefill,
 } from '../../../../common/mappers/customer-portal-profile.mapper';
 import { PAN_VERIFIED } from '../../../../common/constants/pan-verification.constants';
-import { isCibilNewToCreditScore } from '../../../../common/vendor/tenacio-bureau-payload.mapper';
 import type { CustomerSessionResult } from '../contracts/customer-session-result.contract';
 import { PostBureauOfferService } from '../services/post-bureau-offer.service';
 import { CustomerRepository } from '../../infrastructure/repositories/customer.repository';
-import { BureauReportRepository } from '../../infrastructure/repositories/bureau-report.repository';
 import { LeadRepository } from '../../infrastructure/repositories/lead.repository';
 import { SettingsRepository } from '../../infrastructure/repositories/settings.repository';
 import {
@@ -57,7 +55,6 @@ export class GetCustomerSessionUseCase {
     private readonly leads: LeadRepository,
     private readonly prisma: PrismaService,
     private readonly settings: SettingsRepository,
-    private readonly bureauReports: BureauReportRepository,
     private readonly postBureauOffer: PostBureauOfferService,
     private readonly vendorInternalError: VendorInternalErrorService,
     private readonly kycCompletion: KycCompletionService,
@@ -167,6 +164,19 @@ export class GetCustomerSessionUseCase {
       if (mayReapply) {
         await this.leads.deactivate(leadRow.id);
         return noLeadResult;
+      }
+    }
+
+    if (
+      !hasOpenLoan &&
+      statusName !== LEAD_STATUS.REJECTED &&
+      statusName !== LEAD_STATUS.BLACKLISTED &&
+      (leadRow.leadDetail?.bureauFetched ?? 0) === BUREAU_FETCHED.SUCCESS
+    ) {
+      const synced = await this.syncOfferEligibilityForLead(leadRow, customer.id);
+      if (synced && synced.id === leadRow.id) {
+        leadRow = synced;
+        statusName = leadRow.leadStatus.name;
       }
     }
 
@@ -564,34 +574,27 @@ export class GetCustomerSessionUseCase {
   }
 
   /**
-   * When bureau score is new-to-credit (0 / -1) but post-BRE rejection was missed,
+   * A bureau pull can succeed and still fail post-BRE. If that rejection was missed,
    * apply it now so the portal session and journey routing stay consistent.
    */
   private async syncOfferEligibilityForLead(
     leadRow: NonNullable<Awaited<ReturnType<LeadRepository['findActiveByCustomerId']>>>,
     customerId: bigint,
   ) {
-    const statusName = leadRow.leadStatus.name;
-    if (statusName === LEAD_STATUS.REJECTED || statusName === LEAD_STATUS.BLACKLISTED) {
+    const logger = new Logger(GetCustomerSessionUseCase.name);
+    try {
+      const rejected = await this.postBureauOffer.rejectIfPostBreFailed({
+        leadId: leadRow.id,
+        customerId,
+        leadUuid: leadRow.uuid,
+      });
+      if (!rejected) return leadRow;
+      return (await this.leads.findActiveByCustomerId(customerId)) ?? leadRow;
+    } catch (err) {
+      logger.error(
+        `Post-BRE re-check failed (leadId=${leadRow.id.toString()}): ${err instanceof Error ? err.stack : String(err)}`,
+      );
       return leadRow;
     }
-
-    // const cibilScore = await this.bureauReports.findLatestBureauScoreForLead(leadRow.id);
-    // Logger.debug("cibilScore", cibilScore);
-    // if (!isCibilNewToCreditScore(cibilScore)) {
-    //   return leadRow;
-    // }
-
-    const offerResult = await this.postBureauOffer.runAfterSuccessfulBureauFetch({
-      leadId: leadRow.id,
-      customerId,
-      leadUuid: leadRow.uuid,
-    });
-
-    if (offerResult.ok) {
-      return leadRow;
-    }
-
-    return this.leads.findActiveByCustomerId(customerId);
   }
 }
