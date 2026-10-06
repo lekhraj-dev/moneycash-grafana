@@ -57,11 +57,7 @@ import {
   syncExpectedRepaymentDateUntilDisbursed,
 } from '../../../common/loan/repayment-due-date.util';
 import { overdueDaysFromMaturity } from '../../../common/loan/bounce-charge.util';
-import {
-  CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilterOrThrow,
-  toCustomerType,
-} from '../../../common/constants/customer-type.constants';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import { APPLICATION_KYC_STATUS, APPLICATION_STATUS } from '../../../common/constants/application.constants';
 import { BANK_DETAIL_FAILED_NOTE, isBankNameMatchReviewPending, PENNY_DROP_FAILED_NOTE } from '../../../common/constants/bank.constants';
@@ -534,6 +530,7 @@ const APPLICATION_DUMP_HEADERS = [
 export class LosApplicationService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
     private readonly bureauReportPdf: BureauReportPdfService,
     private readonly kycFiles: KycFilesService,
     private readonly loanDocs: LoanDocumentApplicationService,
@@ -566,7 +563,7 @@ export class LosApplicationService {
       select: {
         uuid: true,
         leadNumber: true,
-        customerType: true,
+        customerType: { select: { customerTypeKey: true, displayName: true } },
         leadStatusNote: true,
         leadDetail: {
           select: {
@@ -629,7 +626,8 @@ export class LosApplicationService {
     liveRepayDate: Date | null,
   ) {
     const loanAccount = application.loanAccount;
-      const customerType = toCustomerType(application.lead.customerType);
+      const customerType = application.lead.customerType.customerTypeKey;
+      const customerTypeLabel = application.lead.customerType.displayName;
       const appDetails = loanAccount
         ? application.details
         : overlayLiveRepaymentDueDateIfSelected(application.details, liveRepayDate) ?? application.details;
@@ -659,7 +657,7 @@ export class LosApplicationService {
         cibilScore: application.lead.leadDetail?.bureauReport?.cibilScore ?? null,
         cibilCreditAssessmentCategory: application.lead.leadDetail?.bureauReport?.cibilCreditAssessment?.category ?? null,
         customerType,
-        customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
+        customerTypeLabel: customerTypeLabel,
         eligibleLoanAmount,
         selectedLoanAmount: appDetails?.selectedLoanAmount?.toString() ?? null,
         repayDate: loanAccount
@@ -774,7 +772,7 @@ export class LosApplicationService {
       Object.values(filterFields),
       'Apply at least one filter before downloading the applications dump.',
     );
-    const where = this.buildExportWhere(query);
+    const where = await this.buildExportWhere(query);
     const stages = parseExportMultiSelect(query.stage);
     const reasons = parseExportMultiSelect(query.reason).map((code) => code.toUpperCase());
     const name = query.name?.trim();
@@ -820,7 +818,7 @@ export class LosApplicationService {
   }
 
   /** Builds the export's Prisma `where` from the LOS Applications table's own filters. Throws when none are set. */
-  private buildExportWhere(query: ExportApplicationsQueryDto): Prisma.ApplicationWhereInput {
+  private async buildExportWhere(query: ExportApplicationsQueryDto): Promise<Prisma.ApplicationWhereInput> {
     const and: Prisma.ApplicationWhereInput[] = [];
 
     const appIdText = query['app-id']?.trim();
@@ -840,9 +838,9 @@ export class LosApplicationService {
       and.push({ customer: { mobileNumber: { contains: mobileText } } });
     }
 
-    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
     if (customerTypes) {
-      and.push({ lead: { customerType: { in: customerTypes } } });
+      and.push({ lead: { customerType: { customerTypeKey: { in: customerTypes } } } });
     }
 
     const emailText = query.email?.trim();

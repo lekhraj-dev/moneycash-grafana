@@ -4,11 +4,7 @@ import type { Response } from 'express';
 import { APPLICATION_STATUS } from '../../../common/constants/application.constants';
 import { LOAN_STATUS } from '../../../common/constants/loan.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
-import {
-  CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilterOrThrow,
-  toCustomerType,
-} from '../../../common/constants/customer-type.constants';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import {
   LEAD_REPORT_REPAYMENT_STATUS,
@@ -161,6 +157,7 @@ function repaymentStatusRawLoanStatusSuperset(effective: string): string[] | nul
 }
 
 const leadReportInclude = {
+  customerType: { select: { customerTypeKey: true, displayName: true } },
   customer: { select: { uuid: true, mobileNumber: true } },
   leadStatus: { select: { name: true, displayName: true } },
   rejectionReason: { select: { name: true } },
@@ -277,7 +274,8 @@ function mapLeadReport(
   });
   const enteredName = formatLosPersonName(profile?.fullName);
   const rejectionReason = mapLeadRejectionReason(lead.rejectionReason, application?.applicationStatus.name);
-  const customerType = toCustomerType(lead.customerType);
+  const customerType = lead.customerType.customerTypeKey;
+  const customerTypeLabel = lead.customerType.displayName;
   const panLog = lead.vendorApiLogs[0];
   const latestUtm = lead.leadUtms[0] ?? null;
   const fees = computeFeeAmountsFromLoanDetail(
@@ -324,7 +322,7 @@ function mapLeadReport(
     rejectionReasonLabel: rejectionReason?.label ?? null,
     rejectionNote: lead.leadStatusNote?.trim() || null,
     customerType,
-    customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
+    customerTypeLabel: customerTypeLabel,
     utmSource: latestUtm?.utmSource ?? null,
     utmMedium: latestUtm?.utmMedium ?? null,
     utmCampaign: latestUtm?.utmCampaign ?? null,
@@ -424,7 +422,10 @@ const LEAD_REPORT_HEADERS = [
 
 @Injectable()
 export class LosLeadReportService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
+  ) {}
 
   async listLeadReports() {
     const [leads, liveRepayDate] = await Promise.all([
@@ -587,7 +588,7 @@ export class LosLeadReportService {
       Object.values(query),
       'Apply at least one filter before downloading the lead report dump.',
     );
-    const where = this.buildExportWhere(query);
+    const where = await this.buildExportWhere(query);
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Lead report',
@@ -603,7 +604,7 @@ export class LosLeadReportService {
    * condition. Either way `matchesExportFilters` still re-checks every row afterward, so a bug here
    * can only ever over-fetch, never silently drop a row that should be in the report.
    */
-  private buildExportWhere(query: ExportLeadReportsQueryDto): Prisma.LeadWhereInput {
+  private async buildExportWhere(query: ExportLeadReportsQueryDto): Promise<Prisma.LeadWhereInput> {
     const and: Prisma.LeadWhereInput[] = [];
 
     const leadText = query.lead?.trim();
@@ -682,8 +683,8 @@ export class LosLeadReportService {
       });
     }
 
-    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
-    if (customerTypes) and.push({ customerType: { in: customerTypes } });
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
+    if (customerTypes) and.push({ customerType: { customerTypeKey: { in: customerTypes } } });
 
     const leadStatusValues = this.multiSelectSqlValues(query.leadStatus);
     if (leadStatusValues) and.push({ leadStatus: { name: { in: leadStatusValues } } });

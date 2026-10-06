@@ -216,7 +216,7 @@ export function BureauReportsPanel() {
       getSortValue: (row) => row.customerTypeLabel.toLowerCase(),
       filter: { type: 'multi-select', placeholder: 'Type', options: customerTypeOptions },
       cellClassName: 'whitespace-nowrap',
-      render: (row) => <CustomerTypeBadge customerType={row.customerType} label={row.customerTypeLabel} />,
+      render: (row) => <CustomerTypeBadge label={row.customerTypeLabel} />,
     },
     {
       key: 'source',

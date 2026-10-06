@@ -21,11 +21,7 @@ import {
 } from '../../../common/loan/bounce-charge.util';
 import { BounceChargeTierResolverService } from '../../../common/loan/bounce-charge-tier.resolver';
 import { billDueNowAfterWaiverInr, waivedAmountFromLoan } from '../../../common/loan/loan-charge-waiver.util';
-import {
-  CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilterOrThrow,
-  toCustomerType,
-} from '../../../common/constants/customer-type.constants';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import { roundInr2 } from '../../../common/loan/loan-repayment-outstanding.util';
 import { isCollectedRepaymentStatus } from '../../../common/constants/loan-repayment.constants';
@@ -109,6 +105,7 @@ function maskAccountNumber(value: string | null | undefined): string | null {
 export class LosLoanService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
     private readonly bounceChargeTiers: BounceChargeTierResolverService,
     private readonly repaymentSync: LosLoanRepaymentSyncService,
     private readonly kycFiles: KycFilesService,
@@ -141,7 +138,7 @@ export class LosLoanService {
           select: {
             id: true,
             uuid: true,
-            customerType: true,
+            customerType: { select: { customerTypeKey: true, displayName: true } },
             leadDetail: {
               select: {
                 fullName: true,
@@ -165,7 +162,8 @@ export class LosLoanService {
     const unsettledByLoanId = await this.repaymentSync.unsettledFlagsByLoanId(loans);
 
     return loans.map((loan) => {
-      const customerType = toCustomerType(loan.application.lead.customerType);
+      const customerType = loan.application.lead.customerType.customerTypeKey;
+      const customerTypeLabel = loan.application.lead.customerType.displayName;
       const details = loan.application.details;
       const fees = computeFeeAmountsFromLoanDetail(
         details
@@ -227,7 +225,7 @@ export class LosLoanService {
         cibilCreditAssessmentCategory:
           loan.application.lead.leadDetail?.bureauReport?.cibilCreditAssessment?.category ?? null,
         customerType,
-        customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
+        customerTypeLabel: customerTypeLabel,
         mobileNumber: loan.customer.mobileNumber,
         email: details?.emailId ?? null,
         principalAmount: loan.principalAmount.toString(),
@@ -342,7 +340,7 @@ export class LosLoanService {
       Object.values(filterFields),
       'Apply at least one filter before downloading the loans dump.',
     );
-    const where = this.buildExportWhere(query);
+    const where = await this.buildExportWhere(query);
     const loanText = query.loan?.trim();
     const borrowerText = query.borrower?.trim();
 
@@ -395,7 +393,7 @@ export class LosLoanService {
   }
 
   /** Builds the export's Prisma `where` from the LOS Loans table's own filters. Throws when none are set. */
-  private buildExportWhere(query: ExportLoansQueryDto): Prisma.LoanAccountWhereInput {
+  private async buildExportWhere(query: ExportLoansQueryDto): Promise<Prisma.LoanAccountWhereInput> {
     const and: Prisma.LoanAccountWhereInput[] = [];
 
     const grades = parseExportMultiSelect(query.grade).map((value) => value.toUpperCase());
@@ -410,9 +408,9 @@ export class LosLoanService {
       });
     }
 
-    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
     if (customerTypes) {
-      and.push({ application: { lead: { customerType: { in: customerTypes } } } });
+      and.push({ application: { lead: { customerType: { customerTypeKey: { in: customerTypes } } } } });
     }
 
     const repayByRange = parseExportDateRange(query.repayBy, 'repayBy');

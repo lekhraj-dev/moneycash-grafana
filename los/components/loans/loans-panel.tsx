@@ -329,7 +329,7 @@ export function LoansPanel() {
         options: customerTypeOptions,
         matches: (row, value) => row.customerType === value,
       },
-      render: (row) => <CustomerTypeBadge customerType={row.customerType} label={row.customerTypeLabel} />,
+      render: (row) => <CustomerTypeBadge label={row.customerTypeLabel} />,
     },
     {
       key: 'principal',

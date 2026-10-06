@@ -9,6 +9,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { StorageModule } from './common/storage/storage.module';
 import { RedisModule } from './common/redis/redis.module';
+import { CustomerTypeModule } from './common/customer-type/customer-type.module';
 import { IpReputationModule } from './common/ip-reputation/ip-reputation.module';
 import { WafModule } from './common/waf/waf.module';
 import { SmsModule } from './common/sms/sms.module';
@@ -36,6 +37,7 @@ import { PrismaModule } from './prisma/prisma.module';
     PrismaModule,
     StorageModule,
     RedisModule,
+    CustomerTypeModule,
     IpReputationModule,
     WafModule,
     SmsModule,

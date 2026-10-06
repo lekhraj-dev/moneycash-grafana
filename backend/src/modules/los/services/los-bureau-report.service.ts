@@ -7,11 +7,8 @@ import {
   buildCibilAssessmentExportRow,
   CIBIL_ASSESSMENT_EXPORT_HEADERS,
 } from '../../../common/cibil/cibil-assessment-export';
-import {
-  CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilterOrThrow,
-  toCustomerType,
-} from '../../../common/constants/customer-type.constants';
+import { CUSTOMER_TYPE_KEY } from '../../../common/constants/customer-type.constants';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
   parseExportDatetimeRange,
@@ -27,7 +24,10 @@ const EXPORT_BATCH_SIZE = 25;
 export class LosBureauReportService {
   private readonly logger = new Logger(LosBureauReportService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
+  ) {}
 
   async listBureauReports() {
     const reports = await this.prisma.read.bureauReport.findMany({
@@ -50,7 +50,7 @@ export class LosBureauReportService {
               select: {
                 uuid: true,
                 leadNumber: true,
-                customerType: true,
+                customerType: { select: { customerTypeKey: true, displayName: true } },
                 applications: {
                   orderBy: { createdAt: 'desc' },
                   take: 1,
@@ -67,7 +67,8 @@ export class LosBureauReportService {
     return reports.map((row) => {
       const attached = row.leadDetails[0] ?? null;
       const lead = attached?.lead ?? null;
-      const customerType = toCustomerType(lead?.customerType);
+      const customerType = lead?.customerType?.customerTypeKey ?? CUSTOMER_TYPE_KEY.NEW;
+      const customerTypeLabel = lead?.customerType?.displayName ?? '';
       return {
         uuid: row.uuid,
         leadUuid: lead?.uuid ?? null,
@@ -81,7 +82,7 @@ export class LosBureauReportService {
         cibilScore: row.cibilScore,
         cibilCreditAssessmentCategory: row.cibilCreditAssessment?.category ?? null,
         customerType,
-        customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
+        customerTypeLabel: customerTypeLabel,
         dummyFetched: Boolean(row.dummyFetched),
         fetchedAt: row.createdAt.toISOString(),
       };
@@ -101,7 +102,7 @@ export class LosBureauReportService {
       Object.values(query),
       'Apply at least one filter before downloading the bureau report dump.',
     );
-    const where = this.buildExportWhere(query);
+    const where = await this.buildExportWhere(query);
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Sheet1',
@@ -140,7 +141,8 @@ export class LosBureauReportService {
 
       for (const report of batch) {
         const lead = report.leadDetails[0]?.lead ?? null;
-        const customerType = toCustomerType(lead?.customerType);
+        const customerType = lead?.customerType?.customerTypeKey ?? CUSTOMER_TYPE_KEY.NEW;
+      const customerTypeLabel = lead?.customerType?.displayName ?? '';
 
         index += 1;
         let featureCells: SimpleXlsxCell[];
@@ -154,7 +156,7 @@ export class LosBureauReportService {
           );
           featureCells = CIBIL_ASSESSMENT_EXPORT_HEADERS.map(() => null);
         }
-        yield [lead?.leadNumber ?? '', CUSTOMER_TYPE_LABEL[customerType], ...featureCells];
+        yield [lead?.leadNumber ?? '', customerTypeLabel, ...featureCells];
       }
 
       cursorId = batch[batch.length - 1]!.id;
@@ -163,12 +165,12 @@ export class LosBureauReportService {
   }
 
   /** Builds the export's Prisma `where` from the LOS Bureau Report table's own filters. Throws when none are set. */
-  private buildExportWhere(query: ExportBureauReportsQueryDto): Prisma.BureauReportWhereInput {
+  private async buildExportWhere(query: ExportBureauReportsQueryDto): Promise<Prisma.BureauReportWhereInput> {
     const and: Prisma.BureauReportWhereInput[] = [];
 
-    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
     if (customerTypes) {
-      and.push({ leadDetails: { some: { lead: { customerType: { in: customerTypes } } } } });
+      and.push({ leadDetails: { some: { lead: { customerType: { customerTypeKey: { in: customerTypes } } } } } });
     }
 
     const leadText = query.lead?.trim();

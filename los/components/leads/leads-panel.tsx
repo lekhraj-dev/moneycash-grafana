@@ -301,7 +301,7 @@ export function LeadsPanel() {
         options: customerTypeOptions,
         matches: (row, value) => row.customerType === value,
       },
-      render: (lead) => <CustomerTypeBadge customerType={lead.customerType} label={lead.customerTypeLabel} />,
+      render: (lead) => <CustomerTypeBadge label={lead.customerTypeLabel} />,
     },
     {
       key: 'pan-verified',

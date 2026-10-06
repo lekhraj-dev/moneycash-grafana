@@ -12,7 +12,7 @@ export type LosLoan = {
   /** CIBIL credit-assessment grade (A–H) from the current bureau report. */
   cibilCreditAssessmentCategory: string | null;
   /** 'NEW' (no prior repaid loan) or 'RECURRING' (has a fully repaid loan under a different lead). */
-  customerType: 'NEW' | 'RECURRING';
+  customerType: string;
   customerTypeLabel: string;
   mobileNumber: string;
   email: string | null;

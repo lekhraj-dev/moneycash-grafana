@@ -7,12 +7,7 @@ import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constant
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
 import { generateLeadNumber } from '../../../common/loan/application-number.util';
 import { customerHasOpenLoan } from '../../../common/loan/customer-open-loan.util';
-import {
-  CUSTOMER_TYPE_LABEL,
-  parseCustomerTypeFilterOrThrow,
-  toCustomerType,
-  type CustomerType,
-} from '../../../common/constants/customer-type.constants';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveCustomerTypeForNewLead } from '../../../common/loan/customer-recurring-status.util';
 import { loadBreSettings } from '../../../common/bre/bre-settings.loader';
 import { PreBreCheckService } from '../../../common/bre/pre-bre-check.service';
@@ -150,6 +145,7 @@ export class LosLeadService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
     private readonly bureauReportPdf: BureauReportPdfService,
     private readonly kycFiles: KycFilesService,
     private readonly cibilCreditAssessment: CibilCreditAssessmentService,
@@ -158,6 +154,7 @@ export class LosLeadService {
   ) {}
 
   private readonly leadListInclude = {
+    customerType: { select: { customerTypeKey: true, displayName: true } },
     customer: { select: { uuid: true, mobileNumber: true } },
     leadStatus: { select: { name: true, displayName: true } },
     rejectionReason: { select: { name: true } },
@@ -191,7 +188,8 @@ export class LosLeadService {
     const stateCode = detail?.city?.state?.code ?? null;
     const city = cityName != null ? (stateCode ? `${cityName}, ${stateCode}` : cityName) : null;
     const cibilScore = detail?.bureauReport?.cibilScore ?? null;
-    const customerType = toCustomerType(lead.customerType);
+    const customerType = lead.customerType.customerTypeKey;
+    const customerTypeLabel = lead.customerType.displayName;
 
     return {
       id: Number(lead.id),
@@ -207,7 +205,7 @@ export class LosLeadService {
       city,
       cibilScore,
       customerType,
-      customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
+      customerTypeLabel: customerTypeLabel,
       panVerified: detail?.panVerified ?? 0,
       panVerifiedLabel: panVerifiedStatusLabel(detail?.panVerified ?? 0),
       rejectionReason: toRejectionReasonDto(lead.rejectionReason),
@@ -265,7 +263,7 @@ export class LosLeadService {
       Object.values(filterFields),
       'Apply at least one filter before downloading the leads dump.',
     );
-    const where = this.buildExportWhere(query);
+    const where = await this.buildExportWhere(query);
     const reasons = parseExportMultiSelect(query.reason).map((code) => code.toUpperCase());
     const city = query.city?.trim();
     const source = query.source?.trim();
@@ -334,7 +332,7 @@ export class LosLeadService {
   }
 
   /** Builds the export's Prisma `where` from the LOS Leads table's own filters. Throws when none are set. */
-  private buildExportWhere(query: ExportLeadsQueryDto): Prisma.LeadWhereInput {
+  private async buildExportWhere(query: ExportLeadsQueryDto): Promise<Prisma.LeadWhereInput> {
     const and: Prisma.LeadWhereInput[] = [];
 
     const leadIdText = query['lead-id']?.trim();
@@ -368,9 +366,9 @@ export class LosLeadService {
       and.push({ leadDetail: { bureauReport: { cibilScore: exportNumberRangeBounds(cibilRange) } } });
     }
 
-    const customerTypes = parseCustomerTypeFilterOrThrow(query.customerType);
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
     if (customerTypes) {
-      and.push({ customerType: { in: customerTypes } });
+      and.push({ customerType: { customerTypeKey: { in: customerTypes } } });
     }
 
     const panVerifiedValues = parseExportMultiSelect(query['pan-verified']).map(Number);
@@ -753,7 +751,7 @@ export class LosLeadService {
         leadStatusId: newStatus.id,
         sourceId: source.sourceId,
         isInternalTesting: source.isInternalTesting,
-        previousCustomerType: source.customerType as CustomerType | null,
+        previousCustomerTypeId: source.customerTypeId,
         leadStatusNote: `Reapplied by LOS admin from rejected lead ${source.leadNumber}.`,
       });
 
@@ -915,19 +913,20 @@ export class LosLeadService {
       sourceId: number | null;
       isInternalTesting: boolean;
       leadStatusNote: string;
-      previousCustomerType?: CustomerType | null;
+      previousCustomerTypeId?: number | null;
     },
   ) {
     // Reapply keeps the old lead's customer type; otherwise derive it from loan history.
-    const customerType =
-      data.previousCustomerType ?? (await resolveCustomerTypeForNewLead(tx, data.customerId));
+    const customerTypeId =
+      data.previousCustomerTypeId ??
+      (await this.customerTypeService.getIdByKey(await resolveCustomerTypeForNewLead(tx, data.customerId)));
     let lastError: unknown;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {
         return await tx.lead.create({
           data: {
             customerId: data.customerId,
-            customerType,
+            customerTypeId,
             leadStatusId: data.leadStatusId,
             leadNumber: generateLeadNumber(),
             sourceId: data.sourceId,

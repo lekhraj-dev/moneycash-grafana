@@ -4,6 +4,7 @@ import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
 import { REPAID_LOAN_ACCOUNT_WHERE } from '../../../../common/constants/loan.constants';
 import { generateLeadNumber } from '../../../../common/loan/application-number.util';
 import { resolveCustomerTypeForNewLead } from '../../../../common/loan/customer-recurring-status.util';
+import { CustomerTypeService } from '../../../../common/customer-type/customer-type.service';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import type { DbClient } from './db.client';
 
@@ -11,7 +12,10 @@ const LEAD_NUMBER_CREATE_ATTEMPTS = 8;
 
 @Injectable()
 export class LeadRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
+  ) {}
 
   private db(tx?: DbClient) {
     return tx ?? this.prisma.client;
@@ -58,14 +62,16 @@ export class LeadRepository {
     params: { customerId: bigint; leadStatusId: number },
     tx?: DbClient
   ) {
-    const customerType = await resolveCustomerTypeForNewLead(this.db(tx), params.customerId);
+    const customerTypeId = await this.customerTypeService.getIdByKey(
+      await resolveCustomerTypeForNewLead(this.db(tx), params.customerId),
+    );
     let lastError: unknown;
     for (let attempt = 0; attempt < LEAD_NUMBER_CREATE_ATTEMPTS; attempt += 1) {
       try {
         return await this.db(tx).lead.create({
           data: {
             customerId: params.customerId,
-            customerType,
+            customerTypeId,
             leadStatusId: params.leadStatusId,
             leadNumber: generateLeadNumber(),
           },
