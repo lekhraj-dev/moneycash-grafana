@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { Response } from 'express';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -17,13 +17,17 @@ import {
 } from '../../../common/xlsx/export-row-filter.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
 import { highestDpdDaysFromBureauPayload } from '../../../common/cibil/cibil-bureau-rules.parser';
-import { storeHighestDpd, warmHighestDpd } from '../../../common/cibil/highest-dpd';
+import {
+  backfilledHighestDpdByUuid,
+  startHighestDpdBackfill,
+  storeHighestDpd,
+} from '../../../common/cibil/highest-dpd';
 import type { ExportBureauReportsQueryDto } from '../los-data.controller';
 
 const EXPORT_BATCH_SIZE = 25;
 
 @Injectable()
-export class LosBureauReportService {
+export class LosBureauReportService implements OnModuleInit {
   private readonly logger = new Logger(LosBureauReportService.name);
 
   constructor(
@@ -31,8 +35,14 @@ export class LosBureauReportService {
     private readonly customerTypeService: CustomerTypeService,
   ) {}
 
+  /** Fills highest DPD on bureau reports pulled before the column existed. */
+  onModuleInit(): void {
+    void startHighestDpdBackfill(this.prisma.client);
+  }
+
   async listBureauReports() {
-    const filled = await warmHighestDpd(this.prisma.client);
+    void startHighestDpdBackfill(this.prisma.client);
+    const filled = backfilledHighestDpdByUuid();
     const reports = await this.prisma.read.bureauReport.findMany({
       orderBy: { createdAt: 'desc' },
       // Uncapped listing: select only list columns (never `include` the parent row —
