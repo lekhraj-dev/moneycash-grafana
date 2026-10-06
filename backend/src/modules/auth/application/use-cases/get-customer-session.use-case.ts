@@ -330,13 +330,10 @@ export class GetCustomerSessionUseCase {
       (leadRow.leadDetail?.bureauFetched ?? 0) === BUREAU_FETCHED.SUCCESS;
     const detailsCompleted = profileFieldsComplete && panChecksComplete && bureauChecksComplete;
 
-    const postBreOfferReady =
-      applicationExtras?.preApprovedLoanAmount != null &&
-      Number.isFinite(Number(applicationExtras.preApprovedLoanAmount)) &&
-      Number(applicationExtras.preApprovedLoanAmount) > 0;
+    // A saved amount, tenure, and purpose means selection finished. The stored
+    // pre-approved ceiling can be absent when the offer was computed live.
     const loanSelectionCompleted = Boolean(
-      postBreOfferReady &&
-        appDetails?.selectedLoanAmount != null &&
+      appDetails?.selectedLoanAmount != null &&
         appDetails?.expectedRepaymentDays != null &&
         appDetails?.reasonForLoanId != null,
     );

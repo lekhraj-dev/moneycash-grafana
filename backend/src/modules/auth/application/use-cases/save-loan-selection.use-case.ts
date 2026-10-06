@@ -72,6 +72,13 @@ export class SaveLoanSelectionUseCase {
       }
 
       const principal = new Prisma.Decimal(dto.loanAmount);
+      // Eligibility is computed live. Persist the ceiling so session journey flags
+      // (loanSelectionCompleted / preApprovedAmountInr) match a successful selection.
+      await tx.application.update({
+        where: { id: application.id },
+        data: { preApprovedLoanAmount: new Prisma.Decimal(preApprovedAmountInr) },
+      });
+
       const detailsCore = {
         selectedLoanAmount: principal,
         interestRate: new Prisma.Decimal(loanSettings.roiPerDayPercent),
