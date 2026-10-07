@@ -1,11 +1,12 @@
 'use client';
 
+import { QueueDataTable } from '@/components/ui/data-table-queue';
 import { DatetimeRangeFilter } from '@/components/ui/datetime-range-filter';
 import { MultiSelectFilter } from '@/components/ui/multi-select-filter';
 import { NumberRangeFilter } from '@/components/ui/number-range-filter';
-import { matchesDateRange, matchesDatetimeRange } from '@/lib/datetime-range';
-import { matchesMultiSelect } from '@/lib/multi-select';
-import { matchesNumberRange, type NumberRangePreset } from '@/lib/number-range';
+import { formatDatetimeRangeLabel, matchesDateRange, matchesDatetimeRange, parseDatetimeRange } from '@/lib/datetime-range';
+import { formatMultiSelectLabel, matchesMultiSelect, parseMultiSelect } from '@/lib/multi-select';
+import { formatNumberRangeLabel, matchesNumberRange, parseNumberRange, type NumberRangePreset } from '@/lib/number-range';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 export const LOS_TABLE_PAGE_SIZE = 20;
@@ -51,6 +52,8 @@ export type DataTableColumn<T, K extends string = string> = {
   filter?: DataTableColumnFilterConfig<T> | false;
   headerClassName?: string;
   cellClassName?: string;
+  /** Stays visible and pinned to the left in the queue table. */
+  pinned?: boolean;
 };
 
 export type DataTableProps<T, K extends string = string> = {
@@ -81,9 +84,33 @@ export type DataTableProps<T, K extends string = string> = {
   initialSort?: SortState<K>;
   /** Fires whenever the filtered (pre-pagination) rows change — e.g. to gate a "download dump" button and forward the active column filter values to a server-side export. */
   onFilteredItemsChange?: (items: T[], filtersActive: boolean, columnFilters: ColumnFilters) => void;
+  /**
+   * When set, `items` is already one server page. Filters, sort, and paging are not applied
+   * again in the browser; changes are reported so the parent can refetch.
+   */
+  remote?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    sort: SortState<K> | null;
+    filters: ColumnFilters;
+    onPageChange: (page: number) => void;
+    onPageSizeChange: (size: number) => void;
+    onSortChange: (sort: SortState<K> | null) => void;
+    onFiltersChange: (filters: ColumnFilters) => void;
+    /** Sort applied when the table first loads. Clear returns to this instead of treating it as a filter. */
+    defaultSort?: { key: K; dir: 'asc' | 'desc' } | null;
+  };
   /** Enables a leading checkbox column; keys come from `getRowKey`. The header checkbox toggles the current page. */
   selectedKeys?: ReadonlySet<DataTableRowKey>;
   onSelectedKeysChange?: (keys: Set<DataTableRowKey>) => void;
+  /**
+   * `queue` is the listing layout: labels in the header, filters in a toolbar, column show/hide, and density.
+   * Masters stay on the default layout.
+   */
+  variant?: 'default' | 'queue';
+  /** Persists column visibility and density for a queue table. Required when `variant` is `queue`. */
+  tableId?: string;
 };
 
 export type DataTableRowKey = string | number;
@@ -176,6 +203,10 @@ export function useColumnTableState(resetDeps: unknown[] = []) {
     setSort(null);
   }, []);
 
+  const clearFiltersOnly = useCallback(() => {
+    setColumnFilters({});
+  }, []);
+
   const toggleSort = useCallback((key: string) => {
     setSort((prev) => {
       if (prev?.key !== key) return { key, dir: 'asc' };
@@ -196,6 +227,7 @@ export function useColumnTableState(resetDeps: unknown[] = []) {
     setCurrentPage,
     setColumnFilter,
     clearColumnFilters,
+    clearFiltersOnly,
     toggleSort,
     setSort,
   };
@@ -538,6 +570,58 @@ function getColumnSortValue<T, K extends string>(item: T, column: DataTableColum
   return typeof value === 'number' ? value : String(value);
 }
 
+export function queueFilterChipLabel<T, K extends string>(column: DataTableColumn<T, K>, value: string): string {
+  const filter = getColumnFilterConfig(column);
+  if (!filter) return value;
+  if (filter.type === 'select') return filter.options?.find((option) => option.value === value)?.label ?? value;
+  if (filter.type === 'multi-select') return formatMultiSelectLabel(parseMultiSelect(value), filter.options, value);
+  if (filter.type === 'datetime-range' || filter.type === 'date-range') {
+    const parsed = parseDatetimeRange(value);
+    return parsed ? formatDatetimeRangeLabel(parsed) : value;
+  }
+  if (filter.type === 'number-range') {
+    const parsed = parseNumberRange(value);
+    return parsed ? formatNumberRangeLabel(parsed, filter.presets) || value : value;
+  }
+  return value;
+}
+
+function useQueuePrefs(tableId: string | undefined) {
+  const [hiddenKeys, setHiddenKeys] = useState<string[]>([]);
+  const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
+  const skipSave = useRef(true);
+
+  useEffect(() => {
+    if (!tableId) return;
+    skipSave.current = true;
+    try {
+      const raw = localStorage.getItem(`los.queueTable.${tableId}`);
+      if (!raw) {
+        setHiddenKeys([]);
+        setDensity('comfortable');
+        return;
+      }
+      const parsed = JSON.parse(raw) as { hidden?: unknown; density?: unknown };
+      setHiddenKeys(Array.isArray(parsed.hidden) ? parsed.hidden.filter((key): key is string => typeof key === 'string') : []);
+      setDensity(parsed.density === 'compact' ? 'compact' : 'comfortable');
+    } catch {
+      setHiddenKeys([]);
+      setDensity('comfortable');
+    }
+  }, [tableId]);
+
+  useEffect(() => {
+    if (!tableId) return;
+    if (skipSave.current) {
+      skipSave.current = false;
+      return;
+    }
+    localStorage.setItem(`los.queueTable.${tableId}`, JSON.stringify({ hidden: hiddenKeys, density }));
+  }, [tableId, hiddenKeys, density]);
+
+  return { hiddenKeys, setHiddenKeys, density, setDensity };
+}
+
 export function filterAndSortItems<T, K extends string>(
   items: T[],
   columns: ReadonlyArray<DataTableColumn<T, K>>,
@@ -584,11 +668,16 @@ export function DataTable<T, K extends string = string>({
   showPagination = true,
   initialSort = null,
   onFilteredItemsChange,
+  remote,
   selectedKeys,
   onSelectedKeysChange,
+  variant = 'default',
+  tableId,
 }: DataTableProps<T, K>) {
+  const isQueue = variant === 'queue';
   const defaultPageSize = pageSizeProp ?? pageSizeOptions?.[0] ?? LOS_TABLE_PAGE_SIZE;
   const [pageSize, setPageSize] = useState(defaultPageSize);
+  const { hiddenKeys, setHiddenKeys, density, setDensity } = useQueuePrefs(isQueue ? tableId : undefined);
   const {
     columnFilters,
     sort,
@@ -596,6 +685,7 @@ export function DataTable<T, K extends string = string>({
     setCurrentPage,
     setColumnFilter,
     clearColumnFilters,
+    clearFiltersOnly,
     toggleSort,
     setSort,
   } = useColumnTableState([items.length, pageSize]);
@@ -610,29 +700,86 @@ export function DataTable<T, K extends string = string>({
     if (pageSizeProp != null) setPageSize(pageSizeProp);
   }, [pageSizeProp]);
 
+  const activeFilters = remote ? remote.filters : columnFilters;
+  const activeSort = (remote ? remote.sort : sort) as SortState<K>;
+
   const processed = useMemo(
-    () => filterAndSortItems(items, columns, columnFilters, sort as SortState<K>),
-    [items, columns, columnFilters, sort],
+    () => (remote ? items : filterAndSortItems(items, columns, columnFilters, sort as SortState<K>)),
+    [remote, items, columns, columnFilters, sort],
   );
 
   useEffect(() => {
+    if (remote) return;
     onFilteredItemsChange?.(processed, hasActiveColumnFilters(columnFilters), columnFilters);
     // onFilteredItemsChange identity isn't expected to be stable across renders; keep this to the data it reports on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [processed, columnFilters]);
+  }, [processed, columnFilters, remote]);
 
-  const { paginated, safePage, totalPages, rangeStart, rangeEnd, count } = showPagination
-    ? paginateItems(processed, currentPage, pageSize)
-    : {
+  const remoteTotalPages = remote ? Math.max(1, Math.ceil(remote.total / remote.pageSize)) : 1;
+  const { paginated, safePage, totalPages, rangeStart, rangeEnd, count } = remote
+    ? {
         paginated: processed,
-        safePage: 1,
-        totalPages: 1,
-        rangeStart: processed.length === 0 ? 0 : 1,
-        rangeEnd: processed.length,
-        count: processed.length,
-      };
+        safePage: remote.page,
+        totalPages: remoteTotalPages,
+        rangeStart: remote.total === 0 ? 0 : (remote.page - 1) * remote.pageSize + 1,
+        rangeEnd: Math.min(remote.page * remote.pageSize, remote.total),
+        count: remote.total,
+      }
+    : showPagination
+      ? paginateItems(processed, currentPage, pageSize)
+      : {
+          paginated: processed,
+          safePage: 1,
+          totalPages: 1,
+          rangeStart: processed.length === 0 ? 0 : 1,
+          rangeEnd: processed.length,
+          count: processed.length,
+        };
 
-  const hasFilters = hasActiveColumnFilters(columnFilters) || sort != null;
+  const columnFiltersActive = hasActiveColumnFilters(activeFilters);
+  const sortIsDefault = remote?.defaultSort
+    ? activeSort?.key === remote.defaultSort.key && activeSort?.dir === remote.defaultSort.dir
+    : activeSort == null;
+  const hasFilters = columnFiltersActive || !sortIsDefault;
+
+  const setFilterValue = (key: K, value: string) => {
+    if (!remote) {
+      setColumnFilter(key, value);
+      return;
+    }
+    const next = { ...remote.filters };
+    if (!value.trim()) delete next[key];
+    else next[key] = value;
+    remote.onFiltersChange(next);
+  };
+
+  const changeSort = (key: K) => {
+    if (!remote) {
+      toggleSort(key);
+      return;
+    }
+    const prev = remote.sort;
+    const next: SortState<K> =
+      !prev || prev.key !== key ? { key, dir: 'asc' } : { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+    remote.onSortChange(next);
+  };
+
+  const clearFilters = () => {
+    if (!remote) {
+      clearColumnFilters();
+      return;
+    }
+    remote.onFiltersChange({});
+    remote.onSortChange(null);
+  };
+
+  const clearQueueFilters = () => {
+    if (!remote) {
+      clearFiltersOnly();
+      return;
+    }
+    remote.onFiltersChange({});
+  };
   const anyFilterable = columns.some((column) => getColumnFilterConfig(column) != null);
 
   const selectable = selectedKeys != null && onSelectedKeysChange != null;
@@ -658,6 +805,72 @@ export function DataTable<T, K extends string = string>({
     onSelectedKeysChange?.(next);
   };
 
+  if (isQueue) {
+    const visibleColumns = columns.filter((column) => column.pinned || !hiddenKeys.includes(column.key));
+    return (
+      <QueueDataTable
+        items={paginated}
+        columns={visibleColumns}
+        allColumns={columns}
+        hiddenKeys={hiddenKeys}
+        onToggleColumn={(key) => {
+          setHiddenKeys((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]));
+        }}
+        density={density}
+        onDensityChange={setDensity}
+        getRowKey={getRowKey}
+        entityLabel={entityLabel}
+        loading={loading}
+        error={error ?? null}
+        onRetry={onRetry}
+        emptyMessage={emptyMessage}
+        noResultsMessage={noResultsMessage}
+        toolbarActions={toolbarActions}
+        showToolbar={showToolbar}
+        minWidth={minWidth}
+        tableClassName={tableClassName}
+        renderRowClassName={renderRowClassName}
+        className={className}
+        bordered={bordered}
+        activeFilters={activeFilters}
+        activeSort={activeSort}
+        hasFilters={columnFiltersActive}
+        setFilterValue={setFilterValue}
+        changeSort={changeSort}
+        clearFilters={clearQueueFilters}
+        selectable={selectable}
+        isRowSelected={isRowSelected}
+        selectedCount={selectedKeys?.size ?? 0}
+        allPageSelected={allPageSelected}
+        pageKeyCount={pageKeys.length}
+        togglePageSelection={togglePageSelection}
+        toggleRowSelection={toggleRowSelection}
+        showPagination={showPagination}
+        pagination={{
+          page: safePage,
+          total: totalPages,
+          start: rangeStart,
+          end: rangeEnd,
+          count,
+          pageSize: remote ? remote.pageSize : pageSize,
+          pageSizeOptions,
+          onPageSizeChange: pageSizeOptions
+            ? (size) => {
+                if (remote) remote.onPageSizeChange(size);
+                else {
+                  setPageSize(size);
+                  setCurrentPage(1);
+                }
+              }
+            : undefined,
+          onPrev: () => (remote ? remote.onPageChange(Math.max(1, safePage - 1)) : setCurrentPage(Math.max(1, safePage - 1))),
+          onNext: () =>
+            remote ? remote.onPageChange(Math.min(totalPages, safePage + 1)) : setCurrentPage(Math.min(totalPages, safePage + 1)),
+        }}
+      />
+    );
+  }
+
   const shellClass = bordered
     ? `overflow-hidden rounded-[14px] border border-[rgba(23,44,113,0.1)] ${className ?? ''}`
     : className ?? '';
@@ -678,7 +891,7 @@ export function DataTable<T, K extends string = string>({
           {hasFilters ? (
             <button
               type="button"
-              onClick={clearColumnFilters}
+              onClick={clearFilters}
               className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(23,44,113,0.14)] bg-transparent px-3 text-[0.8rem] font-bold text-brand-text transition-colors hover:bg-[rgba(20,150,243,0.06)]"
             >
               Clear filters
@@ -688,7 +901,7 @@ export function DataTable<T, K extends string = string>({
         </div>
       ) : null}
 
-      {error ? (
+      {error && !remote ? (
         <div className="grid gap-3 p-8 text-center">
           <p className="m-0 text-[0.88rem] text-[#8d3434]">{error}</p>
           {onRetry ? (
@@ -701,7 +914,7 @@ export function DataTable<T, K extends string = string>({
             </button>
           ) : null}
         </div>
-      ) : loading ? (
+      ) : loading && !remote ? (
         <div className="p-10 text-center text-[0.88rem] text-brand-muted">
           <span className="inline-block animate-pulse">Loading {entityLabel}…</span>
         </div>
@@ -739,8 +952,8 @@ export function DataTable<T, K extends string = string>({
                       <DataTableColumnHeader
                         label={column.label}
                         sortKey={column.key}
-                        sort={sort as SortState<K>}
-                        onSort={(key) => toggleSort(key)}
+                        sort={activeSort}
+                        onSort={(key) => changeSort(key)}
                         sortable={column.sortable !== false && (column.getSortValue != null || column.getFilterValue != null)}
                       >
                         {(() => {
@@ -749,8 +962,8 @@ export function DataTable<T, K extends string = string>({
                           return (
                             <DataTableColumnFilter
                               type={filter.type}
-                              value={columnFilters[column.key] ?? ''}
-                              onChange={(value) => setColumnFilter(column.key, value)}
+                              value={activeFilters[column.key] ?? ''}
+                              onChange={(value) => setFilterValue(column.key, value)}
                               placeholder={filter.placeholder}
                               options={filter.options}
                               min={filter.min}
@@ -768,13 +981,34 @@ export function DataTable<T, K extends string = string>({
                 </tr>
               </thead>
               <tbody>
-                {paginated.length === 0 ? (
+                {loading && remote ? (
+                  <tr>
+                    <td colSpan={totalColumns} className="px-4 py-12 text-center text-[0.86rem] text-brand-muted">
+                      <span className="inline-block animate-pulse">Loading {entityLabel}…</span>
+                    </td>
+                  </tr>
+                ) : error && remote ? (
+                  <tr>
+                    <td colSpan={totalColumns} className="px-4 py-12 text-center">
+                      <p className="m-0 text-[0.88rem] text-[#8d3434]">{error}</p>
+                      {onRetry ? (
+                        <button
+                          type="button"
+                          onClick={onRetry}
+                          className="mx-auto mt-3 h-[36px] cursor-pointer rounded-[8px] border border-[rgba(23,44,113,0.14)] bg-transparent px-4 text-[0.84rem] font-bold text-brand-text"
+                        >
+                          Retry
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ) : paginated.length === 0 ? (
                   <tr>
                     <td
                       colSpan={totalColumns}
                       className="px-4 py-12 text-center text-[0.86rem] text-brand-muted"
                     >
-                      {hasFilters
+                      {(remote ? columnFiltersActive : hasFilters)
                         ? (noResultsMessage ?? `No ${entityLabel} match your filters.`)
                         : (emptyMessage ?? `No ${entityLabel} available right now.`)}
                     </td>
@@ -825,15 +1059,20 @@ export function DataTable<T, K extends string = string>({
               end={rangeEnd}
               count={count}
               entityLabel={entityLabel}
-              onPrev={() => setCurrentPage(Math.max(1, safePage - 1))}
-              onNext={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
-              pageSize={pageSize}
+              onPrev={() => (remote ? remote.onPageChange(Math.max(1, safePage - 1)) : setCurrentPage(Math.max(1, safePage - 1)))}
+              onNext={() =>
+                remote ? remote.onPageChange(Math.min(totalPages, safePage + 1)) : setCurrentPage(Math.min(totalPages, safePage + 1))
+              }
+              pageSize={remote ? remote.pageSize : pageSize}
               pageSizeOptions={pageSizeOptions}
               onPageSizeChange={
                 pageSizeOptions
                   ? (size) => {
-                      setPageSize(size);
-                      setCurrentPage(1);
+                      if (remote) remote.onPageSizeChange(size);
+                      else {
+                        setPageSize(size);
+                        setCurrentPage(1);
+                      }
                     }
                   : undefined
               }

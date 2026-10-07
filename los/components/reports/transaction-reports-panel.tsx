@@ -142,6 +142,7 @@ export function TransactionReportsPanel() {
     {
       key: 'transaction',
       label: 'Transaction',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.transactionId,
       getSortValue: (row) => row.transactionId.toLowerCase(),
@@ -174,6 +175,7 @@ export function TransactionReportsPanel() {
     {
       key: 'customer',
       label: 'Customer name',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.fullName?.trim() ?? '',
       getSortValue: (row) => (row.fullName?.trim() ?? '').toLowerCase(),
@@ -303,6 +305,8 @@ export function TransactionReportsPanel() {
         columns={columns}
         getRowKey={(row) => row.uuid}
         entityLabel="transactions"
+        variant="queue"
+        tableId="transaction-reports"
         loading={loading}
         error={fetchError}
         onRetry={() => void load()}

@@ -42,9 +42,9 @@ export async function storeHighestDpd(
 }
 
 /**
- * Computes and stores `highest_dpd` for every bureau report that does not have it yet
- * (reports pulled before the column existed). Runs until none remain. Safe to call
- * more than once; a second call waits on or skips the job already in progress.
+ * Computes and stores `highest_dpd` for bureau reports pulled before the column existed.
+ * Call once at process startup. After a successful pass, further calls return immediately
+ * and do not read `raw_payload` again. A failed pass can be retried only by the next startup.
  */
 export function startHighestDpdBackfill(db: PrismaClient): Promise<void> {
   if (complete) return Promise.resolve();

@@ -1036,13 +1036,7 @@ export function CrmShell({
                 <span className="flex-shrink-0 w-[3px] h-8 rounded-full" style={{ background: activeGroup.color }} aria-hidden />
               )}
               <div className="min-w-0">
-                <span className="block text-[0.68rem] font-extrabold tracking-[0.16em] uppercase text-brand-blue leading-none mb-0.5">MoneyCash LOS</span>
                 <h1 className="m-0 text-brand-text text-[1.5rem] leading-tight tracking-[-0.03em] font-extrabold">{title}</h1>
-                {subtitle ? (
-                  <p className="m-0 mt-1 max-w-[72ch] text-[0.84rem] leading-[1.45] text-brand-muted">
-                    {subtitle}
-                  </p>
-                ) : null}
               </div>
             </div>
           )}

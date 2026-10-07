@@ -12,11 +12,7 @@ import {
 } from '../../../common/loan/lead-report-repayment-status.util';
 import { computeFeeAmountsFromLoanDetail } from '../../../common/loan/loan-disbursement-view.util';
 import { overlayLiveRepaymentDueDateIfSelected, resolveRepaymentDueDateUtc } from '../../../common/loan/repayment-due-date.util';
-import {
-  backfilledHighestDpdByUuid,
-  startHighestDpdBackfill,
-  storeHighestDpd,
-} from '../../../common/cibil/highest-dpd';
+import { backfilledHighestDpdByUuid, storeHighestDpd } from '../../../common/cibil/highest-dpd';
 import { TENACIO_SERVICE_PAN_NAME_DOB } from '../../../common/vendor/tenacio/tenacio-client.service';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
@@ -441,7 +437,6 @@ export class LosLeadReportService {
   ) {}
 
   async listLeadReports() {
-    void startHighestDpdBackfill(this.prisma.client);
     const [leads, liveRepayDate] = await Promise.all([
       this.prisma.read.lead.findMany({
         where: { isInternalTesting: false },

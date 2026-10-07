@@ -399,6 +399,7 @@ export function ApplicationsPanel() {
     {
       key: 'app-id',
       label: 'Application ID',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) =>
         [row.applicationNumber, row.leadNumber, row.uuid, row.leadUuid].filter(Boolean).join(' '),
@@ -417,6 +418,7 @@ export function ApplicationsPanel() {
     {
       key: 'name',
       label: 'Name',
+      pinned: true,
       headerClassName: 'min-w-[140px]',
       getFilterValue: (row) => row.fullName?.trim() || 'Details pending',
       getSortValue: (row) => (row.fullName?.trim() || 'Details pending').toLowerCase(),
@@ -642,6 +644,8 @@ export function ApplicationsPanel() {
         selectedKeys={canManageDisbursals ? selectedUuids : undefined}
         onSelectedKeysChange={canManageDisbursals ? setSelectedUuids : undefined}
         entityLabel="applications"
+        variant="queue"
+        tableId="applications"
         loading={loading}
         error={fetchError}
         onRetry={() => void loadApplications()}

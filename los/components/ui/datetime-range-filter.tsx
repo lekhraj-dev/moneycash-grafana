@@ -295,6 +295,7 @@ export function DatetimeRangeFilter({
       ref={panelRef}
       role="dialog"
       aria-labelledby={labelId}
+      data-los-filter-layer=""
       className={cx(
         'fixed z-[90] rounded-[18px] border border-[rgba(23,44,113,0.14)] bg-white p-3 shadow-[0_18px_50px_rgba(23,44,113,0.22)]',
         dual ? 'w-[min(736px,calc(100vw-16px))]' : 'w-[min(352px,calc(100vw-16px))]',

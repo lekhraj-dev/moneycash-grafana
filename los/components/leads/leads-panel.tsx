@@ -185,6 +185,7 @@ export function LeadsPanel() {
     {
       key: 'lead-id',
       label: 'Lead ID',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.leadNumber?.trim() ?? '',
       getSortValue: (row) => (row.leadNumber ?? '').toUpperCase(),
@@ -202,6 +203,7 @@ export function LeadsPanel() {
     {
       key: 'customer',
       label: 'Customer',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.fullName?.trim() ?? '',
       getSortValue: (row) => (row.fullName?.trim() ?? '').toLowerCase(),
@@ -406,6 +408,8 @@ export function LeadsPanel() {
         columns={columns}
         getRowKey={(lead) => lead.uuid}
         entityLabel="leads"
+        variant="queue"
+        tableId="leads"
         loading={loading}
         error={fetchError}
         onRetry={() => void loadLeads()}

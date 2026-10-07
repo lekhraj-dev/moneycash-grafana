@@ -128,6 +128,7 @@ export function CustomersPanel() {
     {
       key: 'customer',
       label: 'Customer',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.fullName ?? '',
       getSortValue: (row) => (row.fullName ?? '').toLowerCase(),
@@ -253,6 +254,8 @@ export function CustomersPanel() {
         columns={columns}
         getRowKey={(customer) => customer.uuid}
         entityLabel="customers"
+        variant="queue"
+        tableId="customers"
         loading={loading}
         error={fetchError}
         onRetry={() => void loadCustomers()}

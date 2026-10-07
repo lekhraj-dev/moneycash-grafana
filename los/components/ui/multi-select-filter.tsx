@@ -109,6 +109,7 @@ export function MultiSelectFilter({
       role="listbox"
       aria-multiselectable="true"
       aria-labelledby={labelId}
+      data-los-filter-layer=""
       className="fixed z-[90] min-w-[168px] overflow-hidden rounded-[14px] border border-[rgba(23,44,113,0.14)] bg-white py-1.5 shadow-[0_18px_50px_rgba(23,44,113,0.22)]"
       style={{ top: pos.top, left: pos.left, width: Math.max(168, triggerRef.current?.offsetWidth ?? 0) }}
     >

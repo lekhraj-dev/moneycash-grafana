@@ -15,7 +15,8 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import type { Request, Response } from 'express';
 import { LosAuthGuard } from './auth/los-auth.guard';
 import { LosDenyAgentGuard } from './auth/los-deny-agent.guard';
@@ -385,6 +386,18 @@ export class ExportBureauReportsQueryDto {
   fetched?: string;
 }
 
+/** Paged Bureau Report list. Filter fields match the table column keys and the Excel export. */
+export class ListBureauReportsQueryDto extends ExportBureauReportsQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) pageSize?: number;
+
+  /** Column key: `fetched`, `cibil`, `highestDpd`, `grade`, `source`, `mobile`, `lead`, `customer`, `pan`, `customerType`. */
+  @IsOptional() @IsString() @MaxLength(40) sortBy?: string;
+
+  @IsOptional() @IsIn(['asc', 'desc']) sortDir?: 'asc' | 'desc';
+}
+
 /** Builds the export filename's filter summary from the LOS Bureau Report table's applied filters. */
 function describeBureauReportsExportFilters(query: ExportBureauReportsQueryDto): string | null {
   return joinExportFilterSummary([
@@ -514,9 +527,13 @@ export class LosDataController {
 
   @Get('bureau-reports')
   @UseGuards(LosDenyAgentGuard)
-  @ApiOperation({ summary: 'List stored CIBIL bureau reports for LOS Reports' })
-  bureauReports() {
-    return this.losBureauReport.listBureauReports();
+  @ApiOperation({
+    summary: 'List stored CIBIL bureau reports for LOS Reports',
+    description:
+      'One page of rows. Filters, sort, and page are applied in the database. `total` is the filtered count; `summary` is the unfiltered book.',
+  })
+  bureauReports(@Query() query: ListBureauReportsQueryDto) {
+    return this.losBureauReport.listBureauReports(query);
   }
 
   @Get('bureau-reports/export')

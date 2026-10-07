@@ -245,6 +245,7 @@ export function LeadReportsPanel() {
     {
       key: 'lead',
       label: 'Application ID',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.leadNumber,
       getSortValue: (row) => row.leadNumber.toLowerCase(),
@@ -261,6 +262,7 @@ export function LeadReportsPanel() {
     {
       key: 'customer',
       label: 'PAN card name',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.panCardName?.trim() ?? row.fullName?.trim() ?? '',
       getSortValue: (row) => (row.panCardName?.trim() ?? row.fullName?.trim() ?? '').toLowerCase(),
@@ -561,6 +563,8 @@ export function LeadReportsPanel() {
         columns={columns}
         getRowKey={(row) => row.uuid}
         entityLabel="leads"
+        variant="queue"
+        tableId="lead-reports"
         loading={loading}
         error={fetchError}
         onRetry={() => void load()}
