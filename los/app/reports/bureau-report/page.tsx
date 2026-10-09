@@ -6,6 +6,7 @@ export default function BureauReportPage() {
     <CrmShell
       title="Bureau Report"
       subtitle="CIBIL bureau pulls stored on leads. Open a row to view the formatted report."
+      fillViewport
     >
       <BureauReportsPanel />
     </CrmShell>

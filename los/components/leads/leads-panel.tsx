@@ -2,11 +2,13 @@
 
 import {
   DataTable,
+  hasActiveColumnFilters,
   isoDateTimestamp,
   LOS_LISTING_PAGE_SIZE,
   LOS_LISTING_PAGE_SIZE_OPTIONS,
-  useDataTableFilterState,
+  type ColumnFilters,
   type DataTableColumn,
+  type SortState,
 } from '@/components/ui/data-table';
 import { CIBIL_SCORE_RANGE_FILTER } from '@/lib/constants/cibil-score-filter';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
@@ -18,7 +20,18 @@ import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
 import { rejectionReasonDisplayLabel } from '@/lib/rejection-reason-label';
 import { MarkInternalTestingButton, useCanMarkInternalTesting } from '@/components/shared/mark-internal-testing-button';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+const DEFAULT_SORT = { key: 'created', dir: 'desc' } as const;
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString('en-IN', {
@@ -39,16 +52,6 @@ function getInitials(name: string | null | undefined) {
   return parts.length >= 2
     ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
     : name.trim().slice(0, 2).toUpperCase();
-}
-
-const AVATAR_COLORS: [string, string][] = [
-  ['#1496f3','#0e7cd1'],['#6366f1','#4f46e5'],['#0d9488','#0f766e'],
-  ['#f59e0b','#d97706'],['#8b5cf6','#7c3aed'],['#ec4899','#db2777'],
-];
-function avatarColor(name: string): [string, string] {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = ((h << 5) - h + name.charCodeAt(i)) | 0;
-  return AVATAR_COLORS[Math.abs(h) % AVATAR_COLORS.length]!;
 }
 
 function StatusPill({ label, code }: { label: string; code?: string }) {
@@ -117,51 +120,119 @@ const PAN_VERIFIED_FILTER_OPTIONS = [
   { value: '3', label: 'API failure' },
 ];
 
+function namedOptions(values: Array<string | null | undefined>) {
+  const seen = new Map<string, string>();
+  for (const value of values) {
+    const name = value?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!seen.has(key)) seen.set(key, name);
+  }
+  return [...seen.values()]
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    .map((name) => ({ value: name, label: name }));
+}
+
 function StatCard({ label, value, sub, color }: { label: string; value: number | string; sub?: string; color: string }) {
   return (
     <div
-      className="flex flex-col gap-1 px-4 py-3 rounded-[14px] border"
+      className="flex flex-col gap-0.5 rounded-lg border px-3 py-2"
       style={{ background: `${color}09`, borderColor: `${color}22` }}
     >
-      <span className="text-[0.68rem] font-extrabold tracking-[0.14em] uppercase" style={{ color: `${color}cc` }}>{label}</span>
-      <span className="text-[1.6rem] font-extrabold leading-none tracking-tight" style={{ color }}>{value}</span>
-      {sub && <span className="text-[0.72rem] text-brand-muted">{sub}</span>}
+      <span className="text-[0.62rem] font-semibold uppercase tracking-[0.08em]" style={{ color: `${color}cc` }}>{label}</span>
+      <span className="text-[1.15rem] font-semibold leading-none tracking-tight" style={{ color }}>{value}</span>
+      {sub ? <span className="text-[0.68rem] text-brand-muted">{sub}</span> : null}
     </div>
   );
 }
 
 export function LeadsPanel() {
-  const [leads,            setLeads]            = useState<LosLead[]>([]);
-  const [loading,          setLoading]          = useState(true);
-  const [fetchError,       setFetchError]       = useState<string | null>(null);
-  const [statuses,         setStatuses]         = useState<Array<{ code: string; displayName: string }>>([]);
+  const [leads, setLeads] = useState<LosLead[]>([]);
+  const [total, setTotal] = useState(0);
+  const [queueTotal, setQueueTotal] = useState<number | null>(null);
+  const [createdToday, setCreatedToday] = useState(0);
+  const [panVerified, setPanVerified] = useState(0);
+  const [highCibil, setHighCibil] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [statuses, setStatuses] = useState<Array<{ code: string; displayName: string }>>([]);
   const [customerTypeOptions, setCustomerTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [rejectionReasonOptions, setRejectionReasonOptions] = useState<Array<{ value: string; label: string }>>([]);
-  const [busyUuid,         setBusyUuid]         = useState<string | null>(null);
-  const { filteredCount, filtersActive, activeColumnFilters, onFilteredItemsChange } = useDataTableFilterState();
+  const [occupationNames, setOccupationNames] = useState<string[]>([]);
+  const [masterCities, setMasterCities] = useState<string[]>([]);
+  const [busyUuid, setBusyUuid] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(LOS_LISTING_PAGE_SIZE);
+  const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
+  const [filters, setFilters] = useState<ColumnFilters>({});
+  const debouncedFilters = useDebouncedValue(filters, 300);
+  const requestSeq = useRef(0);
   const canMarkTesting = useCanMarkInternalTesting();
 
   const loadLeads = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setFetchError(null);
     const token = getToken();
-    if (!token) { setFetchError('Session expired — please log in again.'); setLoading(false); return; }
+    if (!token) {
+      if (seq !== requestSeq.current) return;
+      setFetchError('Session expired — please log in again.');
+      setLoading(false);
+      return;
+    }
     try {
-      const [leadsRes, masters] = await Promise.all([getNewLeads(token), getMasters(token)]);
-      setLeads(leadsRes);
-      setStatuses(masters.leadStatuses.filter((s) => s.isActive).map((s) => ({ code: s.code, displayName: s.displayName })));
-      setCustomerTypeOptions(masters.customerTypes);
-      setRejectionReasonOptions(
-        masters.rejectionReasons.map((r) => ({ value: r.name, label: rejectionReasonDisplayLabel(r.name) })),
-      );
+      const leadsRes = await getNewLeads(token, {
+        page,
+        pageSize,
+        sortBy: sort?.key ?? DEFAULT_SORT.key,
+        sortDir: sort?.dir ?? DEFAULT_SORT.dir,
+        ...debouncedFilters,
+      });
+      if (seq !== requestSeq.current) return;
+      setLeads(leadsRes.leads);
+      setTotal(leadsRes.total);
+      setQueueTotal(leadsRes.queueTotal);
+      setCreatedToday(leadsRes.createdToday);
+      setPanVerified(leadsRes.panVerified);
+      setHighCibil(leadsRes.highCibil);
+      if (leadsRes.page !== page) setPage(leadsRes.page);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setFetchError(err instanceof Error ? err.message : 'Failed to load leads');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [page, pageSize, sort, debouncedFilters]);
 
-  useEffect(() => { void loadLeads(); }, [loadLeads]);
+  useEffect(() => {
+    if (filters !== debouncedFilters) return;
+    void loadLeads();
+  }, [loadLeads, filters, debouncedFilters]);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    void getMasters(token)
+      .then((masters) => {
+        setStatuses(masters.leadStatuses.filter((s) => s.isActive).map((s) => ({ code: s.code, displayName: s.displayName })));
+        setCustomerTypeOptions(masters.customerTypes);
+        setRejectionReasonOptions(
+          masters.rejectionReasons.map((r) => ({ value: r.name, label: rejectionReasonDisplayLabel(r.name) })),
+        );
+        setOccupationNames(
+          masters.occupations.filter((occupation) => occupation.isActive).map((occupation) => occupation.name.trim()).filter(Boolean),
+        );
+        setMasterCities(
+          masters.cities
+            .filter((city) => city.isActive && city.stateIsActive)
+            .map((city) => (city.stateCode ? `${city.name}, ${city.stateCode}` : city.name).trim())
+            .filter(Boolean),
+        );
+      })
+      .catch(() => {
+        // Filter dropdowns stay empty if masters fail; the lead page still loads.
+      });
+  }, []);
 
   const markAsInternalTesting = useCallback(async (leadUuid: string) => {
     const token = getToken();
@@ -173,13 +244,16 @@ export function LeadsPanel() {
     setFetchError(null);
     try {
       await markLeadInternalTesting(token, leadUuid);
-      setLeads((prev) => prev.filter((row) => row.uuid !== leadUuid));
+      await loadLeads();
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Failed to mark lead as internal testing');
     } finally {
       setBusyUuid(null);
     }
-  }, []);
+  }, [loadLeads]);
+
+  const occupationOptions = useMemo(() => namedOptions(occupationNames), [occupationNames]);
+  const cityOptions = useMemo(() => namedOptions(masterCities), [masterCities]);
 
   const allColumns = useMemo((): DataTableColumn<LosLead>[] => [
     {
@@ -201,9 +275,18 @@ export function LeadsPanel() {
       ),
     },
     {
+      key: 'mobile',
+      label: 'Mobile',
+      pinned: true,
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.mobileNumber,
+      filter: { type: 'text', placeholder: 'Search mobile…' },
+      cellClassName: 'text-brand-text whitespace-nowrap',
+      render: (lead) => lead.mobileNumber,
+    },
+    {
       key: 'customer',
       label: 'Customer',
-      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.fullName?.trim() ?? '',
       getSortValue: (row) => (row.fullName?.trim() ?? '').toLowerCase(),
@@ -211,16 +294,12 @@ export function LeadsPanel() {
       render: (lead) => {
         const name = formatPersonName(lead.fullName);
         const inits = getInitials(lead.fullName);
-        const [c1, c2] = avatarColor(name);
         return (
-          <Link href={`/leads/${lead.uuid}`} className="flex items-center gap-2.5 no-underline group">
-            <span
-              className="flex-shrink-0 grid place-items-center w-8 h-8 rounded-[9px] text-white text-[0.7rem] font-extrabold"
-              style={{ background: `linear-gradient(135deg,${c1},${c2})` }}
-            >
+          <Link href={`/leads/${lead.uuid}`} className="flex items-center gap-2 no-underline group">
+            <span className="grid h-7 w-7 flex-shrink-0 place-items-center rounded-md bg-[rgba(20,150,243,0.12)] text-[0.68rem] font-semibold text-brand-navy">
               {inits}
             </span>
-            <span className="text-brand-blue font-semibold text-[0.84rem] group-hover:underline whitespace-nowrap">{name}</span>
+            <span className="whitespace-nowrap text-[0.84rem] font-semibold text-brand-navy group-hover:underline">{name}</span>
           </Link>
         );
       },
@@ -236,21 +315,12 @@ export function LeadsPanel() {
       render: (lead) => lead.panNumber ?? '—',
     },
     {
-      key: 'mobile',
-      label: 'Mobile',
-      headerClassName: 'whitespace-nowrap',
-      getFilterValue: (row) => row.mobileNumber,
-      filter: { type: 'text', placeholder: 'Search mobile…' },
-      cellClassName: 'text-brand-text whitespace-nowrap',
-      render: (lead) => lead.mobileNumber,
-    },
-    {
       key: 'occupation',
       label: 'Occupation',
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.occupation ?? '',
       getSortValue: (row) => (row.occupation ?? '').toLowerCase(),
-      filter: { type: 'text', placeholder: 'Search…' },
+      filter: { type: 'select', placeholder: 'Occupation', options: occupationOptions },
       cellClassName: 'text-brand-muted whitespace-nowrap text-[0.82rem]',
       render: (lead) => lead.occupation ?? '—',
     },
@@ -260,7 +330,7 @@ export function LeadsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.city ?? '',
       getSortValue: (row) => (row.city ?? '').toLowerCase(),
-      filter: { type: 'text', placeholder: 'Search city…' },
+      filter: { type: 'suggest', placeholder: 'City…', options: cityOptions },
       cellClassName: 'text-brand-muted text-[0.82rem]',
       render: (lead) => <span className="block min-w-[100px]">{lead.city ?? '—'}</span>,
     },
@@ -272,25 +342,21 @@ export function LeadsPanel() {
       getSortValue: (row) => row.cibilScore,
       filter: CIBIL_SCORE_RANGE_FILTER,
       cellClassName: 'whitespace-nowrap',
-      render: (lead) =>
-        lead.cibilScore != null ? (
-          <span
-            className="inline-flex items-center justify-center min-w-[46px] h-7 px-2 rounded-[7px] text-[0.8rem] font-extrabold"
-            style={
-              isDisplayedNtcCibilScore(lead.cibilScore)
-                ? { background: 'rgba(99,102,241,0.12)', color: '#4f46e5' }
-                : lead.cibilScore >= 750
-                ? { background: 'rgba(16,185,129,0.1)', color: '#10b981' }
-                : lead.cibilScore >= 650
-                ? { background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }
-                : { background: 'rgba(239,68,68,0.1)', color: '#ef4444' }
-            }
-          >
+      render: (lead) => {
+        if (lead.cibilScore == null) return <span className="text-brand-muted">—</span>;
+        const color = isDisplayedNtcCibilScore(lead.cibilScore)
+          ? '#4f46e5'
+          : lead.cibilScore >= 750
+            ? '#059669'
+            : lead.cibilScore >= 650
+              ? '#d97706'
+              : '#dc2626';
+        return (
+          <span className="font-semibold tabular-nums" style={{ color }}>
             {formatCibilScoreLabel(lead.cibilScore)}
           </span>
-        ) : (
-          <span className="text-brand-muted">—</span>
-        ),
+        );
+      },
     },
     {
       key: 'customerType',
@@ -378,28 +444,22 @@ export function LeadsPanel() {
         />
       ),
     },
-  ], [statuses, customerTypeOptions, rejectionReasonOptions, busyUuid, markAsInternalTesting]);
+  ], [statuses, customerTypeOptions, rejectionReasonOptions, occupationOptions, cityOptions, busyUuid, markAsInternalTesting]);
 
   const columns = canMarkTesting
     ? allColumns
     : allColumns.filter((column) => column.key !== 'actions');
 
-  const verified    = leads.filter((l) => l.panVerified === 1).length;
-  const highCibil   = leads.filter((l) => (l.cibilScore ?? 0) >= 700).length;
-  const todayLeads  = leads.filter((l) => {
-    const d = new Date(l.createdAt);
-    const now = new Date();
-    return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-  }).length;
+  const filtersActive = hasActiveColumnFilters(debouncedFilters);
 
   return (
-    <div className="flex flex-col gap-4">
-      {!loading && !fetchError && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <StatCard label="Total Leads"    value={leads.length}  color="#1496f3" />
-          <StatCard label="Today"          value={todayLeads}    color="#6366f1" sub="new today" />
-          <StatCard label="PAN Verified"   value={verified}      color="#10b981" sub={`of ${leads.length}`} />
-          <StatCard label="CIBIL ≥ 700"    value={highCibil}     color="#f59e0b" sub="high quality" />
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-4">
+      {queueTotal != null && !fetchError && (
+        <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
+          <StatCard label="Total Leads" value={queueTotal} color="#1496f3" />
+          <StatCard label="Today" value={createdToday} color="#6366f1" sub="" />
+          <StatCard label="PAN Verified" value={panVerified} color="#10b981" sub="" />
+          <StatCard label="CIBIL ≥ 700" value={highCibil} color="#f59e0b" sub="" />
         </div>
       )}
 
@@ -416,16 +476,35 @@ export function LeadsPanel() {
         emptyMessage="No leads available right now."
         noResultsMessage="No leads match your filters."
         minWidth="1480px"
-        pageSize={LOS_LISTING_PAGE_SIZE}
         pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
-        onFilteredItemsChange={onFilteredItemsChange}
+        remote={{
+          page,
+          pageSize,
+          total,
+          sort,
+          filters,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          onSortChange: (next) => {
+            setSort(next ?? DEFAULT_SORT);
+            setPage(1);
+          },
+          onFiltersChange: (next) => {
+            setFilters(next);
+            setPage(1);
+          },
+          defaultSort: DEFAULT_SORT,
+        }}
         toolbarActions={
           <div className="flex items-center gap-2">
             <DownloadDumpButton
               filtersActive={filtersActive}
-              loading={loading}
-              resultCount={filteredCount}
-              onDownload={(token) => downloadLeadsExport(token, activeColumnFilters)}
+              loading={loading || filters !== debouncedFilters}
+              resultCount={total}
+              onDownload={(token) => downloadLeadsExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}
               className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(23,44,113,0.14)] bg-transparent px-3 text-[0.8rem] font-bold text-brand-text transition-colors hover:bg-[rgba(20,150,243,0.06)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"

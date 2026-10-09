@@ -3,7 +3,7 @@ import { CrmShell } from '@/components/layout/crm-shell';
 
 export default function ApplicationsPage() {
   return (
-    <CrmShell title="Application Management" showPageHead={false}>
+    <CrmShell title="Application Management" showPageHead={false} fillViewport>
       <ApplicationsPanel />
     </CrmShell>
   );

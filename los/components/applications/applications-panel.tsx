@@ -2,12 +2,14 @@
 
 import {
   DataTable,
+  hasActiveColumnFilters,
   isoDateTimestamp,
   LOS_LISTING_PAGE_SIZE,
   LOS_LISTING_PAGE_SIZE_OPTIONS,
-  useDataTableFilterState,
+  type ColumnFilters,
   type DataTableColumn,
   type DataTableRowKey,
+  type SortState,
 } from '@/components/ui/data-table';
 import { CIBIL_SCORE_RANGE_FILTER } from '@/lib/constants/cibil-score-filter';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
@@ -35,22 +37,13 @@ import { BANK_DETAIL_FAILED_LABEL, PENNY_DROP_FAILED_LABEL } from '@/lib/penny-d
 import { rejectionReasonDisplayLabel } from '@/lib/rejection-reason-label';
 import { MarkInternalTestingButton, useCanMarkInternalTesting } from '@/components/shared/mark-internal-testing-button';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 function formatINR(value: string | null | undefined) {
   if (!value) return '—';
   const n = Number(value);
   if (!Number.isFinite(n)) return value;
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
-}
-
-function shortINR(value: string | null | undefined) {
-  if (!value) return '—';
-  const n = Number(value);
-  if (!Number.isFinite(n)) return value;
-  if (n >= 100000) return `₹${(n / 100000).toFixed(1)}L`;
-  if (n >= 1000) return `₹${(n / 1000).toFixed(0)}K`;
-  return `₹${n}`;
 }
 
 function formatDateTime(iso: string | null | undefined) {
@@ -67,10 +60,12 @@ function formatDateTime(iso: string | null | undefined) {
 }
 
 function isApplicationRowRejected(app: LosApplication): boolean {
+  const code = app.statusCode.toUpperCase();
   return (
     app.leadStatusCode.toUpperCase().includes('REJECT') ||
-    app.statusCode.toUpperCase().includes('REJECT') ||
-    app.statusCode.toUpperCase().includes('FAIL')
+    code.includes('REJECT') ||
+    code === 'KYC_FAILED' ||
+    code === 'PENNYDROP_FAILED'
   );
 }
 
@@ -81,45 +76,32 @@ function applicationRowStatus(app: LosApplication): { label: string; code: strin
   return { label: app.statusLabel, code: app.statusCode };
 }
 
-function StatusPill({ label, code }: { label: string; code?: string }) {
+function StatusMark({ label, code }: { label: string; code?: string }) {
   const s = (code ?? label).toUpperCase();
-  const isRejected = s.includes('REJECT') || s.includes('FAIL') || s.includes('CANCEL');
-  const isApproved = s.includes('APPROV') || s.includes('DISB') || s.includes('ACTIVE') || s.includes('COMPLETE');
-  const isPending = s.includes('PEND') || s.includes('REVIEW') || s.includes('PROCESS') || s.includes('PROGRESS') || s === 'DRAFT';
-  const style = isRejected
-    ? { background: 'rgba(239,68,68,0.1)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.2)' }
-    : isApproved
-      ? { background: 'rgba(16,185,129,0.1)', color: '#10b981', border: '1px solid rgba(16,185,129,0.2)' }
-      : isPending
-        ? { background: 'rgba(99,102,241,0.1)', color: '#6366f1', border: '1px solid rgba(99,102,241,0.2)' }
-        : { background: 'rgba(245,158,11,0.1)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.2)' };
+  const tone =
+    s.includes('REJECT') || s.includes('FAIL') || s.includes('CANCEL')
+      ? '#ef4444'
+      : s.includes('APPROV') || s.includes('DISB') || s.includes('ACTIVE') || s.includes('COMPLETE')
+        ? '#10b981'
+        : s.includes('REVIEW') || s.includes('PEND')
+          ? '#f59e0b'
+          : '#1496f3';
   return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[0.7rem] font-bold whitespace-nowrap" style={style}>
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[0.8rem] font-semibold text-brand-text">
+      <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: tone }} />
       {label}
     </span>
   );
 }
 
-function CibilBadge({ score }: { score: number | null | undefined }) {
+function CibilScore({ score }: { score: number | null | undefined }) {
   if (score == null) return <span className="text-brand-muted">—</span>;
   if (isDisplayedNtcCibilScore(score)) {
-    return (
-      <span
-        className="inline-flex items-center justify-center min-w-[46px] h-7 px-2 rounded-[7px] text-[0.8rem] font-extrabold"
-        style={{ background: 'rgba(99,102,241,0.12)', color: '#4f46e5' }}
-      >
-        {formatCibilScoreLabel(score)}
-      </span>
-    );
+    return <span className="font-semibold text-brand-navy">{formatCibilScoreLabel(score)}</span>;
   }
-  const style =
-    score >= 750
-      ? { background: 'rgba(16,185,129,0.1)', color: '#10b981' }
-      : score >= 650
-        ? { background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }
-        : { background: 'rgba(239,68,68,0.1)', color: '#ef4444' };
+  const color = score >= 750 ? '#10b981' : score >= 650 ? '#d97706' : '#ef4444';
   return (
-    <span className="inline-flex items-center justify-center min-w-[46px] h-7 px-2 rounded-[7px] text-[0.8rem] font-extrabold" style={style}>
+    <span className="tabular-nums font-semibold" style={{ color }}>
       {score}
     </span>
   );
@@ -147,6 +129,7 @@ function GradeBadge({ category }: { category: string | null | undefined }) {
 }
 
 function applicationStageLabel(app: LosApplication): string {
+  if (app.stage) return app.stage;
   return resolveApplicationStageLabel({
     statusCode: app.statusCode,
     statusLabel: app.statusLabel,
@@ -182,20 +165,35 @@ function StageCell({ app }: { app: LosApplication }) {
     app.statusCode.toUpperCase() === 'KYC_FAILED' ||
     app.statusCode.toUpperCase() === 'PENNYDROP_FAILED' ||
     label === BANK_DETAIL_FAILED_LABEL;
-  const style = rejected
-    ? { background: 'rgba(239,68,68,0.1)', color: '#dc2626', border: '1px solid rgba(239,68,68,0.2)' }
-    : { background: 'rgba(99,102,241,0.1)', color: '#6366f1', border: '1px solid rgba(99,102,241,0.2)' };
 
   return (
-    <span
-      className="inline-flex items-center max-w-[140px] rounded-full px-2 py-0.5 text-[0.72rem] font-bold leading-tight"
-      style={style}
-      title={label}
-    >
+    <span className={`block max-w-[160px] truncate text-[0.8rem] font-semibold ${rejected ? 'text-[#dc2626]' : 'text-brand-text'}`} title={label}>
       {label}
     </span>
   );
 }
+
+type ApplicationPile = 'needs' | 'documents' | 'ready';
+
+/** Hidden until the agent turns them on in Columns. */
+const APPLICATION_QUEUE_HIDDEN = ['mobile', 'email', 'grade', 'customerType', 'reason', 'created', 'modified'];
+
+const EMPTY_PILES = { needs: 0, documents: 0, ready: 0 };
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+const APPLICATION_PILES: { id: ApplicationPile; label: string }[] = [
+  { id: 'needs', label: 'Needs review' },
+  { id: 'documents', label: 'Documents pending' },
+  { id: 'ready', label: 'Ready to disburse' },
+];
 
 function RejectionReasonCell({ app }: { app: LosApplication }) {
   const noteRaw = app.leadStatusNote?.trim() ?? '';
@@ -251,16 +249,6 @@ type BulkDisbursalCheckSummary = {
   errors: Array<{ applicationNumber: string; message: string }>;
 };
 
-function StatCard({ label, value, sub, color }: { label: string; value: string | number; sub?: string; color: string }) {
-  return (
-    <div className="flex flex-col gap-1 px-4 py-3 rounded-[14px] border" style={{ background: `${color}09`, borderColor: `${color}22` }}>
-      <span className="text-[0.68rem] font-extrabold tracking-[0.14em] uppercase" style={{ color: `${color}cc` }}>{label}</span>
-      <span className="text-[1.6rem] font-extrabold leading-none tracking-tight" style={{ color }}>{value}</span>
-      {sub && <span className="text-[0.72rem] text-brand-muted">{sub}</span>}
-    </div>
-  );
-}
-
 export function ApplicationsPanel() {
   const [applications, setApplications] = useState<LosApplication[]>([]);
   const [loading, setLoading] = useState(true);
@@ -269,52 +257,94 @@ export function ApplicationsPanel() {
   const [customerTypeOptions, setCustomerTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [rejectionReasonOptions, setRejectionReasonOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [busyUuid, setBusyUuid] = useState<string | null>(null);
-  const [selectedUuids, setSelectedUuids] = useState<Set<DataTableRowKey>>(() => new Set());
+  const [selectedRows, setSelectedRows] = useState<Map<string, LosApplication>>(() => new Map());
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
   const [bulkSummary, setBulkSummary] = useState<BulkDisbursalCheckSummary | null>(null);
   const [manualDisbursalDownloading, setManualDisbursalDownloading] = useState(false);
-  const { filteredCount, filtersActive, activeColumnFilters, onFilteredItemsChange } = useDataTableFilterState();
+  const [pile, setPile] = useState<ApplicationPile | null>('needs');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(LOS_LISTING_PAGE_SIZE);
+  const [sort, setSort] = useState<SortState>(null);
+  const [filters, setFilters] = useState<ColumnFilters>({});
+  const [total, setTotal] = useState(0);
+  const [piles, setPiles] = useState(EMPTY_PILES);
+  const [queueReady, setQueueReady] = useState(false);
+  const debouncedFilters = useDebouncedValue(filters, 300);
+  const requestSeq = useRef(0);
   const canMarkTesting = useCanMarkInternalTesting();
   const [canManageDisbursals, setCanManageDisbursals] = useState(false);
+  const selectedKeys = useMemo(() => new Set<DataTableRowKey>(selectedRows.keys()), [selectedRows]);
 
   useEffect(() => {
     const user = getLosStoredUser();
     setCanManageDisbursals(canBulkManageDisbursals(user?.roleName ?? user?.role, user?.hierarchyLevel));
   }, []);
 
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    void getMasters(token)
+      .then((masters) => {
+        setStatuses(masters.applicationStatuses.filter((s) => s.isActive).map((s) => ({ code: s.code, displayName: s.displayName })));
+        setCustomerTypeOptions(masters.customerTypes);
+        setRejectionReasonOptions(
+          masters.rejectionReasons.map((r) => ({ value: r.name, label: rejectionReasonDisplayLabel(r.name) })),
+        );
+      })
+      .catch(() => {});
+  }, []);
+
   const loadApplications = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setFetchError(null);
     const token = getToken();
-    if (!token) { setFetchError('Session expired — please log in again.'); setLoading(false); return; }
+    if (!token) {
+      if (seq !== requestSeq.current) return;
+      setFetchError('Session expired — please log in again.');
+      setLoading(false);
+      return;
+    }
     try {
-      const [appsRes, masters] = await Promise.all([getApplications(token), getMasters(token)]);
-      setApplications(appsRes);
-      setStatuses(masters.applicationStatuses.filter((s) => s.isActive).map((s) => ({ code: s.code, displayName: s.displayName })));
-      setCustomerTypeOptions(masters.customerTypes);
-      setRejectionReasonOptions(
-        masters.rejectionReasons.map((r) => ({ value: r.name, label: rejectionReasonDisplayLabel(r.name) })),
-      );
+      const appsRes = await getApplications(token, {
+        page,
+        pageSize,
+        sortBy: sort?.key,
+        sortDir: sort?.dir,
+        pile: pile ?? undefined,
+        ...debouncedFilters,
+      });
+      if (seq !== requestSeq.current) return;
+      setApplications(appsRes.items);
+      setTotal(appsRes.total);
+      setPiles(appsRes.piles);
+      setQueueReady(true);
+      if (appsRes.page !== page) setPage(appsRes.page);
+      setSelectedRows((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const next = new Map(prev);
+        for (const row of appsRes.items) {
+          if (!next.has(row.uuid)) continue;
+          next.set(row.uuid, row);
+          changed = true;
+        }
+        return changed ? next : prev;
+      });
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setFetchError(err instanceof Error ? err.message : 'Failed to load applications');
-    } finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { void loadApplications(); }, [loadApplications]);
+    } finally {
+      if (seq === requestSeq.current) setLoading(false);
+    }
+  }, [page, pageSize, sort, debouncedFilters, pile]);
 
   useEffect(() => {
-    setSelectedUuids((prev) => {
-      if (prev.size === 0) return prev;
-      const present = new Set(applications.map((row) => row.uuid));
-      const next = new Set([...prev].filter((key) => present.has(String(key))));
-      return next.size === prev.size ? prev : next;
-    });
-  }, [applications]);
+    if (filters !== debouncedFilters) return;
+    void loadApplications();
+  }, [loadApplications, filters, debouncedFilters]);
 
-  const selectedApplications = useMemo(
-    () => applications.filter((row) => selectedUuids.has(row.uuid)),
-    [applications, selectedUuids],
-  );
+  const selectedApplications = useMemo(() => [...selectedRows.values()], [selectedRows]);
 
   const selectedManualDisbursal = useMemo(
     () => selectedApplications.filter((row) => MANUAL_DISBURSAL_STATUSES.has(row.statusCode)),
@@ -416,9 +446,18 @@ export function ApplicationsPanel() {
       ),
     },
     {
+      key: 'mobile',
+      label: 'Mobile',
+      pinned: true,
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.mobileNumber,
+      filter: { type: 'text', placeholder: 'Search mobile…' },
+      cellClassName: 'font-mono text-[0.82rem] text-brand-text whitespace-nowrap',
+      render: (app) => app.mobileNumber,
+    },
+    {
       key: 'name',
       label: 'Name',
-      pinned: true,
       headerClassName: 'min-w-[140px]',
       getFilterValue: (row) => row.fullName?.trim() || 'Details pending',
       getSortValue: (row) => (row.fullName?.trim() || 'Details pending').toLowerCase(),
@@ -433,13 +472,62 @@ export function ApplicationsPanel() {
       },
     },
     {
-      key: 'mobile',
-      label: 'Mobile',
+      key: 'status',
+      label: 'Status',
       headerClassName: 'whitespace-nowrap',
-      getFilterValue: (row) => row.mobileNumber,
-      filter: { type: 'text', placeholder: 'Search mobile…' },
-      cellClassName: 'font-mono text-[0.82rem] text-brand-text whitespace-nowrap',
-      render: (app) => app.mobileNumber,
+      getFilterValue: (row) => applicationRowStatus(row).code,
+      getSortValue: (row) => applicationRowStatus(row).label.toLowerCase(),
+      filter: {
+        type: 'multi-select',
+        placeholder: 'Statuses',
+        options: statuses.map((s) => ({ value: s.code, label: s.displayName })),
+        matches: (row, value) => {
+          const code = applicationRowStatus(row).code;
+          return parseMultiSelect(value).some((selected) =>
+            selected === 'REJECTED' ? code.toUpperCase().includes('REJECT') : code === selected,
+          );
+        },
+      },
+      render: (app) => {
+        const status = applicationRowStatus(app);
+        return <StatusMark label={status.label} code={status.code} />;
+      },
+    },
+    {
+      key: 'stage',
+      label: 'Stage',
+      headerClassName: 'min-w-[120px]',
+      getFilterValue: (row) => applicationStageLabel(row),
+      getSortValue: (row) => applicationStageLabel(row).toLowerCase(),
+      filter: {
+        type: 'multi-select',
+        placeholder: 'Stages',
+        options: [...APPLICATION_JOURNEY_STAGE_FILTER_OPTIONS],
+      },
+      render: (app) => <StageCell app={app} />,
+    },
+    {
+      key: 'loan',
+      label: 'Amount',
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.selectedLoanAmount ?? '',
+      getSortValue: (row) => {
+        const n = Number(row.selectedLoanAmount);
+        return Number.isFinite(n) ? n : null;
+      },
+      filter: { type: 'number-range', placeholder: 'Amount range', min: 0 },
+      cellClassName: 'text-right font-semibold tabular-nums text-brand-navy whitespace-nowrap',
+      render: (app) => formatINR(app.selectedLoanAmount),
+    },
+    {
+      key: 'cibil',
+      label: 'CIBIL',
+      headerClassName: 'whitespace-nowrap text-right',
+      getFilterValue: (row) => row.cibilScore,
+      getSortValue: (row) => row.cibilScore,
+      filter: CIBIL_SCORE_RANGE_FILTER,
+      cellClassName: 'text-right',
+      render: (app) => <CibilScore score={app.cibilScore} />,
     },
     {
       key: 'email',
@@ -452,15 +540,6 @@ export function ApplicationsPanel() {
       render: (app) => (
         <span className="block max-w-[180px] truncate" title={app.email ?? undefined}>{app.email ?? '—'}</span>
       ),
-    },
-    {
-      key: 'cibil',
-      label: 'CIBIL score',
-      headerClassName: 'whitespace-nowrap',
-      getFilterValue: (row) => row.cibilScore,
-      getSortValue: (row) => row.cibilScore,
-      filter: CIBIL_SCORE_RANGE_FILTER,
-      render: (app) => <CibilBadge score={app.cibilScore} />,
     },
     {
       key: 'grade',
@@ -487,54 +566,6 @@ export function ApplicationsPanel() {
         matches: (row, value) => row.customerType === value,
       },
       render: (row) => <CustomerTypeBadge label={row.customerTypeLabel} />,
-    },
-    {
-      key: 'loan',
-      label: 'Loan amount',
-      headerClassName: 'whitespace-nowrap',
-      getFilterValue: (row) => row.selectedLoanAmount ?? '',
-      getSortValue: (row) => {
-        const n = Number(row.selectedLoanAmount);
-        return Number.isFinite(n) ? n : null;
-      },
-      filter: { type: 'number-range', placeholder: 'Amount range', min: 0 },
-      cellClassName: 'font-extrabold text-brand-navy whitespace-nowrap',
-      render: (app) => formatINR(app.selectedLoanAmount),
-    },
-    {
-      key: 'stage',
-      label: 'Stage',
-      headerClassName: 'min-w-[120px]',
-      getFilterValue: (row) => applicationStageLabel(row),
-      getSortValue: (row) => applicationStageLabel(row).toLowerCase(),
-      filter: {
-        type: 'multi-select',
-        placeholder: 'Stages',
-        options: [...APPLICATION_JOURNEY_STAGE_FILTER_OPTIONS],
-      },
-      render: (app) => <StageCell app={app} />,
-    },
-    {
-      key: 'status',
-      label: 'Status',
-      headerClassName: 'whitespace-nowrap',
-      getFilterValue: (row) => applicationRowStatus(row).code,
-      getSortValue: (row) => applicationRowStatus(row).label.toLowerCase(),
-      filter: {
-        type: 'multi-select',
-        placeholder: 'Statuses',
-        options: statuses.map((s) => ({ value: s.code, label: s.displayName })),
-        matches: (row, value) => {
-          const code = applicationRowStatus(row).code;
-          return parseMultiSelect(value).some((selected) =>
-            selected === 'REJECTED' ? code.toUpperCase().includes('REJECT') : code === selected,
-          );
-        },
-      },
-      render: (app) => {
-        const status = applicationRowStatus(app);
-        return <StatusPill label={status.label} code={status.code} />;
-      },
     },
     {
       key: 'reason',
@@ -588,20 +619,34 @@ export function ApplicationsPanel() {
     ? allColumns
     : allColumns.filter((column) => column.key !== 'actions');
 
-  const withLoan = applications.filter((a) => a.selectedLoanAmount != null).length;
-  const totalDisbursed = applications.reduce((sum, a) => sum + (Number(a.selectedLoanAmount) || 0), 0);
-  const highCibil = applications.filter((a) => (a.cibilScore ?? 0) >= 700).length;
-
   return (
-    <div className="flex flex-col gap-4">
-      {!loading && !fetchError && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <StatCard label="Total Applications" value={applications.length} color="#6366f1" />
-          <StatCard label="With Loan Amount" value={withLoan} color="#1496f3" sub={`of ${applications.length}`} />
-          <StatCard label="Portfolio Value" value={shortINR(String(totalDisbursed))} color="#10b981" sub="selected amount" />
-          <StatCard label="CIBIL ≥ 700" value={highCibil} color="#f59e0b" sub="high quality" />
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-4">
+      {queueReady ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {APPLICATION_PILES.map((item) => {
+            const active = pile === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setPile((current) => (current === item.id ? null : item.id));
+                  setPage(1);
+                }}
+                className={`inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border px-3 text-[0.78rem] font-semibold ${
+                  active
+                    ? 'border-[rgba(20,150,243,0.45)] bg-[rgba(20,150,243,0.12)] text-brand-blue'
+                    : 'border-[var(--los-input-border)] bg-transparent text-brand-text hover:bg-[rgba(20,150,243,0.06)]'
+                }`}
+              >
+                {item.label}
+                <span className={active ? 'tabular-nums text-brand-blue' : 'tabular-nums text-brand-muted'}>{piles[item.id]}</span>
+              </button>
+            );
+          })}
         </div>
-      )}
+      ) : null}
 
       {bulkSummary ? (
         <div className="flex items-start gap-3 rounded-[12px] border border-[rgba(20,150,243,0.22)] bg-[rgba(20,150,243,0.06)] px-4 py-3 text-[0.82rem] text-brand-text">
@@ -641,33 +686,76 @@ export function ApplicationsPanel() {
         items={applications}
         columns={columns}
         getRowKey={(app) => app.uuid}
-        selectedKeys={canManageDisbursals ? selectedUuids : undefined}
-        onSelectedKeysChange={canManageDisbursals ? setSelectedUuids : undefined}
+        getRowHref={(app) => `/applications/${app.uuid}`}
+        selectedKeys={canManageDisbursals ? selectedKeys : undefined}
+        onSelectedKeysChange={
+          canManageDisbursals
+            ? (keys) => {
+                setSelectedRows((prev) => {
+                  const next = new Map<string, LosApplication>();
+                  for (const key of keys) {
+                    const id = String(key);
+                    const fromPage = applications.find((row) => row.uuid === id);
+                    if (fromPage) next.set(id, fromPage);
+                    else {
+                      const kept = prev.get(id);
+                      if (kept) next.set(id, kept);
+                    }
+                  }
+                  return next;
+                });
+              }
+            : undefined
+        }
         entityLabel="applications"
         variant="queue"
         tableId="applications"
+        defaultHiddenKeys={APPLICATION_QUEUE_HIDDEN}
+        extraFiltersActive={pile != null}
+        onClearFilters={() => {
+          setPile(null);
+          setPage(1);
+        }}
         loading={loading}
         error={fetchError}
         onRetry={() => void loadApplications()}
         emptyMessage="No applications available right now."
         noResultsMessage="No applications match your filters or sort."
-        minWidth="1600px"
-        pageSize={LOS_LISTING_PAGE_SIZE}
+        minWidth="1080px"
         pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
+        remote={{
+          page,
+          pageSize,
+          total,
+          sort,
+          filters,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          onSortChange: (next) => {
+            setSort(next);
+            setPage(1);
+          },
+          onFiltersChange: (next) => {
+            setFilters(next);
+            setPage(1);
+          },
+        }}
         renderRowClassName={(app) =>
           isApplicationRowRejected(app)
             ? 'border-l-[3px] border-l-[#ef4444] bg-[rgba(254,242,242,0.55)] hover:bg-[rgba(254,226,226,0.65)]'
             : undefined
         }
-        onFilteredItemsChange={onFilteredItemsChange}
         toolbarActions={
           <div className="flex items-center gap-2">
-            {canManageDisbursals && selectedUuids.size > 0 ? (
+            {canManageDisbursals && selectedRows.size > 0 ? (
               <span className="whitespace-nowrap text-[0.78rem] font-semibold text-brand-muted">
-                {selectedUuids.size} selected
+                {selectedRows.size} selected
                 <button
                   type="button"
-                  onClick={() => setSelectedUuids(new Set())}
+                  onClick={() => setSelectedRows(new Map())}
                   disabled={bulkProgress != null}
                   className="ml-1.5 cursor-pointer border-0 bg-transparent p-0 text-[0.78rem] font-bold text-brand-blue hover:underline disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -713,10 +801,10 @@ export function ApplicationsPanel() {
               </>
             ) : null}
             <DownloadDumpButton
-              filtersActive={filtersActive}
-              loading={loading}
-              resultCount={filteredCount}
-              onDownload={(token) => downloadApplicationsExport(token, activeColumnFilters)}
+              filtersActive={hasActiveColumnFilters(debouncedFilters)}
+              loading={loading || filters !== debouncedFilters}
+              resultCount={total}
+              onDownload={(token) => downloadApplicationsExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}
               className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(23,44,113,0.14)] bg-transparent px-3 text-[0.8rem] font-bold text-brand-text transition-colors hover:bg-[rgba(20,150,243,0.06)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"

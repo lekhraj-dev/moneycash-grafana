@@ -1,4 +1,4 @@
-import { cachedAuthorizedLosGet, downloadAuthenticatedWorkbook } from './_shared';
+import { authorizedLosRequest, cachedAuthorizedLosGet, downloadAuthenticatedWorkbook } from './_shared';
 
 export type LosLeadReportListItem = {
   uuid: string;
@@ -71,10 +71,44 @@ export type LosLeadReportListItem = {
 
 export type LosLeadReportDetails = LosLeadReportListItem;
 
-export async function getLeadReports(token: string): Promise<LosLeadReportListItem[]> {
-  return cachedAuthorizedLosGet<LosLeadReportListItem[]>(
+export type LosLeadReportListResult = {
+  items: LosLeadReportListItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  /** Unfiltered book totals for the summary cards. */
+  summary: {
+    total: number;
+    withApplication: number;
+    disbursed: number;
+    overdue: number;
+    paid: number;
+  };
+};
+
+export type LeadReportListQuery = {
+  page?: number;
+  pageSize?: number;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  [filter: string]: string | number | undefined;
+};
+
+export async function getLeadReports(
+  token: string,
+  query: LeadReportListQuery = {},
+): Promise<LosLeadReportListResult> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value == null || value === '') continue;
+    params.set(key, String(value));
+  }
+  const qs = params.toString();
+  return authorizedLosRequest<LosLeadReportListResult>(
     token,
-    '/lead-reports',
+    `/lead-reports${qs ? `?${qs}` : ''}`,
+    { method: 'GET', cache: 'no-store' },
     'Failed to load lead reports',
   );
 }

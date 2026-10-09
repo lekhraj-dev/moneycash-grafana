@@ -465,11 +465,14 @@ export function CrmShell({
   title,
   subtitle,
   showPageHead = true,
+  fillViewport = false,
   children,
 }: {
   title?: string;
   subtitle?: string;
   showPageHead?: boolean;
+  /** Lock the page to the screen so a queue table can keep its header fixed and scroll its rows. */
+  fillViewport?: boolean;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -866,7 +869,7 @@ export function CrmShell({
       </aside>
 
       {/* ── Main content ─────────────────────────────────────────────────────── */}
-      <div className={cx('flex-1 min-w-0 flex flex-col', isMobileLayout ? 'p-3' : isHidden ? 'p-3' : 'p-[10px_14px_16px_0]')}>
+      <div className={cx('flex-1 min-w-0 flex flex-col', fillViewport && 'h-dvh max-h-dvh overflow-hidden', isMobileLayout ? 'p-3' : isHidden ? 'p-3' : 'p-[10px_14px_16px_0]')}>
 
         <header className={cx('sticky z-20 grid gap-2', isMobileLayout ? 'top-3' : 'top-0')}>
           {/* Top bar */}
@@ -1042,7 +1045,7 @@ export function CrmShell({
           )}
         </header>
 
-        <main className="pt-3">{blockConfigContent ? null : children}</main>
+        <main className={cx('min-w-0 w-full pt-3', fillViewport && 'flex min-h-0 flex-1 flex-col overflow-hidden')}>{blockConfigContent ? null : children}</main>
       </div>
 
       {showPasswordModal && (

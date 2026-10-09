@@ -21,6 +21,9 @@ export type LosCibilHitsPayload = {
   hits: LosCibilHitLog[];
 };
 
+/** Vendor chosen from the application RECHECK menu. */
+export type LosCibilRecheckVendor = 'tenacio' | 'cibil07';
+
 export type LosCheckCibilOutcome =
   | 'fetched_and_passed'
   | 'post_bre_failed'
@@ -69,11 +72,19 @@ export async function getApplicationCibilHits(
   );
 }
 
-export async function checkLeadCibilScore(token: string, leadUuid: string): Promise<LosCheckCibilResult> {
+export async function checkLeadCibilScore(
+  token: string,
+  leadUuid: string,
+  vendor: LosCibilRecheckVendor,
+): Promise<LosCheckCibilResult> {
   return authorizedLosRequest<LosCheckCibilResult>(
     token,
     `/leads/${encodeURIComponent(leadUuid)}/check-cibil`,
-    { method: 'POST' },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vendor }),
+    },
     'Failed to check CIBIL score.',
     CHECK_CIBIL_TIMEOUT_MS,
   );
@@ -107,11 +118,16 @@ export async function fetchCibilHitPdf(
 export async function checkApplicationCibilScore(
   token: string,
   applicationUuid: string,
+  vendor: LosCibilRecheckVendor,
 ): Promise<LosCheckCibilResult> {
   return authorizedLosRequest<LosCheckCibilResult>(
     token,
     `/applications/${encodeURIComponent(applicationUuid)}/check-cibil`,
-    { method: 'POST' },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vendor }),
+    },
     'Failed to check CIBIL score.',
     CHECK_CIBIL_TIMEOUT_MS,
   );

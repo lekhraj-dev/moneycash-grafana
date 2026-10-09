@@ -4,6 +4,7 @@ import { QueueDataTable } from '@/components/ui/data-table-queue';
 import { DatetimeRangeFilter } from '@/components/ui/datetime-range-filter';
 import { MultiSelectFilter } from '@/components/ui/multi-select-filter';
 import { NumberRangeFilter } from '@/components/ui/number-range-filter';
+import { SuggestFilter } from '@/components/ui/suggest-filter';
 import { formatDatetimeRangeLabel, matchesDateRange, matchesDatetimeRange, parseDatetimeRange } from '@/lib/datetime-range';
 import { formatMultiSelectLabel, matchesMultiSelect, parseMultiSelect } from '@/lib/multi-select';
 import { formatNumberRangeLabel, matchesNumberRange, parseNumberRange, type NumberRangePreset } from '@/lib/number-range';
@@ -25,7 +26,8 @@ export type DataTableFilterType =
   | 'date-range'
   | 'datetime-range'
   | 'number'
-  | 'number-range';
+  | 'number-range'
+  | 'suggest';
 
 export type DataTableColumnFilterConfig<T> = {
   type: DataTableFilterType;
@@ -105,12 +107,23 @@ export type DataTableProps<T, K extends string = string> = {
   selectedKeys?: ReadonlySet<DataTableRowKey>;
   onSelectedKeysChange?: (keys: Set<DataTableRowKey>) => void;
   /**
-   * `queue` is the listing layout: labels in the header, filters in a toolbar, column show/hide, and density.
+   * `queue` is the listing layout: labels in the header, filters in a toolbar, and column show/hide.
    * Masters stay on the default layout.
    */
   variant?: 'default' | 'queue';
-  /** Persists column visibility and density for a queue table. Required when `variant` is `queue`. */
+  /** Persists column visibility for a queue table. Required when `variant` is `queue`. */
   tableId?: string;
+  /**
+   * Columns hidden until the user turns them on. Applied when this table has no saved
+   * layout yet. A later Columns change is what gets remembered.
+   */
+  defaultHiddenKeys?: readonly string[];
+  /** Makes the row open this path. Clicks on links, buttons, and inputs stay on those controls. */
+  getRowHref?: (item: T) => string;
+  /** When true, Clear filters stays enabled even if no column filter is set. */
+  extraFiltersActive?: boolean;
+  /** Runs with Clear filters, after column filters are cleared. */
+  onClearFilters?: () => void;
 };
 
 export type DataTableRowKey = string | number;
@@ -282,6 +295,18 @@ export function DataTableColumnFilter({
   title?: string;
   'aria-label'?: string;
 }) {
+  if (type === 'suggest') {
+    return (
+      <SuggestFilter
+        value={value}
+        onChange={onChange}
+        options={options}
+        placeholder={placeholder ?? 'Search…'}
+        aria-label={ariaLabel ?? placeholder ?? 'Search with suggestions'}
+      />
+    );
+  }
+
   if (type === 'select') {
     return (
       <select
@@ -573,7 +598,9 @@ function getColumnSortValue<T, K extends string>(item: T, column: DataTableColum
 export function queueFilterChipLabel<T, K extends string>(column: DataTableColumn<T, K>, value: string): string {
   const filter = getColumnFilterConfig(column);
   if (!filter) return value;
-  if (filter.type === 'select') return filter.options?.find((option) => option.value === value)?.label ?? value;
+  if (filter.type === 'select' || filter.type === 'suggest') {
+    return filter.options?.find((option) => option.value === value)?.label ?? value;
+  }
   if (filter.type === 'multi-select') return formatMultiSelectLabel(parseMultiSelect(value), filter.options, value);
   if (filter.type === 'datetime-range' || filter.type === 'date-range') {
     const parsed = parseDatetimeRange(value);
@@ -586,29 +613,36 @@ export function queueFilterChipLabel<T, K extends string>(column: DataTableColum
   return value;
 }
 
-function useQueuePrefs(tableId: string | undefined) {
-  const [hiddenKeys, setHiddenKeys] = useState<string[]>([]);
-  const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
+const QUEUE_PREFS_VERSION = 2;
+
+function useQueuePrefs(tableId: string | undefined, defaultHiddenKeys: readonly string[]) {
+  const [hiddenKeys, setHiddenKeys] = useState<string[]>(() => [...defaultHiddenKeys]);
   const skipSave = useRef(true);
+  const defaultsKey = defaultHiddenKeys.join('\n');
 
   useEffect(() => {
     if (!tableId) return;
     skipSave.current = true;
+    const defaults = defaultsKey ? defaultsKey.split('\n') : [];
     try {
       const raw = localStorage.getItem(`los.queueTable.${tableId}`);
       if (!raw) {
-        setHiddenKeys([]);
-        setDensity('comfortable');
+        setHiddenKeys(defaults);
         return;
       }
-      const parsed = JSON.parse(raw) as { hidden?: unknown; density?: unknown };
-      setHiddenKeys(Array.isArray(parsed.hidden) ? parsed.hidden.filter((key): key is string => typeof key === 'string') : []);
-      setDensity(parsed.density === 'compact' ? 'compact' : 'comfortable');
+      const parsed = JSON.parse(raw) as { hidden?: unknown; v?: unknown };
+      const storedHidden = Array.isArray(parsed.hidden)
+        ? parsed.hidden.filter((key): key is string => typeof key === 'string')
+        : [];
+      if (defaults.length > 0 && parsed.v !== QUEUE_PREFS_VERSION) {
+        setHiddenKeys(defaults);
+        return;
+      }
+      setHiddenKeys(storedHidden);
     } catch {
-      setHiddenKeys([]);
-      setDensity('comfortable');
+      setHiddenKeys(defaults);
     }
-  }, [tableId]);
+  }, [tableId, defaultsKey]);
 
   useEffect(() => {
     if (!tableId) return;
@@ -616,10 +650,13 @@ function useQueuePrefs(tableId: string | undefined) {
       skipSave.current = false;
       return;
     }
-    localStorage.setItem(`los.queueTable.${tableId}`, JSON.stringify({ hidden: hiddenKeys, density }));
-  }, [tableId, hiddenKeys, density]);
+    localStorage.setItem(
+      `los.queueTable.${tableId}`,
+      JSON.stringify({ hidden: hiddenKeys, v: QUEUE_PREFS_VERSION }),
+    );
+  }, [tableId, hiddenKeys]);
 
-  return { hiddenKeys, setHiddenKeys, density, setDensity };
+  return { hiddenKeys, setHiddenKeys };
 }
 
 export function filterAndSortItems<T, K extends string>(
@@ -673,11 +710,18 @@ export function DataTable<T, K extends string = string>({
   onSelectedKeysChange,
   variant = 'default',
   tableId,
+  defaultHiddenKeys = [],
+  getRowHref,
+  extraFiltersActive = false,
+  onClearFilters,
 }: DataTableProps<T, K>) {
   const isQueue = variant === 'queue';
   const defaultPageSize = pageSizeProp ?? pageSizeOptions?.[0] ?? LOS_TABLE_PAGE_SIZE;
   const [pageSize, setPageSize] = useState(defaultPageSize);
-  const { hiddenKeys, setHiddenKeys, density, setDensity } = useQueuePrefs(isQueue ? tableId : undefined);
+  const { hiddenKeys, setHiddenKeys } = useQueuePrefs(
+    isQueue ? tableId : undefined,
+    defaultHiddenKeys,
+  );
   const {
     columnFilters,
     sort,
@@ -760,7 +804,7 @@ export function DataTable<T, K extends string = string>({
     }
     const prev = remote.sort;
     const next: SortState<K> =
-      !prev || prev.key !== key ? { key, dir: 'asc' } : { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      !prev || prev.key !== key ? { key, dir: 'asc' } : prev.dir === 'asc' ? { key, dir: 'desc' } : null;
     remote.onSortChange(next);
   };
 
@@ -774,11 +818,9 @@ export function DataTable<T, K extends string = string>({
   };
 
   const clearQueueFilters = () => {
-    if (!remote) {
-      clearFiltersOnly();
-      return;
-    }
-    remote.onFiltersChange({});
+    if (!remote) clearFiltersOnly();
+    else remote.onFiltersChange({});
+    onClearFilters?.();
   };
   const anyFilterable = columns.some((column) => getColumnFilterConfig(column) != null);
 
@@ -816,8 +858,6 @@ export function DataTable<T, K extends string = string>({
         onToggleColumn={(key) => {
           setHiddenKeys((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]));
         }}
-        density={density}
-        onDensityChange={setDensity}
         getRowKey={getRowKey}
         entityLabel={entityLabel}
         loading={loading}
@@ -834,7 +874,8 @@ export function DataTable<T, K extends string = string>({
         bordered={bordered}
         activeFilters={activeFilters}
         activeSort={activeSort}
-        hasFilters={columnFiltersActive}
+        hasFilters={columnFiltersActive || extraFiltersActive}
+        getRowHref={getRowHref}
         setFilterValue={setFilterValue}
         changeSort={changeSort}
         clearFilters={clearQueueFilters}

@@ -10,9 +10,8 @@ import {
   type SortState,
 } from '@/components/ui/data-table';
 import { cx } from '@/lib/cx';
+import { useRouter } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-
-type Density = 'comfortable' | 'compact';
 
 export type QueueDataTableProps<T, K extends string> = {
   items: T[];
@@ -20,8 +19,6 @@ export type QueueDataTableProps<T, K extends string> = {
   allColumns: ReadonlyArray<DataTableColumn<T, K>>;
   hiddenKeys: string[];
   onToggleColumn: (key: string) => void;
-  density: Density;
-  onDensityChange: (density: Density) => void;
   getRowKey: (item: T, index: number) => string | number;
   entityLabel: string;
   loading: boolean;
@@ -34,6 +31,7 @@ export type QueueDataTableProps<T, K extends string> = {
   minWidth?: string;
   tableClassName?: string;
   renderRowClassName?: (item: T, index: number) => string | undefined;
+  getRowHref?: (item: T) => string;
   className?: string;
   bordered: boolean;
   activeFilters: ColumnFilters;
@@ -67,14 +65,43 @@ export type QueueDataTableProps<T, K extends string> = {
 const GHOST_BUTTON =
   'h-8 cursor-pointer whitespace-nowrap rounded-lg border border-[var(--los-input-border)] bg-transparent px-2.5 text-[0.78rem] font-semibold text-brand-text hover:bg-[rgba(20,150,243,0.06)]';
 
+function SortMark({ active, dir }: { active: boolean; dir?: 'asc' | 'desc' }) {
+  if (!active) return null;
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {dir === 'asc' ? <polyline points="6 14 12 8 18 14" /> : <polyline points="6 10 12 16 18 10" />}
+    </svg>
+  );
+}
+
+function TableSizeIcon({ maximized }: { maximized: boolean }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {maximized ? (
+        <>
+          <polyline points="4 14 10 14 10 20" />
+          <polyline points="20 10 14 10 14 4" />
+          <line x1="14" y1="10" x2="21" y2="3" />
+          <line x1="3" y1="21" x2="10" y2="14" />
+        </>
+      ) : (
+        <>
+          <polyline points="15 3 21 3 21 9" />
+          <polyline points="9 21 3 21 3 15" />
+          <line x1="21" y1="3" x2="14" y2="10" />
+          <line x1="3" y1="21" x2="10" y2="14" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export function QueueDataTable<T, K extends string>({
   items,
   columns,
   allColumns,
   hiddenKeys,
   onToggleColumn,
-  density,
-  onDensityChange,
   getRowKey,
   entityLabel,
   loading,
@@ -87,6 +114,7 @@ export function QueueDataTable<T, K extends string>({
   minWidth,
   tableClassName,
   renderRowClassName,
+  getRowHref,
   className,
   bordered,
   activeFilters,
@@ -105,12 +133,13 @@ export function QueueDataTable<T, K extends string>({
   showPagination,
   pagination,
 }: QueueDataTableProps<T, K>) {
+  const router = useRouter();
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const columnsRef = useRef<HTMLDivElement>(null);
   const headRefs = useRef<Record<string, HTMLTableCellElement | null>>({});
   const [pinLeft, setPinLeft] = useState<Record<string, number>>({});
-  const compact = density === 'compact';
-  const padY = compact ? 'py-1.5' : 'py-2.5';
+  const padY = 'py-2.5';
 
   const pinnedKeys = [
     ...(selectable ? ['_select'] : []),
@@ -132,7 +161,21 @@ export function QueueDataTable<T, K extends string>({
       const same = keys.length === Object.keys(prev).length && keys.every((key) => prev[key] === next[key]);
       return same ? prev : next;
     });
-  }, [pinKeySig, compact, items.length, selectable]);
+  }, [pinKeySig, items.length, selectable, maximized]);
+
+  useEffect(() => {
+    if (!maximized) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !columnsOpen) setMaximized(false);
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [maximized, columnsOpen]);
 
   useEffect(() => {
     if (!columnsOpen) return;
@@ -157,15 +200,22 @@ export function QueueDataTable<T, K extends string>({
   const pinStyle = (key: string) =>
     pinLeft[key] == null ? undefined : { position: 'sticky' as const, left: pinLeft[key], zIndex: 2 };
 
+  const headerPinStyle = (key: string) =>
+    pinLeft[key] == null
+      ? { position: 'sticky' as const, top: 0, zIndex: 3 }
+      : { position: 'sticky' as const, top: 0, left: pinLeft[key], zIndex: 4 };
+
   return (
     <div
       className={cx(
+        'flex min-h-0 w-full max-w-full flex-1 flex-col',
         bordered && 'rounded-xl border border-[var(--los-panel-border)] bg-[var(--los-input-bg)]',
+        maximized && 'fixed inset-0 z-[80] h-dvh max-h-dvh rounded-none',
         className,
       )}
     >
       {showToolbar ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-[rgba(23,44,113,0.08)] px-3 py-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[rgba(23,44,113,0.08)] px-3 py-2.5">
           {activeChips.map((column) => (
             <span
               key={column.key}
@@ -219,28 +269,16 @@ export function QueueDataTable<T, K extends string>({
               </div>
             ) : null}
           </div>
-          <div className="flex items-center rounded-lg border border-[var(--los-input-border)] p-0.5">
-            <button
-              type="button"
-              onClick={() => onDensityChange('comfortable')}
-              className={cx(
-                'h-7 cursor-pointer rounded-md px-2 text-[0.74rem] font-semibold',
-                density === 'comfortable' ? 'bg-[rgba(20,150,243,0.12)] text-brand-blue' : 'bg-transparent text-brand-muted',
-              )}
-            >
-              Comfortable
-            </button>
-            <button
-              type="button"
-              onClick={() => onDensityChange('compact')}
-              className={cx(
-                'h-7 cursor-pointer rounded-md px-2 text-[0.74rem] font-semibold',
-                density === 'compact' ? 'bg-[rgba(20,150,243,0.12)] text-brand-blue' : 'bg-transparent text-brand-muted',
-              )}
-            >
-              Compact
-            </button>
-          </div>
+          <button
+            type="button"
+            className={cx(GHOST_BUTTON, 'grid w-8 place-items-center px-0', maximized && 'border-[rgba(20,150,243,0.4)] text-brand-blue')}
+            aria-pressed={maximized}
+            aria-label={maximized ? 'Restore table' : 'Maximize table'}
+            title={maximized ? 'Restore' : 'Maximize'}
+            onClick={() => setMaximized((open) => !open)}
+          >
+            <TableSizeIcon maximized={maximized} />
+          </button>
           {toolbarActions}
         </div>
       ) : null}
@@ -259,8 +297,11 @@ export function QueueDataTable<T, K extends string>({
         </div>
       ) : (
         <>
-          <div className="overflow-x-auto">
-            <table className={cx('w-full border-collapse text-left text-[0.84rem]', tableClassName)} style={{ minWidth }}>
+          <div className="min-h-0 w-full min-w-0 max-w-full flex-1 overflow-auto">
+            <table
+              className={cx('border-separate border-spacing-0 text-left text-[0.84rem] tabular-nums', tableClassName)}
+              style={{ width: minWidth, minWidth }}
+            >
               <thead>
                 <tr className="border-b border-[rgba(23,44,113,0.08)] bg-[var(--los-input-bg)] text-left">
                   {selectable ? (
@@ -268,11 +309,8 @@ export function QueueDataTable<T, K extends string>({
                       ref={(node) => {
                         headRefs.current._select = node;
                       }}
-                      style={pinStyle('_select')}
-                      className={cx(
-                        'w-9 bg-[var(--los-input-bg)] px-3 py-2 align-middle',
-                        pinLeft._select != null && 'sticky z-[2]',
-                      )}
+                      style={headerPinStyle('_select')}
+                      className="sticky top-0 z-[4] w-9 bg-[var(--los-table-header)] px-3 py-1.5 align-middle shadow-[inset_0_-1px_0_rgba(23,44,113,0.1)]"
                     >
                       <SelectionBox
                         checked={allPageSelected}
@@ -293,12 +331,14 @@ export function QueueDataTable<T, K extends string>({
                         ref={(node) => {
                           headRefs.current[column.key] = node;
                         }}
-                        style={column.pinned ? pinStyle(column.key) : undefined}
+                        style={column.pinned ? headerPinStyle(column.key) : { position: 'sticky', top: 0, zIndex: 3 }}
                         className={cx(
-                          'whitespace-nowrap bg-[var(--los-input-bg)] px-3 py-2 align-top',
-                          column.pinned && pinLeft[column.key] != null && 'sticky z-[2]',
+                          'sticky top-0 z-[3] whitespace-nowrap bg-[var(--los-table-header)] px-3 py-1.5 align-top',
+                          column.pinned && 'z-[4]',
+                          column.key === lastPinned
+                            ? 'border-r border-[rgba(23,44,113,0.12)] shadow-[inset_0_-1px_0_rgba(23,44,113,0.1),4px_0_8px_-4px_rgba(18,36,79,0.28)]'
+                            : 'shadow-[inset_0_-1px_0_rgba(23,44,113,0.1)]',
                           column.headerClassName,
-                          column.key === lastPinned && 'border-r border-[rgba(23,44,113,0.08)]',
                         )}
                       >
                         <div className="flex min-w-[88px] flex-col">
@@ -307,13 +347,13 @@ export function QueueDataTable<T, K extends string>({
                               type="button"
                               onClick={() => changeSort(column.key)}
                               className={cx(
-                                'cursor-pointer border-0 bg-transparent p-0 text-left text-[0.68rem] font-semibold uppercase tracking-[0.05em]',
+                                'inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-left text-[0.68rem] font-semibold uppercase tracking-[0.04em]',
                                 sortActive ? 'text-brand-blue' : 'text-brand-muted hover:text-brand-text',
                               )}
                               title={`Sort by ${column.label}`}
                             >
                               {column.label}
-                              {sortActive ? (activeSort?.dir === 'asc' ? ' ↑' : ' ↓') : ''}
+                              <SortMark active={sortActive} dir={activeSort?.dir} />
                             </button>
                           ) : (
                             <span className="text-[0.68rem] font-semibold uppercase tracking-[0.05em] text-brand-muted">
@@ -372,33 +412,58 @@ export function QueueDataTable<T, K extends string>({
                     const rowKey = getRowKey(item, index);
                     const selected = isRowSelected(rowKey);
                     const customClass = renderRowClassName?.(item, index);
-                    const pinCellClass = customClass
-                      ? 'bg-inherit'
-                      : selected
-                        ? 'bg-[rgba(20,150,243,0.1)]'
-                        : 'bg-[var(--los-input-bg)] group-hover:bg-[rgba(20,150,243,0.05)]';
+                    const striped = index % 2 === 1;
+                    const rowBg = selected
+                      ? 'bg-[rgba(20,150,243,0.12)]'
+                      : striped
+                        ? 'bg-[var(--los-row-stripe)] group-hover:bg-[var(--los-row-hover)]'
+                        : 'bg-[var(--los-input-bg)] group-hover:bg-[var(--los-row-hover)]';
+                    const pinCellClass = customClass ? 'bg-inherit' : rowBg;
+                    const pinTint = selected
+                      ? 'rgba(20,150,243,0.12)'
+                      : striped
+                        ? 'var(--los-row-stripe)'
+                        : 'transparent';
+                    const pinnedFill =
+                      'bg-[var(--los-pin-bg)] group-hover:[background-image:linear-gradient(var(--los-row-hover),var(--los-row-hover))]';
+                    const href = getRowHref?.(item);
                     return (
                       <tr
                         key={rowKey}
                         className={cx(
                           'group',
+                          href && 'cursor-pointer',
                           customClass ??
-                            (selected
-                              ? 'border-b border-[rgba(23,44,113,0.06)] bg-[rgba(20,150,243,0.1)]'
-                              : 'border-b border-[rgba(23,44,113,0.06)] bg-[var(--los-input-bg)] hover:bg-[rgba(20,150,243,0.05)]'),
+                            cx(
+                              'border-b border-[rgba(23,44,113,0.06)]',
+                              selected ? 'bg-[rgba(20,150,243,0.12)]' : striped ? 'bg-[var(--los-row-stripe)]' : 'bg-[var(--los-input-bg)]',
+                              'hover:bg-[var(--los-row-hover)]',
+                            ),
                         )}
+                        onClick={
+                          href
+                            ? (event) => {
+                                const target = event.target;
+                                if (target instanceof Element && target.closest('a, button, input, select, textarea, label')) return;
+                                router.push(href);
+                              }
+                            : undefined
+                        }
                       >
                         {selectable ? (
                           <td
-                            style={pinStyle('_select')}
                             className={cx(
-                              'w-9 px-3 align-middle',
+                              'w-9 border-b border-[rgba(23,44,113,0.06)] px-3 align-middle',
                               pinLeft._select != null && 'sticky z-[2]',
-                              pinCellClass,
+                              pinnedFill,
                             )}
+                            style={{
+                              ...pinStyle('_select'),
+                              backgroundImage: `linear-gradient(${pinTint}, ${pinTint})`,
+                            }}
                             onClick={(event) => event.stopPropagation()}
                           >
-                            <span className={cx(padY === 'py-1.5' ? 'inline-flex py-1.5' : 'inline-flex py-2.5', showSelection || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100')}>
+                            <span className={cx('inline-flex py-2.5', showSelection || selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100')}>
                               <SelectionBox
                                 checked={selected}
                                 onChange={(checked) => toggleRowSelection(rowKey, checked)}
@@ -410,14 +475,18 @@ export function QueueDataTable<T, K extends string>({
                         {columns.map((column) => (
                           <td
                             key={column.key}
-                            style={column.pinned ? pinStyle(column.key) : undefined}
+                            style={
+                              column.pinned
+                                ? { ...pinStyle(column.key), backgroundImage: `linear-gradient(${pinTint}, ${pinTint})` }
+                                : undefined
+                            }
                             className={cx(
-                              'px-3 align-middle',
+                              'border-b border-[rgba(23,44,113,0.06)] px-3 align-middle',
                               column.pinned && pinLeft[column.key] != null && 'sticky z-[2]',
                               padY,
                               column.cellClassName,
-                              column.key === lastPinned && 'border-r border-[rgba(23,44,113,0.08)]',
-                              pinCellClass,
+                              column.key === lastPinned && 'border-r border-[rgba(23,44,113,0.12)] shadow-[4px_0_8px_-4px_rgba(18,36,79,0.28)]',
+                              column.pinned ? pinnedFill : pinCellClass,
                             )}
                           >
                             {column.render(item, index)}
@@ -431,7 +500,7 @@ export function QueueDataTable<T, K extends string>({
             </table>
           </div>
           {showPagination ? (
-            <div>
+            <div className="shrink-0">
               <DataTablePagination
                 page={pagination.page}
                 total={pagination.total}

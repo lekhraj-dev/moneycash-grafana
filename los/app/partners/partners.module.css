@@ -40,7 +40,7 @@
   display: block;
   margin-top: 10px;
   font-size: 2rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: -0.04em;
 }
 
@@ -61,8 +61,8 @@
   background: rgba(20, 150, 243, 0.08);
   color: var(--brand-blue-deep);
   font-size: 0.76rem;
-  font-weight: 800;
-  letter-spacing: 0.16em;
+  font-weight: 650;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
@@ -121,7 +121,7 @@
   background: rgba(255, 197, 25, 0.16);
   color: var(--brand-blue-deep);
   font-size: 0.8rem;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .metaRow {
@@ -139,7 +139,7 @@
   background: rgba(20, 150, 243, 0.08);
   color: var(--brand-blue-deep);
   font-size: 0.82rem;
-  font-weight: 700;
+  font-weight: 620;
 }
 
 @media (max-width: 1120px) {

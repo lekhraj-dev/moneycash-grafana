@@ -21,7 +21,6 @@ import { highestDpdDaysFromBureauPayload } from '../../../common/cibil/cibil-bur
 import {
   backfilledHighestDpdByUuid,
   startHighestDpdBackfill,
-  storeHighestDpd,
 } from '../../../common/cibil/highest-dpd';
 import type { ExportBureauReportsQueryDto, ListBureauReportsQueryDto } from '../los-data.controller';
 
@@ -45,7 +44,7 @@ function compareNullableText(left: string | null, right: string | null, dir: 'as
   return left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' }) * sign;
 }
 
-const EXPORT_BATCH_SIZE = 25;
+const EXPORT_BATCH_SIZE = 50;
 
 const bureauReportListSelect = {
   id: true,
@@ -113,13 +112,7 @@ export class LosBureauReportService implements OnModuleInit {
 
     const reports = RELATION_SORT_KEYS.has(sortBy)
       ? await this.pageByRelationSort(where, sortBy, sortDir, skip, pageSize)
-      : await this.prisma.read.bureauReport.findMany({
-          where,
-          orderBy: this.columnOrderBy(sortBy, sortDir),
-          skip,
-          take: pageSize,
-          select: bureauReportListSelect,
-        });
+      : await this.pageByColumnSort(where, sortBy, sortDir, skip, pageSize);
 
     return {
       items: reports.map((row) => this.toListItem(row, filled)),
@@ -140,6 +133,37 @@ export class LosBureauReportService implements OnModuleInit {
       this.prisma.read.bureauReport.count({ where: { dummyFetched: true } }),
     ]);
     return { total, fetchedToday, dummy };
+  }
+
+  /**
+   * Page the bureau rows first, then load lead and application links for that page only.
+   * Joining those relations before `LIMIT` makes the list scan the whole book.
+   */
+  private async pageByColumnSort(
+    where: Prisma.BureauReportWhereInput,
+    sortBy: string,
+    sortDir: 'asc' | 'desc',
+    skip: number,
+    take: number,
+  ) {
+    const idRows = await this.prisma.read.bureauReport.findMany({
+      where,
+      orderBy: this.columnOrderBy(sortBy, sortDir),
+      skip,
+      take,
+      select: { id: true },
+    });
+    const pageIds = idRows.map((row) => row.id);
+    if (pageIds.length === 0) return [];
+    const rows = await this.prisma.read.bureauReport.findMany({
+      where: { id: { in: pageIds } },
+      select: bureauReportListSelect,
+    });
+    const byId = new Map(rows.map((row) => [row.id.toString(), row]));
+    return pageIds.flatMap((id) => {
+      const row = byId.get(id.toString());
+      return row ? [row] : [];
+    });
   }
 
   /** Columns stored on `bureau_report` or a to-one relation. These use `skip`/`take` in SQL. */
@@ -325,21 +349,15 @@ export class LosBureauReportService implements OnModuleInit {
       });
 
       const missing = batch.filter((report) => report.highestDpd == null);
-      const stored =
-        missing.length > 0
-          ? await storeHighestDpd(
-              this.prisma.client,
-              missing.map((report) => ({ id: report.id, rawPayload: report.rawPayload })),
-            )
-          : new Map<string, number>();
+      const computed = new Map<string, number>();
+      for (const report of missing) {
+        computed.set(report.id.toString(), highestDpdDaysFromBureauPayload(report.rawPayload));
+      }
 
       for (const report of batch) {
         const lead = report.leadDetails[0]?.lead ?? null;
         const customerTypeLabel = lead?.customerType?.displayName ?? '';
-        const highestDpd =
-          report.highestDpd ??
-          stored.get(report.id.toString()) ??
-          highestDpdDaysFromBureauPayload(report.rawPayload);
+        const highestDpd = report.highestDpd ?? computed.get(report.id.toString()) ?? null;
 
         index += 1;
         let featureCells: SimpleXlsxCell[];

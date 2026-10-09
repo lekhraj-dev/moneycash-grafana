@@ -20,8 +20,8 @@ import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constant
 import { generateLeadNumber } from '../../../common/loan/application-number.util';
 import { isCustomerJourneyComplete } from '../../../common/loan/customer-journey-complete.util';
 import { SmsService } from '../../../common/sms/sms.service';
-import { BureauFetchService } from '../../../common/vendor/bureau-fetch.service';
-import { mapCibilVendorName } from '../../../common/vendor/cibil-vendor.util';
+import { BureauFetchService, type BureauRecheckVendor } from '../../../common/vendor/bureau-fetch.service';
+import { mapCibilVendorName, type CibilVendorKind } from '../../../common/vendor/cibil-vendor.util';
 import { mapCibil07SoftPullToTenacioEnvelope } from '../../../common/vendor/cibil07/cibil07-cibil-to-tenacio.mapper';
 import { mapSurepassCibilToTenacioEnvelope } from '../../../common/vendor/surepass/surepass-cibil-to-tenacio.mapper';
 import { unwrapVendorApiLogPayload } from '../../../common/vendor/vendor-api-log-payload.util';
@@ -193,7 +193,7 @@ export class LosCheckCibilService {
     private readonly sms: SmsService,
   ) {}
 
-  async checkForLead(leadUuid: string): Promise<LosCheckCibilResult> {
+  async checkForLead(leadUuid: string, vendor?: BureauRecheckVendor): Promise<LosCheckCibilResult> {
     const lead = await this.loadLead(leadUuid);
     this.assertLeadCanBeChecked(lead);
 
@@ -211,6 +211,7 @@ export class LosCheckCibilService {
     const out = await this.bureauFetch.fetchBureauFromTenacio(
       { input: { mobileNumber: mobile, name, panNumber: pan, consent: true } },
       lead.id,
+      vendor,
     );
 
     if (!out.configured) {
@@ -235,7 +236,7 @@ export class LosCheckCibilService {
     if (out.isNewToCredit) {
       await this.markBureauFetched(lead.id, BUREAU_FETCHED.FAILED, now, `NTC: ${out.serviceErrorMessage ?? 'no matching credit record'}`);
       if (out.vendorBody != null) {
-        await this.persistSnapshot(lead, out.vendorBody, out.httpStatus, out.dummyPayload);
+        await this.persistSnapshot(lead, out.vendorBody, out.httpStatus, out.dummyPayload, out.vendorKind);
       }
       await this.rejectLeadAndApplication({
         leadId: lead.id,
@@ -263,7 +264,7 @@ export class LosCheckCibilService {
 
     if (bureauSucceeded) {
       await this.markBureauFetched(lead.id, BUREAU_FETCHED.SUCCESS, now, null);
-      await this.persistSnapshot(lead, out.vendorBody, out.httpStatus, out.dummyPayload);
+      await this.persistSnapshot(lead, out.vendorBody, out.httpStatus, out.dummyPayload, out.vendorKind);
       return this.runPostBreAndSettle(lead);
     }
 
@@ -315,8 +316,11 @@ export class LosCheckCibilService {
     });
   }
 
-  async checkForApplication(applicationUuid: string): Promise<LosCheckCibilResult> {
-    return this.checkForLead(await this.resolveLeadUuidForApplication(applicationUuid));
+  async checkForApplication(
+    applicationUuid: string,
+    vendor?: BureauRecheckVendor,
+  ): Promise<LosCheckCibilResult> {
+    return this.checkForLead(await this.resolveLeadUuidForApplication(applicationUuid), vendor);
   }
 
   /**
@@ -871,6 +875,7 @@ export class LosCheckCibilService {
     vendorBody: unknown,
     httpStatus: number | null,
     dummyFetched: boolean,
+    vendorKind: CibilVendorKind | null,
   ): Promise<void> {
     try {
       const parsed = parseTenacioBureauVendorBody(vendorBody);
@@ -881,6 +886,7 @@ export class LosCheckCibilService {
         parsed,
         httpStatus,
         dummyFetched,
+        vendorKind,
       });
       await this.bureauReportPdf.generateAndAttachForReport({
         bureauReportId: created.id,

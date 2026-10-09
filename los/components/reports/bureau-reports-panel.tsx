@@ -351,7 +351,7 @@ export function BureauReportsPanel() {
   const filtersActive = hasActiveColumnFilters(debouncedFilters);
 
   return (
-    <div className="grid gap-3">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
       {summary ? (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <SummaryCard label="Total reports" value={summary.total} />

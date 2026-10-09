@@ -6,6 +6,7 @@ export default function LeadReportPage() {
     <CrmShell
       title="Lead Report"
       subtitle="Every lead with its latest application, loan, and repayment status."
+      fillViewport
     >
       <LeadReportsPanel />
     </CrmShell>

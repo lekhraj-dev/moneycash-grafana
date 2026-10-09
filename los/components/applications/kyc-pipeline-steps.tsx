@@ -67,7 +67,7 @@ export function KycPipelineSteps({
                 alignItems: 'center',
                 justifyContent: 'center',
                 fontSize: compact ? '0.72rem' : '0.76rem',
-                fontWeight: 800,
+                fontWeight: 650,
                 color: colors.summary,
                 background: colors.badge,
                 border: '1px solid rgba(148, 163, 184, 0.25)',
@@ -80,7 +80,7 @@ export function KycPipelineSteps({
               <div
                 style={{
                   fontSize: compact ? '0.68rem' : '0.7rem',
-                  fontWeight: 800,
+                  fontWeight: 650,
                   letterSpacing: '0.08em',
                   textTransform: 'uppercase',
                   color: 'var(--ink-3, #64748b)',

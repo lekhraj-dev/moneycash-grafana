@@ -235,7 +235,7 @@ export function CustomersPanel() {
   const kycVerified = customers.filter((customer) => customer.kycVerifiedAt).length;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-4">
       {!loading && !fetchError ? (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <StatCard label="Total Customers" value={customers.length} color="#1496f3" />

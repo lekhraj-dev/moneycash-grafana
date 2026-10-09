@@ -202,6 +202,7 @@ describe('LosCheckCibilService', () => {
     const reports = overrides?.reports ?? [];
     let bureauFindManyCalled = false;
     let bureauFetchCalled = false;
+    let lastFetchVendor: string | undefined;
     let postBreCalled = false;
     let leadUpdated = false;
     let rejectionSmsSent = false;
@@ -289,8 +290,9 @@ describe('LosCheckCibilService', () => {
     };
 
     const bureauFetch = {
-      fetchBureauFromTenacio: async () => {
+      fetchBureauFromTenacio: async (_body: unknown, _leadId: unknown, vendor?: string) => {
         bureauFetchCalled = true;
+        lastFetchVendor = vendor;
         return (
           overrides?.fetchResult ?? {
             configured: true,
@@ -349,6 +351,9 @@ describe('LosCheckCibilService', () => {
         },
         get bureauFetchCalled() {
           return bureauFetchCalled;
+        },
+        get lastFetchVendor() {
+          return lastFetchVendor;
         },
         get postBreCalled() {
           return postBreCalled;
@@ -523,6 +528,14 @@ describe('LosCheckCibilService', () => {
     const hits = await service.listHitsForLead(leadId, customerId, createdAt);
     assert.equal(hits.hitCount, 2);
     assert.deepEqual(hits.hits.map((h) => h.bureauReportUuid), ['rep-a', 'rep-b']);
+  });
+
+  it('pulls CIBIL from the requested vendor only', async () => {
+    const { service, flags } = buildService();
+    await service.checkForLead('lead-uuid', 'cibil07');
+    assert.equal(flags.bureauFetchCalled, true);
+    assert.equal(flags.lastFetchVendor, 'cibil07');
+    assert.equal(flags.postBreCalled, true);
   });
 
   it('rejects a blacklisted lead before calling the bureau', async () => {

@@ -22,6 +22,7 @@ import { LosAuthGuard } from './auth/los-auth.guard';
 import { LosDenyAgentGuard } from './auth/los-deny-agent.guard';
 import { LosAdminGuard } from './auth/los-admin.guard';
 import type { LosSessionPayload } from './auth/los-session.service';
+import { CheckCibilDto } from './dto/check-cibil.dto';
 import { RejectWorkspaceRecordDto } from './dto/reject-workspace-record.dto';
 import { WaiveLoanChargesDto } from './dto/waive-loan-charges.dto';
 import { ManualDisbursalExportDto } from './dto/manual-disbursal-export.dto';
@@ -72,6 +73,11 @@ export class ExportLoansQueryDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(20)
+  mobile?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(40)
   grade?: string;
 
@@ -105,11 +111,24 @@ export class ExportLoansQueryDto {
   access_token?: string;
 }
 
+/** Paged Loans list. Filter fields match the table column keys and the Excel export. */
+export class ListLoansQueryDto extends ExportLoansQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) pageSize?: number;
+
+  /** Column key from the Loans table. */
+  @IsOptional() @IsString() @MaxLength(40) sortBy?: string;
+
+  @IsOptional() @IsIn(['asc', 'desc']) sortDir?: 'asc' | 'desc';
+}
+
 /** Builds the "(grade A, status Overdue)" part of the export filename from the applied filters. */
 function describeLoansExportFilters(query: ExportLoansQueryDto): string | null {
   return joinExportFilterSummary([
     query.loan ? `loan ${cleanExportFilterValue(query.loan)}` : null,
     query.borrower ? `borrower ${cleanExportFilterValue(query.borrower)}` : null,
+    query.mobile ? `phone ${cleanExportFilterValue(query.mobile, 20)}` : null,
     query.grade ? `grade ${cleanExportFilterValue(query.grade, 40)?.toUpperCase()}` : null,
     query.customerType ? `customer type ${cleanExportFilterValue(query.customerType, 40)}` : null,
     query.repayBy ? `repay by ${cleanExportRangeValue(query.repayBy)}` : null,
@@ -200,6 +219,21 @@ export class ExportApplicationsQueryDto {
   @IsString()
   @MaxLength(500)
   access_token?: string;
+}
+
+/** Paged Applications queue. Filter fields match the table column keys and the Excel export. */
+export class ListApplicationsQueryDto extends ExportApplicationsQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) pageSize?: number;
+
+  /** Column key from the Applications table. */
+  @IsOptional() @IsString() @MaxLength(40) sortBy?: string;
+
+  @IsOptional() @IsIn(['asc', 'desc']) sortDir?: 'asc' | 'desc';
+
+  /** Agent work pile. Omitted returns the full list. */
+  @IsOptional() @IsIn(['needs', 'documents', 'ready']) pile?: 'needs' | 'documents' | 'ready';
 }
 
 /** Builds the export filename's filter summary from the LOS Applications table's applied filters. */
@@ -300,6 +334,18 @@ export class ExportLeadsQueryDto {
   @IsString()
   @MaxLength(500)
   access_token?: string;
+}
+
+/** Paged lead queue. Filter fields match the table column keys and the Excel export. */
+export class ListLeadsQueryDto extends ExportLeadsQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) pageSize?: number;
+
+  /** Column key: `lead-id`, `mobile`, `customer`, `pan-number`, `occupation`, `city`, `cibil`, `customerType`, `pan-verified`, `status`, `reason`, `source`, `created`. */
+  @IsOptional() @IsString() @MaxLength(40) sortBy?: string;
+
+  @IsOptional() @IsIn(['asc', 'desc']) sortDir?: 'asc' | 'desc';
 }
 
 /** Builds the export filename's filter summary from the LOS Leads table's applied filters. */
@@ -450,6 +496,18 @@ export class ExportLeadReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(40) created?: string;
 }
 
+/** Paged Lead Report list. Filter fields match the table column keys and the Excel export. */
+export class ListLeadReportsQueryDto extends ExportLeadReportsQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) pageSize?: number;
+
+  /** Column key from the Lead Report table. */
+  @IsOptional() @IsString() @MaxLength(40) sortBy?: string;
+
+  @IsOptional() @IsIn(['asc', 'desc']) sortDir?: 'asc' | 'desc';
+}
+
 /** Builds the export filename's filter summary from the LOS Lead Report table's applied filters. */
 function describeLeadReportsExportFilters(query: ExportLeadReportsQueryDto): string | null {
   return joinExportFilterSummary(
@@ -562,9 +620,13 @@ export class LosDataController {
 
   @Get('lead-reports')
   @UseGuards(LosDenyAgentGuard)
-  @ApiOperation({ summary: 'List leads with application, loan, and repayment status for LOS Reports' })
-  leadReports() {
-    return this.losLeadReport.listLeadReports();
+  @ApiOperation({
+    summary: 'List leads with application, loan, and repayment status for LOS Reports',
+    description:
+      'One page of rows. Filters and sort run in the database. `total` is the filtered count; `summary` is the unfiltered book.',
+  })
+  leadReports(@Query() query: ListLeadReportsQueryDto) {
+    return this.losLeadReport.listLeadReports(query);
   }
 
   @Get('lead-reports/export')
@@ -633,10 +695,12 @@ export class LosDataController {
 
   @Get('leads/new')
   @ApiOperation({
-    summary: 'List open leads for LOS lead management (excludes CONVERTED leads with an application)',
+    summary: 'List one page of open leads for LOS lead management',
+    description:
+      'Queue rows exclude CONVERTED leads that already have an application. `total` counts rows matching the column filters. `queueTotal`, `createdToday`, `panVerified`, and `highCibil` describe the whole queue. createdToday counts every active lead created today in Asia/Kolkata, including converted leads.',
   })
-  leads() {
-    return this.losLead.listLeads();
+  leads(@Query() query: ListLeadsQueryDto) {
+    return this.losLead.listLeads(query);
   }
 
   @Get('leads/export')
@@ -657,9 +721,13 @@ export class LosDataController {
   }
 
   @Get('applications')
-  @ApiOperation({ summary: 'List applications for LOS application management' })
-  applications() {
-    return this.losApplication.listApplications();
+  @ApiOperation({
+    summary: 'List applications for LOS application management',
+    description:
+      'One page of the queue. Aadhaar JSON is not loaded; name-match and capture flags are read with JSON_EXTRACT. `piles` counts the three agent piles after the column filters.',
+  })
+  applications(@Query() query: ListApplicationsQueryDto) {
+    return this.losApplication.listApplications(query);
   }
 
   @Get('applications/export')
@@ -723,16 +791,20 @@ export class LosDataController {
   }
 
   @Get('loans')
-  @ApiOperation({ summary: 'List disbursed loans for LOS loan management' })
-  loans() {
-    return this.losLoan.listLoans();
+  @ApiOperation({
+    summary: 'List disbursed loans for LOS loan management',
+    description:
+      'One page of the loan book. The Easebuzz transfer JSON is not loaded. `summary` is the unfiltered book (total, active, overdue, net disbursed).',
+  })
+  loans(@Query() query: ListLoansQueryDto) {
+    return this.losLoan.listLoans(query);
   }
 
   @Get('loans/export')
   @ApiOperation({
     summary: 'Download filtered LOS loans as an Excel dump workbook (.xlsx)',
     description:
-      'Requires at least one filter (loan/application number, borrower, grade, status, or a repay-by/disbursed date) to avoid an unbounded dump — the button stays disabled until a filter matches at least one loan.',
+      'Requires at least one filter (loan/application number, borrower, phone, grade, status, or a repay-by/disbursed date) to avoid an unbounded dump — the button stays disabled until a filter matches at least one loan.',
   })
   async loansExport(@Query() query: ExportLoansQueryDto, @Res() res: Response): Promise<void> {
     const filename = buildFilteredExportFilename('Loans dump', describeLoansExportFilters(query));
@@ -1016,8 +1088,8 @@ export class LosDataController {
   @ApiOperation({
     summary: 'Pull CIBIL, run post-BRE, and reject the lead when any post-BRE rule fails',
   })
-  checkLeadCibil(@Param('leadUuid') leadUuid: string) {
-    return this.losCheckCibil.checkForLead(leadUuid);
+  checkLeadCibil(@Param('leadUuid') leadUuid: string, @Body() body: CheckCibilDto) {
+    return this.losCheckCibil.checkForLead(leadUuid, body?.vendor);
   }
 
   @Get('applications/:applicationUuid/cibil-hits/:kind/:sourceUuid/pdf')
@@ -1047,8 +1119,11 @@ export class LosDataController {
   @ApiOperation({
     summary: 'Pull CIBIL for the application lead, run post-BRE, and reject when post-BRE fails',
   })
-  checkApplicationCibil(@Param('applicationUuid') applicationUuid: string) {
-    return this.losCheckCibil.checkForApplication(applicationUuid);
+  checkApplicationCibil(
+    @Param('applicationUuid') applicationUuid: string,
+    @Body() body: CheckCibilDto,
+  ) {
+    return this.losCheckCibil.checkForApplication(applicationUuid, body?.vendor);
   }
 
   @Get('leads/:leadUuid')

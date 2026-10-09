@@ -289,7 +289,7 @@ export function TransactionReportsPanel() {
   const interestTotal = reports.reduce((sum, row) => sum + (toNumber(row.interestReceived) ?? 0), 0);
 
   return (
-    <div className="grid gap-3">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
       {!loading && !fetchError ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           <SummaryCard label="Total transactions" value={reports.length} />

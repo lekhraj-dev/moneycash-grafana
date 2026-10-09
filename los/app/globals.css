@@ -1,6 +1,16 @@
 @config "../tailwind.config.ts";
 @import "tailwindcss";
 
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-weight-normal: 430;
+  --font-weight-medium: 520;
+  --font-weight-semibold: 580;
+  --font-weight-bold: 620;
+  --font-weight-extrabold: 650;
+  --font-weight-black: 700;
+}
+
 @layer base {
   :root {
     --los-bg: linear-gradient(180deg, #fffdf8 0%, #eef5ff 52%, #f6f9ff 100%);
@@ -12,6 +22,11 @@
     --los-input-bg: rgba(255, 255, 255, 0.96);
     --los-input-text: #12244f;
     --los-input-border: rgba(23, 44, 113, 0.16);
+    --los-table-header: #f4f7fb;
+    --los-row-stripe: rgba(18, 36, 79, 0.045);
+    --los-row-hover: rgba(20, 150, 243, 0.08);
+    /* Opaque stand-in for frozen columns. The row colors above are translucent, so scrolling text shows through a sticky cell. */
+    --los-pin-bg: #ffffff;
   }
 
   html[data-theme='dark'] {
@@ -24,10 +39,19 @@
     --los-input-bg: rgba(11, 18, 36, 0.92);
     --los-input-text: #e3ecff;
     --los-input-border: rgba(148, 173, 226, 0.24);
+    --los-table-header: #152238;
+    --los-row-stripe: rgba(255, 255, 255, 0.045);
+    --los-row-hover: rgba(20, 150, 243, 0.14);
+    --los-pin-bg: #121c33;
   }
 
   html {
-    font-family: "Trebuchet MS", "Avenir Next", "Segoe UI", sans-serif;
+    font-family: var(--font-inter), ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+    font-size: 17px;
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
     background: var(--los-bg-radial-left), var(--los-bg-radial-right), var(--los-bg);
     color: var(--los-text);
   }
@@ -35,6 +59,10 @@
   body {
     margin: 0;
     min-height: 100vh;
+    font-weight: 430;
+    line-height: 1.5;
+    letter-spacing: -0.011em;
+    font-variant-numeric: tabular-nums;
   }
 
   a {
@@ -70,9 +98,9 @@
     border-radius: 999px;
     background: rgba(20, 150, 243, 0.08);
     color: #172c71;
-    font-size: 0.72rem;
-    font-weight: 800;
-    letter-spacing: 0.14em;
+    font-size: 0.75rem;
+    font-weight: 650;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
   }
 
@@ -97,8 +125,8 @@
     border-radius: 8px;
     background: linear-gradient(135deg, #1c347d, #12244f 72%);
     color: #fff8df;
-    font-size: 0.88rem;
-    font-weight: 700;
+    font-size: 0.9rem;
+    font-weight: 620;
     cursor: pointer;
     box-shadow: 0 4px 12px rgba(23, 44, 113, 0.18);
     transition: transform 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
@@ -123,7 +151,7 @@
     border-radius: 6px;
     background: var(--los-input-bg);
     color: var(--los-input-text);
-    font-size: 0.88rem;
+    font-size: 0.9rem;
     box-shadow: inset 0 1px 2px rgba(23, 44, 113, 0.04);
     transition: border-color 120ms ease, box-shadow 120ms ease;
   }
@@ -196,9 +224,9 @@
     padding: 5px 10px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.12);
-    font-size: 0.72rem;
-    font-weight: 800;
-    letter-spacing: 0.14em;
+    font-size: 0.75rem;
+    font-weight: 650;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
   }
 

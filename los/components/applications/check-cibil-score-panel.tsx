@@ -11,9 +11,15 @@ import {
   type LosCheckCibilResult,
   type LosCibilHitLog,
   type LosCibilHitsPayload,
+  type LosCibilRecheckVendor,
 } from '@/lib/api';
 import { getLosStoredUser, LOS_STORAGE_KEY } from '@/lib/auth';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+
+const CIBIL_RECHECK_VENDORS: Array<{ id: LosCibilRecheckVendor; label: string }> = [
+  { id: 'tenacio', label: 'Tenacio' },
+  { id: 'cibil07', label: 'CIBIL07' },
+];
 
 function getToken(): string | null {
   if (typeof window === 'undefined') return null;
@@ -307,6 +313,77 @@ function CheckResultBanner({ result }: { result: LosCheckCibilResult }) {
   );
 }
 
+function RecheckCibilMenu({
+  busy,
+  className,
+  onSelect,
+}: {
+  busy: boolean;
+  className?: string;
+  onSelect: (vendor: LosCibilRecheckVendor) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative" ref={rootRef}>
+      <button
+        type="button"
+        className={className ?? 'los-btn-primary min-h-[40px] gap-2 px-4'}
+        disabled={busy}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {busy ? 'Checking CIBIL…' : 'RECHECK'}
+        {busy ? null : (
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden className="shrink-0 opacity-80">
+            <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        )}
+      </button>
+      {open && !busy ? (
+        <div
+          role="menu"
+          aria-label="Choose CIBIL vendor"
+          className="absolute right-0 top-[calc(100%+6px)] z-40 min-w-[168px] overflow-hidden rounded-[12px] border border-[rgba(23,44,113,0.12)] bg-white p-1 shadow-[0_12px_36px_rgba(23,44,113,0.14)]"
+        >
+          {CIBIL_RECHECK_VENDORS.map((vendor) => (
+            <button
+              key={vendor.id}
+              type="button"
+              role="menuitem"
+              className="flex w-full min-h-[36px] items-center rounded-[8px] px-3 text-left text-[0.82rem] font-bold text-brand-navy hover:bg-[rgba(20,150,243,0.08)]"
+              onClick={() => {
+                setOpen(false);
+                onSelect(vendor.id);
+              }}
+            >
+              {vendor.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type CheckCibilScorePanelProps = {
   applicationUuid?: string;
   leadUuid?: string;
@@ -360,7 +437,7 @@ export function CheckCibilScorePanel({
     void loadHits();
   }, [loadHits]);
 
-  async function handleCheck() {
+  async function handleCheck(vendor: LosCibilRecheckVendor) {
     const token = getToken();
     if (!token) {
       setError('Session expired — please log in again.');
@@ -371,11 +448,12 @@ export function CheckCibilScorePanel({
       return;
     }
 
+    const vendorLabel = CIBIL_RECHECK_VENDORS.find((item) => item.id === vendor)?.label ?? vendor;
     const nextHit = (hits?.hitCount ?? 0) + 1;
     const confirmed = window.confirm(
       nextHit > 1
-        ? `This will pull CIBIL again (hit #${nextHit}) and run post-BRE.\n\nIf any post-BRE rule fails, the lead will be rejected.`
-        : 'This will pull the CIBIL score and then run post-BRE.\n\nIf any post-BRE rule fails, the lead will be rejected.',
+        ? `This will pull CIBIL from ${vendorLabel} again (hit #${nextHit}) and run post-BRE.\n\nIf any post-BRE rule fails, the lead will be rejected.`
+        : `This will pull the CIBIL score from ${vendorLabel} and then run post-BRE.\n\nIf any post-BRE rule fails, the lead will be rejected.`,
     );
     if (!confirmed) return;
 
@@ -383,8 +461,8 @@ export function CheckCibilScorePanel({
     setError(null);
     try {
       const data = applicationUuid
-        ? await checkApplicationCibilScore(token, applicationUuid)
-        : await checkLeadCibilScore(token, leadUuid!);
+        ? await checkApplicationCibilScore(token, applicationUuid, vendor)
+        : await checkLeadCibilScore(token, leadUuid!, vendor);
       setResult(data);
       setHits({ hitCount: data.hitCount, hits: data.hits });
       onCompleted?.(data);
@@ -396,14 +474,11 @@ export function CheckCibilScorePanel({
   }
 
   const button = allowed ? (
-    <button
-      type="button"
-      className={buttonClassName ?? 'los-btn-primary min-h-[40px] px-4'}
-      disabled={busy}
-      onClick={() => void handleCheck()}
-    >
-      {busy ? 'Checking CIBIL…' : hits && hits.hitCount > 0 ? 'Re-check CIBIL score' : 'Check CIBIL score'}
-    </button>
+    <RecheckCibilMenu
+      busy={busy}
+      className={buttonClassName ? `${buttonClassName} gap-2` : undefined}
+      onSelect={(vendor) => void handleCheck(vendor)}
+    />
   ) : null;
 
   if (compact) {
@@ -442,14 +517,14 @@ export function CheckCibilScorePanel({
 
   if (emptyState) {
     return (
-      <div className="los-card border border-dashed border-[rgba(23,44,113,0.18)] bg-[rgba(248,250,255,0.88)] p-6 md:p-8">
+      <div className="los-card overflow-visible border border-dashed border-[rgba(23,44,113,0.18)] bg-[rgba(248,250,255,0.88)] p-6 md:p-8">
         <span className="los-chip mb-3">CIBIL report</span>
         <h3 className="m-0 text-[1.05rem] font-extrabold tracking-[-0.02em] text-brand-navy">
           No bureau report on file
         </h3>
         <p className="m-0 mt-2 max-w-[56ch] text-[0.88rem] leading-relaxed text-brand-muted">
-          Pull the customer&apos;s CIBIL score and immediately run post-BRE. If any post-BRE rule fails, the
-          lead is rejected.
+          Pull the customer&apos;s CIBIL score from Tenacio or CIBIL07 and immediately run post-BRE. If any
+          post-BRE rule fails, the lead is rejected.
         </p>
         <div className="mt-5">{button}</div>
         {error ? <p className="m-0 mt-4 text-[0.82rem] font-semibold text-[#8d3434]">{error}</p> : null}

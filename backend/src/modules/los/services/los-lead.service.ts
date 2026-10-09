@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import type { Response } from 'express';
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { LeadSourceType, Prisma, type PrismaClient } from '@prisma/client';
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
 import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
@@ -22,16 +22,27 @@ import { TENACIO_SERVICE_PAN_NAME_DOB } from '../../../common/vendor/tenacio/ten
 import { resolveCibilVendorDisplayName } from '../../../common/vendor/cibil-vendor.util';
 import {
   exportNumberRangeBounds,
-  matchesExportTextFilter,
   parseExportDatetimeRange,
   parseExportMultiSelect,
   parseExportNumberRange,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
-import type { ExportLeadsQueryDto } from '../los-data.controller';
+import type { ExportLeadsQueryDto, ListLeadsQueryDto } from '../los-data.controller';
 
 function displayName(name: string, custom: string | null): string {
   return (custom?.trim() || name).trim();
+}
+
+/** Start and end of the current calendar day in Asia/Kolkata. */
+function istDayBounds(now = new Date()): { gte: Date; lt: Date } {
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  const gte = new Date(`${day}T00:00:00+05:30`);
+  return { gte, lt: new Date(gte.getTime() + 24 * 60 * 60 * 1000) };
 }
 
 function panVerifiedStatusLabel(code: number): string {
@@ -108,6 +119,79 @@ function leadSourceLabel(lead: {
     return lead.utmMedium ? `${lead.utmSource} · ${lead.utmMedium}` : lead.utmSource;
   }
   return null;
+}
+
+/** Matches the grid's `"City, ST"` label, and a partial city or state code while typing. */
+function cityContainsFilter(text: string): Prisma.LeadWhereInput {
+  const comma = text.lastIndexOf(',');
+  if (comma > 0) {
+    const name = text.slice(0, comma).trim();
+    const code = text.slice(comma + 1).trim();
+    const and: Prisma.LeadWhereInput[] = [];
+    if (name) and.push({ leadDetail: { city: { name: { contains: name } } } });
+    if (code) and.push({ leadDetail: { city: { state: { code: { contains: code } } } } });
+    return and.length === 1 ? and[0]! : { AND: and };
+  }
+  return {
+    OR: [
+      { leadDetail: { city: { name: { contains: text } } } },
+      { leadDetail: { city: { state: { code: { contains: text } } } } },
+    ],
+  };
+}
+
+const LEAD_SOURCE_TYPES = Object.values(LeadSourceType);
+
+function sourceFieldContains(text: string): Prisma.LeadWhereInput {
+  const types = LEAD_SOURCE_TYPES.filter((value) => value.toLowerCase().includes(text.toLowerCase()));
+  const or: Prisma.LeadWhereInput[] = [
+    { source: { name: { contains: text } } },
+    { leadUtms: { some: { utmSource: { contains: text } } } },
+    { leadUtms: { some: { utmMedium: { contains: text } } } },
+  ];
+  if (types.length > 0) or.push({ source: { type: { in: types } } });
+  return { OR: or };
+}
+
+/** Matches the grid source label, including rows shown as Unattributed. */
+function sourceContainsFilter(text: string): Prisma.LeadWhereInput {
+  const parts = text.split('·').map((part) => part.trim()).filter(Boolean);
+  const clauses: Prisma.LeadWhereInput[] = [];
+  if (parts.length >= 2) clauses.push({ AND: parts.map(sourceFieldContains) });
+  else if (parts.length === 1) clauses.push(sourceFieldContains(parts[0]!));
+  if ('unattributed'.includes(text.toLowerCase())) {
+    clauses.push({
+      sourceId: null,
+      NOT: { leadUtms: { some: { utmSource: { not: null } } } },
+    });
+  }
+  if (clauses.length === 0) return {};
+  return clauses.length === 1 ? clauses[0]! : { OR: clauses };
+}
+
+const LEAD_LIST_SORT: Record<string, (dir: Prisma.SortOrder) => Prisma.LeadOrderByWithRelationInput> = {
+  'lead-id': (dir) => ({ leadNumber: dir }),
+  mobile: (dir) => ({ customer: { mobileNumber: dir } }),
+  customer: (dir) => ({ leadDetail: { fullName: dir } }),
+  'pan-number': (dir) => ({ leadDetail: { panNumber: dir } }),
+  occupation: (dir) => ({ leadDetail: { occupation: { name: dir } } }),
+  city: (dir) => ({ leadDetail: { city: { name: dir } } }),
+  cibil: (dir) => ({ leadDetail: { bureauReport: { cibilScore: dir } } }),
+  customerType: (dir) => ({ customerType: { displayName: dir } }),
+  'pan-verified': (dir) => ({ leadDetail: { panVerified: dir } }),
+  status: (dir) => ({ leadStatus: { displayName: dir } }),
+  reason: (dir) => ({ rejectionReason: { name: dir } }),
+  source: (dir) => ({ source: { name: dir } }),
+  created: (dir) => ({ createdAt: dir }),
+};
+
+function leadListOrderBy(
+  sortBy: string | undefined,
+  sortDir: 'asc' | 'desc' | undefined,
+): Prisma.LeadOrderByWithRelationInput[] {
+  const dir: Prisma.SortOrder = sortDir === 'asc' ? 'asc' : 'desc';
+  const primary = LEAD_LIST_SORT[sortBy ?? 'created']?.(dir) ?? { createdAt: dir };
+  return [primary, { id: dir }];
 }
 
 /** Batch size for the export's cursor-paged fetch. */
@@ -236,26 +320,72 @@ export class LosLeadService {
     };
   }
 
-  /** `extraWhere`, when given, further restricts the result (used by the filtered export dump). */
-  async listLeads(extraWhere?: Prisma.LeadWhereInput) {
-    const leads = await this.prisma.read.lead.findMany({
-      where: this.leadQueueWhere(extraWhere),
-      orderBy: { createdAt: 'desc' },
-      include: this.leadListInclude,
+  /**
+   * Leads created during the current Asia/Kolkata calendar day, including ones already
+   * converted into an application. The queue itself still hides those rows.
+   */
+  private async countLeadsCreatedToday(): Promise<number> {
+    const { gte, lt } = istDayBounds();
+    return this.prisma.read.lead.count({
+      where: {
+        isActive: true,
+        isInternalTesting: false,
+        createdAt: { gte, lt },
+      },
     });
-    return leads.map((lead) => this.toLeadListItem(lead));
   }
 
   /**
-   * Dump export for LOS Leads → Download dump. Mirrors the LOS Leads table's own column filters
-   * (same field names as the table's column keys). "Rejection reason", "City" and "Source" are
-   * derived labels in the table (e.g. `"<city>, <state code>"`, `"<name> · <type>"`, or the literal
-   * `Unattributed`) rather than raw DB columns, so they're applied as JS filters on the
-   * already-narrowed, mapped rows instead of a Prisma `where` condition — otherwise a search that
-   * matches the grid's combined label (a state code, or the literal `Unattributed`) would drop rows
-   * the export's `where` can't see. Requires at least one filter, same as the button staying
-   * disabled until a filter matches a lead. Streams straight to `res`, cursor-paged from the DB in
-   * batches.
+   * One page of the lead queue. `queueTotal`, `createdToday`, `panVerified`, and
+   * `highCibil` describe the whole queue. `total` is the filtered row count for the pager.
+   */
+  async listLeads(query: ListLeadsQueryDto = {}) {
+    const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 100));
+    const requestedPage = Math.max(1, query.page ?? 1);
+    const where = this.leadQueueWhere(await this.buildExportWhere(query));
+    const queueWhere = this.leadQueueWhere();
+
+    const [total, createdToday, queueTotal, panVerified, highCibil] = await Promise.all([
+      this.prisma.read.lead.count({ where }),
+      this.countLeadsCreatedToday(),
+      this.prisma.read.lead.count({ where: queueWhere }),
+      this.prisma.read.lead.count({
+        where: this.leadQueueWhere({ leadDetail: { panVerified: PAN_VERIFIED.VERIFIED } }),
+      }),
+      this.prisma.read.lead.count({
+        where: this.leadQueueWhere({ leadDetail: { bureauReport: { cibilScore: { gte: 700 } } } }),
+      }),
+    ]);
+
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const leads =
+      total === 0
+        ? []
+        : await this.prisma.read.lead.findMany({
+            where,
+            orderBy: leadListOrderBy(query.sortBy, query.sortDir),
+            skip: (page - 1) * pageSize,
+            take: pageSize,
+            include: this.leadListInclude,
+          });
+
+    return {
+      leads: leads.map((lead) => this.toLeadListItem(lead)),
+      total,
+      page,
+      pageSize,
+      queueTotal,
+      createdToday,
+      panVerified,
+      highCibil,
+    };
+  }
+
+  /**
+   * Dump export for LOS Leads → Download dump. Uses the same column filters as the paged
+   * lead list, including city, source, and rejection reason. Requires at least one filter.
+   * Streams straight to `res`, cursor-paged from the DB in batches.
    */
   async exportLeadsWorkbook(query: ExportLeadsQueryDto, res: Response): Promise<void> {
     const { access_token: _accessToken, ...filterFields } = query;
@@ -264,22 +394,16 @@ export class LosLeadService {
       'Apply at least one filter before downloading the leads dump.',
     );
     const where = await this.buildExportWhere(query);
-    const reasons = parseExportMultiSelect(query.reason).map((code) => code.toUpperCase());
-    const city = query.city?.trim();
-    const source = query.source?.trim();
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Leads',
       headers: LEAD_DUMP_HEADERS,
-      rows: this.streamLeadsForExport(where, reasons, city, source),
+      rows: this.streamLeadsForExport(where),
     });
   }
 
   private async *streamLeadsForExport(
     extraWhere: Prisma.LeadWhereInput,
-    reasons: string[],
-    city: string | undefined,
-    source: string | undefined,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
     const where = this.leadQueueWhere(extraWhere);
@@ -296,9 +420,6 @@ export class LosLeadService {
 
       for (const record of batch) {
         const lead = this.toLeadListItem(record);
-        if (reasons.length > 0 && !reasons.includes((lead.rejectionReason?.code ?? '').toUpperCase())) continue;
-        if (city && !matchesExportTextFilter(lead.city, city)) continue;
-        if (source && !matchesExportTextFilter(leadSourceLabel(lead) ?? 'Unattributed', source)) continue;
         yield [
           lead.leadNumber,
           lead.applicationNumber,
@@ -331,7 +452,7 @@ export class LosLeadService {
     }
   }
 
-  /** Builds the export's Prisma `where` from the LOS Leads table's own filters. Throws when none are set. */
+  /** Column filters shared by the paged lead list and the dump. Empty filters match the whole queue. */
   private async buildExportWhere(query: ExportLeadsQueryDto): Promise<Prisma.LeadWhereInput> {
     const and: Prisma.LeadWhereInput[] = [];
 
@@ -357,7 +478,7 @@ export class LosLeadService {
 
     const occupationText = query.occupation?.trim();
     if (occupationText) {
-      and.push({ leadDetail: { occupation: { name: { contains: occupationText } } } });
+      and.push({ leadDetail: { occupation: { name: occupationText } } });
     }
 
     const cibilText = query.cibil?.trim();
@@ -388,6 +509,17 @@ export class LosLeadService {
     if (createdRange) {
       and.push({ createdAt: { gte: createdRange.start, lte: createdRange.end } });
     }
+
+    const reasons = parseExportMultiSelect(query.reason);
+    if (reasons.length > 0) {
+      and.push({ rejectionReason: { name: { in: reasons } } });
+    }
+
+    const city = query.city?.trim();
+    if (city) and.push(cityContainsFilter(city));
+
+    const source = query.source?.trim();
+    if (source) and.push(sourceContainsFilter(source));
 
     return and.length > 0 ? { AND: and } : {};
   }

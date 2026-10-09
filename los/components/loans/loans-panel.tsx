@@ -2,15 +2,17 @@
 
 import {
   DataTable,
+  hasActiveColumnFilters,
   isoDateTimestamp,
   LOS_LISTING_PAGE_SIZE,
   LOS_LISTING_PAGE_SIZE_OPTIONS,
-  useDataTableFilterState,
+  type ColumnFilters,
   type DataTableColumn,
+  type SortState,
 } from '@/components/ui/data-table';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
-import { getLoans, downloadLoansExport, getMasters, markApplicationInternalTesting, refreshLoanPayment, type LosLoan, sendLoanNocLetter } from '@/lib/api';
+import { getLoans, downloadLoansExport, getMasters, markApplicationInternalTesting, refreshLoanPayment, type LosLoan, type LosLoanListResult, sendLoanNocLetter } from '@/lib/api';
 import { getLosToken as getToken } from '@/lib/auth';
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
 import { formatPersonName } from '@/lib/format-person-name';
@@ -18,7 +20,16 @@ import { RefreshPaymentButton, useCanRefreshLoanPayment } from '@/components/loa
 import { loanNeedsNoc, SendNocButton, useCanSendLoanNoc } from '@/components/loans/send-noc-button';
 import { MarkInternalTestingButton, useCanMarkInternalTesting } from '@/components/shared/mark-internal-testing-button';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 function formatINR(value: string | null | undefined) {
   if (!value) return '—';
@@ -97,6 +108,14 @@ function GradeBadge({ category }: { category: string | null | undefined }) {
   );
 }
 
+const LOAN_STATUS_FILTER_OPTIONS = [
+  { value: 'Active', label: 'Active' },
+  { value: 'Overdue', label: 'Overdue' },
+  { value: 'Closed', label: 'Paid fully' },
+  { value: 'Settled', label: 'Settled' },
+  { value: 'Written off', label: 'Written off' },
+];
+
 function StatusPill({ label, code }: { label: string; code?: string }) {
   const s = (code ?? label).toUpperCase();
   const isSettled = s === 'SETTLED';
@@ -130,55 +149,83 @@ function StatusPill({ label, code }: { label: string; code?: string }) {
 function StatCard({ label, value, sub, color }: { label: string; value: number | string; sub?: string; color: string }) {
   return (
     <div
-      className="flex flex-col gap-1 px-4 py-3 rounded-[14px] border"
+      className="flex flex-col gap-0.5 rounded-lg border px-3 py-2"
       style={{ background: `${color}09`, borderColor: `${color}22` }}
     >
-      <span className="text-[0.68rem] font-extrabold tracking-[0.14em] uppercase" style={{ color: `${color}cc` }}>
+      <span className="text-[0.62rem] font-semibold uppercase tracking-[0.08em]" style={{ color: `${color}cc` }}>
         {label}
       </span>
-      <span className="text-[1.45rem] font-extrabold leading-none tracking-tight" style={{ color }}>
+      <span className="text-[1.15rem] font-semibold leading-none tracking-tight" style={{ color }}>
         {value}
       </span>
-      {sub ? <span className="text-[0.72rem] text-brand-muted">{sub}</span> : null}
+      {sub ? <span className="text-[0.68rem] text-brand-muted">{sub}</span> : null}
     </div>
   );
 }
 
 export function LoansPanel() {
   const [loans, setLoans] = useState<LosLoan[]>([]);
+  const [summary, setSummary] = useState<LosLoanListResult['summary'] | null>(null);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [busyUuid, setBusyUuid] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [customerTypeOptions, setCustomerTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
-  const { filteredCount, filtersActive, activeColumnFilters, onFilteredItemsChange } = useDataTableFilterState();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(LOS_LISTING_PAGE_SIZE);
+  const [sort, setSort] = useState<SortState>(null);
+  const [filters, setFilters] = useState<ColumnFilters>({});
+  const [total, setTotal] = useState(0);
+  const debouncedFilters = useDebouncedValue(filters, 300);
+  const requestSeq = useRef(0);
   const canMarkTesting = useCanMarkInternalTesting();
   const canRefreshPayment = useCanRefreshLoanPayment();
   const canSendNoc = useCanSendLoanNoc();
 
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    void getMasters(token)
+      .then((masters) => setCustomerTypeOptions(masters.customerTypes))
+      .catch(() => {});
+  }, []);
+
   const loadLoans = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setFetchError(null);
     const token = getToken();
     if (!token) {
+      if (seq !== requestSeq.current) return;
       setFetchError('Session expired — please log in again.');
       setLoading(false);
       return;
     }
     try {
-      const [loansRes, masters] = await Promise.all([getLoans(token), getMasters(token)]);
-      setLoans(loansRes);
-      setCustomerTypeOptions(masters.customerTypes);
+      const loansRes = await getLoans(token, {
+        page,
+        pageSize,
+        sortBy: sort?.key,
+        sortDir: sort?.dir,
+        ...debouncedFilters,
+      });
+      if (seq !== requestSeq.current) return;
+      setLoans(loansRes.items);
+      setTotal(loansRes.total);
+      setSummary(loansRes.summary);
+      if (loansRes.page !== page) setPage(loansRes.page);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setFetchError(err instanceof Error ? err.message : 'Failed to load loans');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [page, pageSize, sort, debouncedFilters]);
 
   useEffect(() => {
+    if (filters !== debouncedFilters) return;
     void loadLoans();
-  }, [loadLoans]);
+  }, [loadLoans, filters, debouncedFilters]);
 
   const markAsInternalTesting = useCallback(async (loan: LosLoan) => {
     const token = getToken();
@@ -190,13 +237,13 @@ export function LoansPanel() {
     setFetchError(null);
     try {
       await markApplicationInternalTesting(token, loan.applicationUuid);
-      setLoans((prev) => prev.filter((row) => row.uuid !== loan.uuid));
+      await loadLoans();
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Failed to mark loan as internal testing');
     } finally {
       setBusyUuid(null);
     }
-  }, []);
+  }, [loadLoans]);
 
   const sendNoc = useCallback(async (loan: LosLoan) => {
     const token = getToken();
@@ -241,7 +288,7 @@ export function LoansPanel() {
       const result = await refreshLoanPayment(token, loan.uuid);
       if (result.outcome === 'updated') {
         setActionMessage({ tone: 'ok', text: result.message });
-        setLoans(await getLoans(token));
+        await loadLoans();
         return;
       }
       setActionMessage({
@@ -266,26 +313,38 @@ export function LoansPanel() {
     } finally {
       setBusyUuid(null);
     }
-  }, []);
+  }, [loadLoans]);
 
   const allColumns = useMemo((): DataTableColumn<LosLoan>[] => [
     {
       key: 'loan',
       label: 'Loan',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => `${row.loanNumber} ${row.applicationNumber}`,
       getSortValue: (row) => (row.loanNumber ?? '').toUpperCase(),
       filter: { type: 'text', placeholder: 'Search loan no…' },
       render: (loan) => (
-        <Link href={`/loans/${loan.uuid}`} className="no-underline group">
-          <div className="font-extrabold text-brand-navy group-hover:text-brand-blue">
+        <Link href={`/loans/${loan.uuid}`} className="no-underline">
+          <div className="whitespace-nowrap font-mono text-[0.82rem] font-semibold text-brand-blue hover:underline">
             {loan.loanNumber}
           </div>
-          <div className="text-[0.72rem] text-brand-muted mt-0.5">
+          <div className="mt-0.5 text-[0.72rem] text-brand-muted">
             App {loan.applicationNumber}
           </div>
         </Link>
       ),
+    },
+    {
+      key: 'mobile',
+      label: 'Phone',
+      pinned: true,
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.mobileNumber,
+      getSortValue: (row) => row.mobileNumber,
+      filter: { type: 'text', placeholder: 'Search phone…' },
+      cellClassName: 'whitespace-nowrap font-mono text-[0.82rem] text-brand-text',
+      render: (loan) => loan.mobileNumber,
     },
     {
       key: 'borrower',
@@ -298,10 +357,9 @@ export function LoansPanel() {
       render: (loan) => {
         const name = formatPersonName(loan.fullName, 'Borrower (name pending)');
         return (
-          <>
-            <div className="font-bold text-brand-text">{name}</div>
-            <div className="text-[0.72rem] text-brand-muted mt-0.5">{loan.mobileNumber}</div>
-          </>
+          <Link href={`/loans/${loan.uuid}`} className="block whitespace-nowrap font-semibold text-brand-navy no-underline hover:underline">
+            {name}
+          </Link>
         );
       },
     },
@@ -450,11 +508,15 @@ export function LoansPanel() {
     {
       key: 'status',
       label: 'Status',
-      headerClassName: 'whitespace-nowrap',
+      headerClassName: 'min-w-[128px] whitespace-nowrap',
       getFilterValue: (row) => (isLoanPastDue(row) ? 'Overdue' : row.loanStatusLabel),
       getSortValue: (row) =>
         (isLoanPastDue(row) ? 'Overdue' : row.loanStatusLabel).toLowerCase(),
-      filter: { type: 'text', placeholder: 'Search status…' },
+      filter: {
+        type: 'select',
+        placeholder: 'Status',
+        options: LOAN_STATUS_FILTER_OPTIONS,
+      },
       render: (loan) => (
         <StatusPill
           label={isLoanPastDue(loan) ? 'Overdue' : loan.loanStatusLabel}
@@ -502,20 +564,16 @@ export function LoansPanel() {
     ? allColumns
     : allColumns.filter((column) => column.key !== 'actions');
 
-  const overdueCount = loans.filter((loan) => isLoanPastDue(loan)).length;
-  const activeCount = loans.filter((loan) => effectiveStatusCode(loan).toUpperCase() === 'ACTIVE').length;
-  const totalDisbursed = loans.reduce((sum, loan) => sum + (Number(loan.netDisbursedAmount) || 0), 0);
-
   return (
-    <div className="flex flex-col gap-4">
-      {!loading && !fetchError ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <StatCard label="Total Loans" value={loans.length} color="#1496f3" />
-          <StatCard label="Active" value={activeCount} color="#10b981" sub={`of ${loans.length}`} />
-          <StatCard label="Overdue" value={overdueCount} color="#ef4444" />
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
+      {summary ? (
+        <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
+          <StatCard label="Total Loans" value={summary.total} color="#1496f3" />
+          <StatCard label="Active" value={summary.active} color="#10b981" sub={`of ${summary.total}`} />
+          <StatCard label="Overdue" value={summary.overdue} color="#ef4444" />
           <StatCard
             label="Net Disbursed"
-            value={formatINR(String(totalDisbursed))}
+            value={formatINR(summary.netDisbursedAmount)}
             color="#6366f1"
             sub="all time"
           />
@@ -524,7 +582,7 @@ export function LoansPanel() {
 
       {actionMessage ? (
         <p
-          className="m-0 rounded-[10px] border px-3 py-2 text-[0.84rem] font-bold"
+          className="m-0 shrink-0 rounded-[10px] border px-3 py-2 text-[0.84rem] font-bold"
           style={
             actionMessage.tone === 'ok'
               ? { background: 'rgba(16,185,129,0.1)', borderColor: 'rgba(16,185,129,0.28)', color: '#047857' }
@@ -542,26 +600,48 @@ export function LoansPanel() {
         columns={columns}
         getRowKey={(loan) => loan.uuid}
         entityLabel="loans"
+        variant="queue"
+        tableId="loans"
+        getRowHref={(loan) => `/loans/${loan.uuid}`}
         loading={loading}
         error={fetchError}
         onRetry={() => void loadLoans()}
         emptyMessage="No disbursed loans yet. Approve and disburse an application to see it here."
         noResultsMessage="No loans match your filters."
-        pageSize={LOS_LISTING_PAGE_SIZE}
+        minWidth="1480px"
         pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
+        remote={{
+          page,
+          pageSize,
+          total,
+          sort,
+          filters,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          onSortChange: (next) => {
+            setSort(next);
+            setPage(1);
+          },
+          onFiltersChange: (next) => {
+            setFilters(next);
+            setPage(1);
+          },
+        }}
         renderRowClassName={(loan) =>
           isLoanPastDue(loan)
             ? 'border-b border-[rgba(239,68,68,0.12)] bg-[rgba(239,68,68,0.06)] transition-colors hover:bg-[rgba(239,68,68,0.1)]'
             : undefined
         }
-        onFilteredItemsChange={onFilteredItemsChange}
         toolbarActions={
           <div className="flex items-center gap-2">
             <DownloadDumpButton
-              filtersActive={filtersActive}
-              loading={loading}
-              resultCount={filteredCount}
-              onDownload={(token) => downloadLoansExport(token, activeColumnFilters)}
+              filtersActive={hasActiveColumnFilters(debouncedFilters)}
+              loading={loading || filters !== debouncedFilters}
+              resultCount={total}
+              onDownload={(token) => downloadLoansExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}
               className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(23,44,113,0.14)] bg-transparent px-3 text-[0.8rem] font-bold text-brand-text transition-colors hover:bg-[rgba(20,150,243,0.06)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"

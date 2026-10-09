@@ -1568,7 +1568,7 @@ export function ReviewSourcesPanel({ row }: { row: LosApplicationDetails }) {
         </div>
       </ReviewCard>
       {utms.length > 1 ? (
-        <ReviewCard title="UTM history" icon={<span style={{ fontSize: 12, fontWeight: 800 }}>UTM</span>}>
+        <ReviewCard title="UTM history" icon={<span style={{ fontSize: 12, fontWeight: 650 }}>UTM</span>}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {utms.map((utm, index) => (
               <div key={`${utm.capturedAt}-${index}`} className="doc">
