@@ -165,27 +165,11 @@ function StatusBadge({ code, label }: { code: string | null; label: string | nul
 
 function RejectionReasonCell({ row }: { row: LosLeadReportListItem }) {
   const label = row.rejectionReasonLabel?.trim() ?? '';
-  const noteRaw = row.rejectionNote?.trim() ?? '';
-  // Don't repeat the note when it's the exact text the reason label came from.
-  const showNote = Boolean(noteRaw) && noteRaw.toLowerCase() !== label.toLowerCase();
-
-  if (!label && !showNote) {
-    return <span className="text-brand-muted">—</span>;
-  }
-
+  if (!label) return <span className="text-brand-muted">—</span>;
   return (
-    <div className="min-w-[140px] max-w-[220px]" title={[label, showNote ? noteRaw : null].filter(Boolean).join(' — ')}>
-      {label ? (
-        <p className="m-0 text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-[#991b1b] line-clamp-2">
-          {label}
-        </p>
-      ) : null}
-      {showNote ? (
-        <p className={`m-0 text-[0.72rem] font-semibold leading-snug text-brand-muted line-clamp-2 ${label ? 'mt-0.5' : ''}`}>
-          {noteRaw}
-        </p>
-      ) : null}
-    </div>
+    <span className="block max-w-[320px] text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-[#991b1b] line-clamp-2" title={label}>
+      {label}
+    </span>
   );
 }
 
@@ -464,21 +448,32 @@ export function LeadReportsPanel() {
     {
       key: 'reason',
       label: 'Rejection reason',
-      headerClassName: 'min-w-[160px]',
+      headerClassName: 'min-w-[320px]',
       getFilterValue: (row) => row.rejectionReasonLabel ?? '',
       getSortValue: (row) => (row.rejectionReasonLabel ?? '').toLowerCase(),
       filter: {
         type: 'text',
         placeholder: 'Search reason…',
-        matches: (row, value) => {
-          const reasonText = [row.rejectionReasonCode, row.rejectionReasonLabel, row.rejectionNote]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-          return reasonText.includes(value.toLowerCase());
-        },
       },
       render: (row) => <RejectionReasonCell row={row} />,
+    },
+    {
+      key: 'reasonNote',
+      label: 'Rejection note',
+      headerClassName: 'min-w-[440px]',
+      getFilterValue: (row) => row.rejectionNote ?? '',
+      getSortValue: (row) => (row.rejectionNote ?? '').toLowerCase(),
+      filter: { type: 'text', placeholder: 'Search note…' },
+      render: (row) => {
+        const note = row.rejectionNote?.trim();
+        return note ? (
+          <span className="block max-w-[440px] text-[0.78rem] font-semibold leading-snug text-brand-text line-clamp-2" title={note}>
+            {note}
+          </span>
+        ) : (
+          <span className="text-brand-muted">—</span>
+        );
+      },
     },
     {
       key: 'applicationStatus',
@@ -602,7 +597,7 @@ export function LeadReportsPanel() {
         onRetry={() => void load()}
         emptyMessage="No leads have been recorded yet."
         noResultsMessage="No leads match your filters."
-        minWidth="3080px"
+        minWidth="3280px"
         pageSize={pageSize}
         pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
         remote={{

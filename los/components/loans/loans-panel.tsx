@@ -19,7 +19,6 @@ import { formatPersonName } from '@/lib/format-person-name';
 import { RefreshPaymentButton, useCanRefreshLoanPayment } from '@/components/loans/refresh-payment-button';
 import { loanNeedsNoc, SendNocButton, useCanSendLoanNoc } from '@/components/loans/send-noc-button';
 import { MarkInternalTestingButton, useCanMarkInternalTesting } from '@/components/shared/mark-internal-testing-button';
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
@@ -325,14 +324,15 @@ export function LoansPanel() {
       getSortValue: (row) => (row.loanNumber ?? '').toUpperCase(),
       filter: { type: 'text', placeholder: 'Search loan no…' },
       render: (loan) => (
-        <Link href={`/loans/${loan.uuid}`} className="no-underline">
-          <div className="whitespace-nowrap font-mono text-[0.82rem] font-semibold text-brand-blue hover:underline">
-            {loan.loanNumber}
-          </div>
-          <div className="mt-0.5 text-[0.72rem] text-brand-muted">
-            App {loan.applicationNumber}
-          </div>
-        </Link>
+        <a
+          href={`/loans/${loan.uuid}`}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => event.stopPropagation()}
+          className="whitespace-nowrap font-mono text-[0.82rem] font-semibold text-brand-blue no-underline hover:underline"
+        >
+          {loan.loanNumber}
+        </a>
       ),
     },
     {
@@ -356,11 +356,7 @@ export function LoansPanel() {
       filter: { type: 'text', placeholder: 'Search name, mobile…' },
       render: (loan) => {
         const name = formatPersonName(loan.fullName, 'Borrower (name pending)');
-        return (
-          <Link href={`/loans/${loan.uuid}`} className="block whitespace-nowrap font-semibold text-brand-navy no-underline hover:underline">
-            {name}
-          </Link>
-        );
+        return <span className="block whitespace-nowrap font-semibold text-brand-navy">{name}</span>;
       },
     },
     {
@@ -602,7 +598,6 @@ export function LoansPanel() {
         entityLabel="loans"
         variant="queue"
         tableId="loans"
-        getRowHref={(loan) => `/loans/${loan.uuid}`}
         loading={loading}
         error={fetchError}
         onRetry={() => void loadLoans()}

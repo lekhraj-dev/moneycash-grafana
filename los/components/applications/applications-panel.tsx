@@ -36,7 +36,6 @@ import { parseMultiSelect } from '@/lib/multi-select';
 import { BANK_DETAIL_FAILED_LABEL, PENNY_DROP_FAILED_LABEL } from '@/lib/penny-drop-grant-retry-eligibility';
 import { rejectionReasonDisplayLabel } from '@/lib/rejection-reason-label';
 import { MarkInternalTestingButton, useCanMarkInternalTesting } from '@/components/shared/mark-internal-testing-button';
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 function formatINR(value: string | null | undefined) {
@@ -176,7 +175,7 @@ function StageCell({ app }: { app: LosApplication }) {
 type ApplicationPile = 'needs' | 'documents' | 'ready';
 
 /** Hidden until the agent turns them on in Columns. */
-const APPLICATION_QUEUE_HIDDEN = ['mobile', 'email', 'grade', 'customerType', 'reason', 'created', 'modified'];
+const APPLICATION_QUEUE_HIDDEN = ['mobile', 'email', 'grade', 'customerType', 'reason', 'reasonNote', 'created', 'modified'];
 
 const EMPTY_PILES = { needs: 0, documents: 0, ready: 0 };
 
@@ -195,7 +194,7 @@ const APPLICATION_PILES: { id: ApplicationPile; label: string }[] = [
   { id: 'ready', label: 'Ready to disburse' },
 ];
 
-function RejectionReasonCell({ app }: { app: LosApplication }) {
+function applicationRejectionLabel(app: LosApplication): string {
   const noteRaw = app.leadStatusNote?.trim() ?? '';
   const note = noteRaw.toLowerCase();
   const pennyDropFailed =
@@ -203,31 +202,11 @@ function RejectionReasonCell({ app }: { app: LosApplication }) {
     app.leadRejectionReason?.code === 'PENNYDROP_FAILED' ||
     note === BANK_DETAIL_FAILED_LABEL.toLowerCase() ||
     note === PENNY_DROP_FAILED_LABEL.toLowerCase();
-  const label =
+  return (
     (app.leadRejectionReason?.code
       ? rejectionReasonDisplayLabel(app.leadRejectionReason.code)
       : app.leadRejectionReason?.label?.trim()) ||
-    (pennyDropFailed ? PENNY_DROP_FAILED_LABEL : '');
-  // Don't repeat the note when it's the exact text the synthetic penny-drop/bank-detail label came from.
-  const showNote = Boolean(noteRaw) && note !== label.toLowerCase();
-
-  if (!label && !showNote) {
-    return <span className="text-brand-muted">—</span>;
-  }
-
-  return (
-    <div className="min-w-[140px] max-w-[220px]" title={[label, showNote ? noteRaw : null].filter(Boolean).join(' — ')}>
-      {label ? (
-        <p className="m-0 text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-[#991b1b] line-clamp-2">
-          {label}
-        </p>
-      ) : null}
-      {showNote ? (
-        <p className={`m-0 text-[0.72rem] font-semibold leading-snug text-brand-muted line-clamp-2 ${label ? 'mt-0.5' : ''}`}>
-          {noteRaw}
-        </p>
-      ) : null}
-    </div>
+    (pennyDropFailed ? PENNY_DROP_FAILED_LABEL : '')
   );
 }
 
@@ -436,13 +415,16 @@ export function ApplicationsPanel() {
       getSortValue: (row) => (row.applicationNumber ?? '').toUpperCase(),
       filter: { type: 'text', placeholder: 'Search…' },
       render: (app) => (
-        <Link
+        <a
           href={`/applications/${app.uuid}`}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => event.stopPropagation()}
           className="font-mono text-[0.82rem] font-semibold text-brand-blue no-underline hover:underline whitespace-nowrap"
           title={app.applicationNumber}
         >
           {app.applicationNumber}
-        </Link>
+        </a>
       ),
     },
     {
@@ -464,11 +446,7 @@ export function ApplicationsPanel() {
       filter: { type: 'text', placeholder: 'Search name…' },
       render: (app) => {
         const name = formatPersonName(app.fullName, 'Details pending');
-        return (
-          <Link href={`/applications/${app.uuid}`} className="font-semibold text-brand-navy no-underline hover:underline whitespace-nowrap">
-            {name}
-          </Link>
-        );
+        return <span className="font-semibold text-brand-navy whitespace-nowrap">{name}</span>;
       },
     },
     {
@@ -570,15 +548,42 @@ export function ApplicationsPanel() {
     {
       key: 'reason',
       label: 'Rejection reason',
-      headerClassName: 'min-w-[160px]',
+      headerClassName: 'min-w-[320px]',
       getFilterValue: (row) => row.leadRejectionReason?.code ?? '',
-      getSortValue: (row) => (row.leadRejectionReason?.label ?? '').toLowerCase(),
+      getSortValue: (row) => applicationRejectionLabel(row).toLowerCase(),
       filter: {
         type: 'multi-select',
         placeholder: 'Reasons',
         options: rejectionReasonOptions,
       },
-      render: (app) => <RejectionReasonCell app={app} />,
+      render: (app) => {
+        const label = applicationRejectionLabel(app);
+        return label ? (
+          <span className="block max-w-[320px] text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-[#991b1b] line-clamp-2" title={label}>
+            {label}
+          </span>
+        ) : (
+          <span className="text-brand-muted">—</span>
+        );
+      },
+    },
+    {
+      key: 'reasonNote',
+      label: 'Rejection note',
+      headerClassName: 'min-w-[440px]',
+      getFilterValue: (row) => row.leadStatusNote?.trim() ?? '',
+      getSortValue: (row) => (row.leadStatusNote ?? '').toLowerCase(),
+      filter: { type: 'text', placeholder: 'Search note…' },
+      render: (app) => {
+        const note = app.leadStatusNote?.trim();
+        return note ? (
+          <span className="block max-w-[440px] text-[0.78rem] font-semibold leading-snug text-brand-text line-clamp-2" title={note}>
+            {note}
+          </span>
+        ) : (
+          <span className="text-brand-muted">—</span>
+        );
+      },
     },
     {
       key: 'created',
@@ -686,7 +691,6 @@ export function ApplicationsPanel() {
         items={applications}
         columns={columns}
         getRowKey={(app) => app.uuid}
-        getRowHref={(app) => `/applications/${app.uuid}`}
         selectedKeys={canManageDisbursals ? selectedKeys : undefined}
         onSelectedKeysChange={
           canManageDisbursals
@@ -721,7 +725,7 @@ export function ApplicationsPanel() {
         onRetry={() => void loadApplications()}
         emptyMessage="No applications available right now."
         noResultsMessage="No applications match your filters or sort."
-        minWidth="1080px"
+        minWidth="1280px"
         pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
         remote={{
           page,

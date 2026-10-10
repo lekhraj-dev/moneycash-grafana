@@ -22,6 +22,10 @@ import { isCustomerJourneyComplete } from '../../../common/loan/customer-journey
 import { SmsService } from '../../../common/sms/sms.service';
 import { BureauFetchService, type BureauRecheckVendor } from '../../../common/vendor/bureau-fetch.service';
 import { mapCibilVendorName, type CibilVendorKind } from '../../../common/vendor/cibil-vendor.util';
+import {
+  extractPanNsdlSnapshot,
+  panNsdlVendorServiceNames,
+} from '../../../common/vendor/pan-nsdl-snapshot.util';
 import { mapCibil07SoftPullToTenacioEnvelope } from '../../../common/vendor/cibil07/cibil07-cibil-to-tenacio.mapper';
 import { mapSurepassCibilToTenacioEnvelope } from '../../../common/vendor/surepass/surepass-cibil-to-tenacio.mapper';
 import { unwrapVendorApiLogPayload } from '../../../common/vendor/vendor-api-log-payload.util';
@@ -36,6 +40,11 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { BureauReportRepository } from '../../auth/infrastructure/repositories/bureau-report.repository';
 
 const INDIAN_MOBILE = /^[6-9]\d{9}$/;
+const PAN_PATTERN = /^[A-Z]{5}\d{4}[A-Z]$/;
+
+function normalizeStoredPan(value: string | null | undefined): string {
+  return value?.trim().toUpperCase() ?? '';
+}
 
 const CONVERTIBLE_LEAD_STATUSES = new Set<string>([LEAD_STATUS.NEW, LEAD_STATUS.IN_PROGRESS]);
 
@@ -198,11 +207,19 @@ export class LosCheckCibilService {
     this.assertLeadCanBeChecked(lead);
 
     const name = lead.leadDetail.fullName?.trim() ?? '';
-    const pan = lead.leadDetail.panNumber?.trim().toUpperCase() ?? '';
+    const pan = await this.resolvePanForCibilCheck(lead.id, lead.leadDetail.panNumber);
     const mobile = lead.customer.mobileNumber.trim();
 
-    if (!name || pan.length !== 10) {
-      throw new BadRequestException('Full name and a 10-character PAN are required on the lead before checking CIBIL.');
+    if (!name && !PAN_PATTERN.test(pan)) {
+      throw new BadRequestException(
+        'Full name and a 10-character PAN are required on the lead before checking CIBIL.',
+      );
+    }
+    if (!name) {
+      throw new BadRequestException('Full name is required on the lead before checking CIBIL.');
+    }
+    if (!PAN_PATTERN.test(pan)) {
+      throw new BadRequestException('A 10-character PAN is required on the lead before checking CIBIL.');
     }
     if (!INDIAN_MOBILE.test(mobile)) {
       throw new BadRequestException('Customer mobile must be a 10-digit Indian number before checking CIBIL.');
@@ -944,6 +961,44 @@ export class LosCheckCibilService {
       rejectionReason: toRejectionReasonDto(lead.rejectionReason),
       ...hits,
     };
+  }
+
+  /**
+   * Recheck must use the PAN that NSDL actually verified. `lead_detail.pan_number`
+   * can be a short placeholder (`a3`) while the pan-nsdl vendor log still has the
+   * 10-character PAN from that check.
+   */
+  private async resolvePanForCibilCheck(leadId: bigint, storedPan: string | null): Promise<string> {
+    const stored = normalizeStoredPan(storedPan);
+    if (PAN_PATTERN.test(stored)) return stored;
+
+    const log = await this.prisma.client.vendorApiLog.findFirst({
+      where: {
+        leadId,
+        serviceName: { in: panNsdlVendorServiceNames() },
+      },
+      orderBy: [{ respondedAt: 'desc' }, { id: 'desc' }],
+      select: { requestPayload: true, responsePayload: true },
+    });
+    const recovered = normalizeStoredPan(
+      extractPanNsdlSnapshot({
+        requestPayload: log?.requestPayload,
+        responsePayload: log?.responsePayload,
+      })?.panNumber,
+    );
+    if (!PAN_PATTERN.test(recovered)) return stored;
+
+    try {
+      await this.prisma.client.leadDetail.update({
+        where: { leadId },
+        data: { panNumber: recovered },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Could not store recovered PAN on lead ${leadId.toString()}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return recovered;
   }
 
   private async loadLead(leadUuid: string) {

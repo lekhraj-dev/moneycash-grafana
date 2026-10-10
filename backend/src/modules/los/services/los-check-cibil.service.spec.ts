@@ -181,6 +181,8 @@ describe('LosCheckCibilService', () => {
     }>;
     fetchResult?: Record<string, unknown>;
     postBre?: { passed: boolean; rejectReason: string | null; rejectionReasonCode: string | null; cibilScore: number | null };
+    panNumber?: string;
+    panLog?: { requestPayload: unknown; responsePayload: unknown } | null;
     leadStatusName?: string;
     leadStatusNote?: string | null;
     rejectionReasonName?: string | null;
@@ -203,6 +205,8 @@ describe('LosCheckCibilService', () => {
     let bureauFindManyCalled = false;
     let bureauFetchCalled = false;
     let lastFetchVendor: string | undefined;
+    let lastFetchPan: string | undefined;
+    const leadDetailUpdates: Array<Record<string, unknown>> = [];
     let postBreCalled = false;
     let leadUpdated = false;
     let rejectionSmsSent = false;
@@ -220,7 +224,7 @@ describe('LosCheckCibilService', () => {
         : null,
       leadDetail: {
         fullName: 'Test User',
-        panNumber: 'ABCDE1234F',
+        panNumber: overrides?.panNumber ?? 'ABCDE1234F',
         panVerified: 1,
         bureauFetched: BUREAU_FETCHED.NOT_FETCHED,
       },
@@ -254,7 +258,13 @@ describe('LosCheckCibilService', () => {
           },
         },
         leadDetail: {
-          update: async () => ({}),
+          update: async ({ data }: { data: Record<string, unknown> }) => {
+            leadDetailUpdates.push(data);
+            return {};
+          },
+        },
+        vendorApiLog: {
+          findFirst: async () => overrides?.panLog ?? null,
         },
         leadStatus: {
           findFirst: async ({ where }: { where: { name: string } }) => {
@@ -290,9 +300,10 @@ describe('LosCheckCibilService', () => {
     };
 
     const bureauFetch = {
-      fetchBureauFromTenacio: async (_body: unknown, _leadId: unknown, vendor?: string) => {
+      fetchBureauFromTenacio: async (body: { input?: { panNumber?: string } }, _leadId: unknown, vendor?: string) => {
         bureauFetchCalled = true;
         lastFetchVendor = vendor;
+        lastFetchPan = body.input?.panNumber;
         return (
           overrides?.fetchResult ?? {
             configured: true,
@@ -354,6 +365,12 @@ describe('LosCheckCibilService', () => {
         },
         get lastFetchVendor() {
           return lastFetchVendor;
+        },
+        get lastFetchPan() {
+          return lastFetchPan;
+        },
+        get leadDetailUpdates() {
+          return leadDetailUpdates;
         },
         get postBreCalled() {
           return postBreCalled;
@@ -528,6 +545,33 @@ describe('LosCheckCibilService', () => {
     const hits = await service.listHitsForLead(leadId, customerId, createdAt);
     assert.equal(hits.hitCount, 2);
     assert.deepEqual(hits.hits.map((h) => h.bureauReportUuid), ['rep-a', 'rep-b']);
+  });
+
+  it('uses the verified NSDL PAN when the lead PAN is not 10 characters', async () => {
+    const { service, flags } = buildService({
+      panNumber: 'a3',
+      panLog: {
+        requestPayload: { input: { panNumber: 'aqtpa4652r', name: 'SAURABH AGARWAL' } },
+        responsePayload: { data: { panNumber: 'AQTPA4652R', panStatus: 'valid' } },
+      },
+    });
+
+    await service.checkForLead('lead-uuid', 'cibil07');
+
+    assert.equal(flags.lastFetchPan, 'AQTPA4652R');
+    assert.equal(flags.leadDetailUpdates[0]?.panNumber, 'AQTPA4652R');
+  });
+
+  it('rejects a short lead PAN when NSDL has no 10-character PAN', async () => {
+    const { service, flags } = buildService({ panNumber: 'a3', panLog: null });
+
+    await assert.rejects(
+      () => service.checkForLead('lead-uuid', 'cibil07'),
+      (err: unknown) =>
+        err instanceof BadRequestException &&
+        err.message === 'A 10-character PAN is required on the lead before checking CIBIL.',
+    );
+    assert.equal(flags.bureauFetchCalled, false);
   });
 
   it('pulls CIBIL from the requested vendor only', async () => {

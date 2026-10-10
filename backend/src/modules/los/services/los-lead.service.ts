@@ -181,6 +181,7 @@ const LEAD_LIST_SORT: Record<string, (dir: Prisma.SortOrder) => Prisma.LeadOrder
   'pan-verified': (dir) => ({ leadDetail: { panVerified: dir } }),
   status: (dir) => ({ leadStatus: { displayName: dir } }),
   reason: (dir) => ({ rejectionReason: { name: dir } }),
+  reasonNote: (dir) => ({ leadStatusNote: dir }),
   source: (dir) => ({ source: { name: dir } }),
   created: (dir) => ({ createdAt: dir }),
 };
@@ -514,6 +515,9 @@ export class LosLeadService {
     if (reasons.length > 0) {
       and.push({ rejectionReason: { name: { in: reasons } } });
     }
+
+    const reasonNote = query.reasonNote?.trim();
+    if (reasonNote) and.push({ leadStatusNote: { contains: reasonNote } });
 
     const city = query.city?.trim();
     if (city) and.push(cityContainsFilter(city));

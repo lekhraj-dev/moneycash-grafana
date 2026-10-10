@@ -515,6 +515,8 @@ export class LosLeadReportService {
         ],
       });
     }
+    const reasonNote = query.reasonNote?.trim();
+    if (reasonNote) parts.push({ leadStatusNote: { contains: reasonNote } });
     return { AND: parts };
   }
 
@@ -546,6 +548,8 @@ export class LosLeadReportService {
           return { customerType: { displayName: sortDir } };
         case 'leadStatus':
           return { leadStatus: { displayName: sortDir } };
+        case 'reasonNote':
+          return { leadStatusNote: sortDir };
         case 'created':
         default:
           return { createdAt: sortDir };
@@ -609,6 +613,7 @@ export class LosLeadReportService {
         .toLowerCase();
       if (!haystack.includes(query.reason.trim().toLowerCase())) return false;
     }
+    if (query.reasonNote && !matchesExportTextFilter(row.rejectionNote, query.reasonNote)) return false;
     if (query.utmSource && !matchesExportTextFilter(row.utmSource, query.utmSource)) return false;
     if (query.utmMedium && !matchesExportTextFilter(row.utmMedium, query.utmMedium)) return false;
     if (query.utmCampaign && !matchesExportTextFilter(row.utmCampaign, query.utmCampaign)) return false;

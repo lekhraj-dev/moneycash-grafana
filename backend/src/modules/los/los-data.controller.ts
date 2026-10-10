@@ -202,6 +202,12 @@ export class ExportApplicationsQueryDto {
   @MaxLength(600)
   reason?: string;
 
+  /** Free-text rejection note (`lead_status_note`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reasonNote?: string;
+
   /** YYYY-MM-DD */
   @IsOptional()
   @IsString()
@@ -250,6 +256,7 @@ function describeApplicationsExportFilters(query: ExportApplicationsQueryDto): s
     query.stage ? `stage ${cleanExportFilterValue(query.stage)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,
+    query.reasonNote ? `note ${cleanExportFilterValue(query.reasonNote, 60)}` : null,
     query.created ? `created ${cleanExportRangeValue(query.created)}` : null,
     query.modified ? `modified ${cleanExportRangeValue(query.modified)}` : null,
   ]);
@@ -318,6 +325,12 @@ export class ExportLeadsQueryDto {
   @MaxLength(600)
   reason?: string;
 
+  /** Free-text rejection note (`lead_status_note`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reasonNote?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(80)
@@ -362,6 +375,7 @@ function describeLeadsExportFilters(query: ExportLeadsQueryDto): string | null {
     query['pan-verified'] ? `pan status ${cleanExportFilterValue(query['pan-verified'], 20)}` : null,
     query.status ? `status ${cleanExportFilterValue(query.status)}` : null,
     query.reason ? `reason ${cleanExportFilterValue(query.reason)}` : null,
+    query.reasonNote ? `note ${cleanExportFilterValue(query.reasonNote, 60)}` : null,
     query.source ? `source ${cleanExportFilterValue(query.source)}` : null,
     query.created ? `created ${cleanExportRangeValue(query.created)}` : null,
   ]);
@@ -485,6 +499,7 @@ export class ExportLeadReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(40) customerType?: string;
   @IsOptional() @IsString() @MaxLength(200) leadStatus?: string;
   @IsOptional() @IsString() @MaxLength(120) reason?: string;
+  @IsOptional() @IsString() @MaxLength(200) reasonNote?: string;
   @IsOptional() @IsString() @MaxLength(100) utmSource?: string;
   @IsOptional() @IsString() @MaxLength(100) utmMedium?: string;
   @IsOptional() @IsString() @MaxLength(100) utmCampaign?: string;

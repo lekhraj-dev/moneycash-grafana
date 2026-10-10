@@ -966,6 +966,8 @@ export class LosApplicationService {
           return { details: { selectedLoanAmount: sortDir } };
         case 'status':
           return { applicationStatus: { displayName: sortDir } };
+        case 'reasonNote':
+          return { lead: { leadStatusNote: sortDir } };
         case 'modified':
           return { updatedAt: sortDir };
         case 'created':
@@ -1295,6 +1297,9 @@ export class LosApplicationService {
     if (modifiedRange) {
       and.push({ updatedAt: { gte: modifiedRange.start, lte: modifiedRange.end } });
     }
+
+    const reasonNote = query.reasonNote?.trim();
+    if (reasonNote) and.push({ lead: { leadStatusNote: { contains: reasonNote } } });
 
     return and.length > 0 ? { AND: and } : {};
   }

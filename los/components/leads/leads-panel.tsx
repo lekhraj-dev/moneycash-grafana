@@ -90,26 +90,11 @@ function PanPill({ lead }: { lead: LosLead }) {
 
 function RejectionReasonCell({ lead }: { lead: LosLead }) {
   const reason = lead.rejectionReason?.label?.trim() || null;
-  const note = lead.leadStatusNote?.trim() || null;
-  if (!reason && !note) {
-    return <span className="text-brand-muted">—</span>;
-  }
-
-  const title = [reason, note].filter(Boolean).join(' — ');
-
+  if (!reason) return <span className="text-brand-muted">—</span>;
   return (
-    <div className="min-w-[140px] max-w-[240px]" title={title}>
-      {reason ? (
-        <p className="m-0 text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-[#991b1b] line-clamp-2">
-          {reason}
-        </p>
-      ) : null}
-      {note ? (
-        <p className={`m-0 text-[0.72rem] font-semibold leading-snug text-brand-muted line-clamp-2 ${reason ? 'mt-0.5' : ''}`}>
-          {note}
-        </p>
-      ) : null}
-    </div>
+    <span className="block max-w-[320px] text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-[#991b1b] line-clamp-2" title={reason}>
+      {reason}
+    </span>
   );
 }
 
@@ -400,16 +385,33 @@ export function LeadsPanel() {
     {
       key: 'reason',
       label: 'Rejection reason',
-      headerClassName: 'min-w-[160px]',
+      headerClassName: 'min-w-[320px]',
       getFilterValue: (row) => row.rejectionReason?.code ?? '',
-      getSortValue: (row) =>
-        (row.rejectionReason?.label ?? row.leadStatusNote ?? '').toLowerCase(),
+      getSortValue: (row) => (row.rejectionReason?.label ?? '').toLowerCase(),
       filter: {
         type: 'multi-select',
         placeholder: 'Reasons',
         options: rejectionReasonOptions,
       },
       render: (lead) => <RejectionReasonCell lead={lead} />,
+    },
+    {
+      key: 'reasonNote',
+      label: 'Rejection note',
+      headerClassName: 'min-w-[440px]',
+      getFilterValue: (row) => row.leadStatusNote?.trim() ?? '',
+      getSortValue: (row) => (row.leadStatusNote ?? '').toLowerCase(),
+      filter: { type: 'text', placeholder: 'Search note…' },
+      render: (lead) => {
+        const note = lead.leadStatusNote?.trim();
+        return note ? (
+          <span className="block max-w-[440px] text-[0.78rem] font-semibold leading-snug text-brand-text line-clamp-2" title={note}>
+            {note}
+          </span>
+        ) : (
+          <span className="text-brand-muted">—</span>
+        );
+      },
     },
     {
       key: 'source',
@@ -475,7 +477,7 @@ export function LeadsPanel() {
         onRetry={() => void loadLeads()}
         emptyMessage="No leads available right now."
         noResultsMessage="No leads match your filters."
-        minWidth="1480px"
+        minWidth="1680px"
         pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
         remote={{
           page,
