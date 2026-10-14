@@ -5,7 +5,7 @@ export default function VendorApisPage() {
   return (
     <CrmShell
       title="Vendor APIs"
-      subtitle="Switch vendor APIs on/off and register primary or backup vendors (e.g. CIBIL fetch)."
+      subtitle="Edit vendor APIs, switch them on/off, and register primary or backup vendors (e.g. CIBIL fetch)."
     >
       <VendorApiConfigPanel />
     </CrmShell>

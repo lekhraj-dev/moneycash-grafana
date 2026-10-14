@@ -7,11 +7,15 @@ import {
   isPostBreRejectionEnforceable,
 } from '../../../../common/constants/application.constants';
 import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
+import { REJECTION_REASON } from '../../../../common/constants/rejection-reason.constants';
 import { CibilCreditAssessmentService } from '../../../../common/cibil/cibil-credit-assessment.service';
 import { SmsService } from '../../../../common/sms/sms.service';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { ApplicationRepository } from '../../infrastructure/repositories/application.repository';
-import { CheckLoanEligibilityUseCase } from '../use-cases/check-loan-eligibility.use-case';
+import {
+  AvgUnsecuredLoanBelowMinError,
+  CheckLoanEligibilityUseCase,
+} from '../use-cases/check-loan-eligibility.use-case';
 
 export type PostBureauOfferResult =
   | { ok: true }
@@ -89,7 +93,27 @@ export class PostBureauOfferService {
       };
     }
 
-    const { preApprovedAmountInr } = await this.checkLoanEligibility.computeForLead(params.leadId);
+    let preApprovedAmountInr: number;
+    try {
+      ({ preApprovedAmountInr } = await this.checkLoanEligibility.computeForLead(params.leadId));
+    } catch (err) {
+      if (!(err instanceof AvgUnsecuredLoanBelowMinError)) throw err;
+      const note = `Average unsecured exposure ${err.averageInr} INR is below minimum loan amount ${err.minLoanAmountInr} INR.`;
+      await this.rejectLeadAndApplication({
+        leadId: params.leadId,
+        customerId: params.customerId,
+        note,
+        rejectionReasonCode: REJECTION_REASON.AVG_UNSECURED_LOAN_BELOW_MIN,
+        cibilScore: postBre.cibilScore,
+        ineligibleReason: note,
+      });
+      return {
+        ok: false,
+        rejectReason: note,
+        rejectionReasonCode: REJECTION_REASON.AVG_UNSECURED_LOAN_BELOW_MIN,
+        cibilScore: postBre.cibilScore,
+      };
+    }
     const approved = new Prisma.Decimal(preApprovedAmountInr);
 
     const convertedLeadStatus = await this.prisma.client.leadStatus.findFirst({

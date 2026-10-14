@@ -87,6 +87,22 @@ export function isCibilTradelineOpen(tradeline: Record<string, unknown>): boolea
   return true;
 }
 
+/**
+ * Credit-card amount when high credit, sanctioned limit, or both are positive.
+ * Both positive: the lower one. Only one positive: that one. Neither: null.
+ */
+export function creditCardExposureInr(tradeline: Record<string, unknown>): number | null {
+  const granted = asRecord(tradeline.GrantedTrade);
+  const high = parseInrAmount(tradeline.highBalance ?? tradeline.HighBalance);
+  const limit = granted ? parseInrAmount(granted.CreditLimit) : null;
+  const highOk = high != null && high > 0;
+  const limitOk = limit != null && limit > 0;
+  if (highOk && limitOk) return Math.min(high, limit);
+  if (highOk) return high;
+  if (limitOk) return limit;
+  return null;
+}
+
 export function getTradelineExposureInr(
   tradeline: Record<string, unknown>,
   accountTypeSymbol: string | null,
@@ -95,13 +111,13 @@ export function getTradelineExposureInr(
   const isCreditCard =
     accountTypeSymbol != null && CIBIL_CREDIT_CARD_ACCOUNT_TYPE_SYMBOLS.has(accountTypeSymbol);
 
-  if (isCreditCard && granted) {
-    const limit = parseInrAmount(granted.CreditLimit);
-    if (limit != null && limit > 0) return limit;
+  if (isCreditCard) {
+    const cardAmount = creditCardExposureInr(tradeline);
+    if (cardAmount != null) return cardAmount;
   }
 
   const high = parseInrAmount(tradeline.highBalance ?? tradeline.HighBalance);
-  if (high != null && high > 0) return high;
+  if (!isCreditCard && high != null && high > 0) return high;
 
   const current = parseInrAmount(tradeline.currentBalance ?? tradeline.CurrentBalance);
   if (current != null && current > 0) return current;

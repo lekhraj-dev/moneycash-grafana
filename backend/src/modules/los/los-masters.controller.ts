@@ -245,7 +245,7 @@ export class LosMastersController {
   }
 
   @Patch('vendor-api-configs/:id')
-  @ApiOperation({ summary: 'Update vendor API config (status switch, priority, notes)' })
+  @ApiOperation({ summary: 'Update vendor API config (code, name, vendor, priority, status, notes)' })
   vendorApiConfigsPatch(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateVendorApiConfigDto) {
     return this.vendorApiConfig.update(id, body);
   }

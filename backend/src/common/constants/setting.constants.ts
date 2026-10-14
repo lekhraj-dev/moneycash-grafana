@@ -36,7 +36,7 @@ export const SettingKey = {
     },
     CUSTOMER_AUTH_COOKIE_NAME: {
         key: 'CUSTOMER_AUTH_COOKIE_NAME',
-        default: 'mc_sid',
+        default: 'cs_sid',
         description: 'HttpOnly cookie name for opaque customer session id (server-side session in Redis)',
     },
     CUSTOMER_SESSION_TTL_MS: {
@@ -83,6 +83,13 @@ export const SettingKey = {
         key: 'MAX_LOAN_AMOUNT',
         default: '30000',
         description: 'Maximum loan amount that can be offered',
+    },
+    CAP_AT_AVG_UNSECURED_LOAN: {
+        key: 'CAP_AT_AVG_UNSECURED_LOAN',
+        default: 'true',
+        seedActive: true,
+        description:
+            'When active, if the assigned credit limit is above the average unsecured tradeline exposure (open and closed, including credit cards), cap the offer at that average rounded down to the nearest 500. If the average, or that rounded amount, is below MIN_LOAN_AMOUNT, do not offer a loan.',
     },
     BUREAU_FETCH_ENABLED: {
         key: 'BUREAU_FETCH_ENABLED',

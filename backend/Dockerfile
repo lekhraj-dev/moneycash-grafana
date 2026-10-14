@@ -63,6 +63,9 @@ COPY --from=builder --chown=appuser:appuser /app/package.json ./
 # Copy assets (loan document templates, etc.)
 COPY --from=builder --chown=appuser:appuser /app/assets ./assets
 
+# Signing PFX is not in the image. The API task writes it here at start.
+RUN install -d -o appuser -g appuser /app/storage/digital-signin
+
 USER appuser
 
 EXPOSE 4001

@@ -209,7 +209,7 @@ export const CIBIL_UNSECURED_ACCOUNT_TYPE_SYMBOLS = new Set([
   //'99', // Current Unsecured (portfolio group)
 ]);
 
-/** Credit card account types use sanctioned limit when available. */
+/** Credit cards use the lower of high credit and sanctioned limit when both are positive. */
 export const CIBIL_CREDIT_CARD_ACCOUNT_TYPE_SYMBOLS = new Set(['10']);
 
 /**

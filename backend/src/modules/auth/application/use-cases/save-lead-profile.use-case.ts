@@ -58,10 +58,13 @@ export class SaveLeadProfileUseCase {
       throw new UnauthorizedException('Customer not found.');
     }
 
+
+    this.logger.debug('dto', dto);;
+    this.logger.debug('session.sub', session.sub);
     const leadRow = dto.leadUuid
       ? await this.leads.findByUuidForCustomer(dto.leadUuid, customer.id)
       : await this.leads.findActiveSummaryForCustomer(customer.id);
-
+    this.logger.debug('leadRow', leadRow);
     if (!leadRow) {
       throw new NotFoundException('No matching active lead was found.');
     }

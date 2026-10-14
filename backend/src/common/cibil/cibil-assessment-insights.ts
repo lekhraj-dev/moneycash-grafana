@@ -35,6 +35,10 @@ export type CibilAssessmentInsights = {
   totalEnq: number;
   settledLoansCounts: number;
   totalOverdueAmounts: number;
+  /** Sum of exposure across open and closed unsecured tradelines (same basis as the offer). */
+  unsecuredLoansAmountInr: number;
+  /** floor(unsecuredLoansAmountInr / noOfUnsecuredLoans); null when there are none. */
+  avgUnsecuredLoanAmountInr: number | null;
   defaultLoans: string[];
   writeoffLoan: string[];
   settledLoan: string[];
@@ -226,6 +230,8 @@ function emptyInsights(riskScore: number | null): CibilAssessmentInsights {
     totalEnq: 0,
     settledLoansCounts: 0,
     totalOverdueAmounts: 0,
+    unsecuredLoansAmountInr: 0,
+    avgUnsecuredLoanAmountInr: null,
     defaultLoans: [],
     writeoffLoan: [],
     settledLoan: [],
@@ -274,8 +280,10 @@ export function extractCibilAssessmentInsights(
     out.noOfLoans += 1;
     if (accountType && CREDIT_CARD_ACCOUNT_TYPES.has(accountType)) out.noOfCreditcards += 1;
     if (accountType === GOLD_LOAN_ACCOUNT_TYPE) out.noOfGoldLoans += 1;
-    if (isUnsecured) out.noOfUnsecuredLoans += 1;
-    else out.noOfSecuredLoans += 1;
+    if (isUnsecured) {
+      out.noOfUnsecuredLoans += 1;
+      out.unsecuredLoansAmountInr += parsedLine?.exposureInr ?? 0;
+    } else out.noOfSecuredLoans += 1;
 
     out.totalOverdueAmounts += parseInrAmount(granted?.amountPastDue ?? lineRec.amountPastDue);
 
@@ -353,6 +361,9 @@ export function extractCibilAssessmentInsights(
       }
     }
   }
+
+  out.avgUnsecuredLoanAmountInr =
+    out.noOfUnsecuredLoans > 0 ? Math.floor(out.unsecuredLoansAmountInr / out.noOfUnsecuredLoans) : null;
 
   return out;
 }

@@ -47,7 +47,9 @@ export async function updateVendorApiConfig(
   token: string,
   id: number,
   data: {
+    apiCode?: string;
     apiName?: string;
+    vendorName?: string;
     priority?: number;
     status?: string;
     notes?: string | null;

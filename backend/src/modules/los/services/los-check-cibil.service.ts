@@ -5,7 +5,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { loadLoanAmountBounds } from '../../../common/bre/bre-settings.loader';
 import { PostBreCheckService } from '../../../common/bre/post-bre-check.service';
+import {
+  applyAverageUnsecuredCap,
+  loadCapAtAvgUnsecuredLoanEnabled,
+} from '../../../common/cibil/credit-limit-average-cap';
 import { BureauReportPdfService } from '../../../common/cibil/bureau-report-pdf.service';
 import { CibilCreditAssessmentService } from '../../../common/cibil/cibil-credit-assessment.service';
 import { computeOpenUnsecuredExposureBreakdown } from '../../../common/cibil/cibil-tradeline.parser';
@@ -701,14 +706,8 @@ export class LosCheckCibilService {
     }
 
     const rawPayload = await this.bureauReports.findLatestRawPayloadForLead(lead.id);
-    let approved: Prisma.Decimal | null = null;
-    if (rawPayload != null) {
-      const { totalUnsecuredExposureInr } = computeOpenUnsecuredExposureBreakdown(rawPayload);
-      const tier = await this.creditLimitTiers.resolveMaxBulletLoan(totalUnsecuredExposureInr);
-      if (tier) {
-        approved = new Prisma.Decimal(tier.maxBulletLoan);
-      }
-    }
+    const approved =
+      rawPayload != null ? await this.resolveCappedPreApprovedAmount(rawPayload) : null;
 
     const appStatusId =
       journeyComplete || progressedPastOffer ? inReviewAppStatus.id : draftAppStatus.id;
@@ -745,6 +744,27 @@ export class LosCheckCibilService {
     return { journeyComplete };
   }
 
+  /** Same ceiling as customer eligibility: tier clamp, then the average-unsecured cap when that setting is active. */
+  private async resolveCappedPreApprovedAmount(rawPayload: unknown): Promise<Prisma.Decimal | null> {
+    const exposure = computeOpenUnsecuredExposureBreakdown(rawPayload);
+    const tier = await this.creditLimitTiers.resolveMaxBulletLoan(exposure.totalUnsecuredExposureInr);
+    if (!tier) return null;
+
+    const bounds = await loadLoanAmountBounds({ client: this.prisma.client });
+    const assignedInr = Math.min(
+      bounds.maxLoanAmountInr,
+      Math.max(bounds.minLoanAmountInr, Math.floor(tier.maxBulletLoan)),
+    );
+    const cap = applyAverageUnsecuredCap({
+      enabled: await loadCapAtAvgUnsecuredLoanEnabled(this.prisma.client),
+      assignedInr,
+      lines: exposure.lines,
+      minLoanAmountInr: bounds.minLoanAmountInr,
+    });
+    if (cap.kind !== 'offer') return null;
+    return new Prisma.Decimal(cap.amountInr);
+  }
+
   private async convertLeadWithOffer(leadId: bigint, customerId: bigint): Promise<void> {
     const convertedLeadStatus = await this.prisma.client.leadStatus.findFirst({
       where: { name: LEAD_STATUS.CONVERTED, isActive: true },
@@ -756,14 +776,8 @@ export class LosCheckCibilService {
     }
 
     const rawPayload = await this.bureauReports.findLatestRawPayloadForLead(leadId);
-    let approved: Prisma.Decimal | null = null;
-    if (rawPayload != null) {
-      const { totalUnsecuredExposureInr } = computeOpenUnsecuredExposureBreakdown(rawPayload);
-      const tier = await this.creditLimitTiers.resolveMaxBulletLoan(totalUnsecuredExposureInr);
-      if (tier) {
-        approved = new Prisma.Decimal(tier.maxBulletLoan);
-      }
-    }
+    const approved =
+      rawPayload != null ? await this.resolveCappedPreApprovedAmount(rawPayload) : null;
 
     await this.prisma.client.$transaction(async (tx) => {
       const application = await this.ensureDraftApplication(tx, leadId, customerId);

@@ -177,6 +177,148 @@ function AddVendorApiModal({
   );
 }
 
+function EditVendorApiModal({
+  item,
+  onClose,
+  onSubmit,
+}: {
+  item: LosVendorApiConfig;
+  onClose: () => void;
+  onSubmit: (data: {
+    apiCode: string;
+    apiName: string;
+    vendorName: string;
+    priority: number;
+    status: string;
+    notes: string | null;
+  }) => Promise<unknown>;
+}) {
+  const [apiCode, setApiCode] = useState(item.apiCode);
+  const [apiName, setApiName] = useState(item.apiName);
+  const [vendorName, setVendorName] = useState(item.vendorName);
+  const [priority, setPriority] = useState(String(item.priority));
+  const [status, setStatus] = useState(item.status.toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE');
+  const [notes, setNotes] = useState(item.notes ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      const priorityNum = Number.parseInt(priority, 10);
+      await onSubmit({
+        apiCode: apiCode.trim().toLowerCase(),
+        apiName: apiName.trim(),
+        vendorName: vendorName.trim(),
+        priority: Number.isFinite(priorityNum) ? priorityNum : 1,
+        status,
+        notes: notes.trim() ? notes.trim() : null,
+      });
+      onClose();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : 'Unable to update vendor API.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ModalShell
+      title="Edit vendor API"
+      subtitle="Update the vendor, priority, or status. The lowest ACTIVE priority is still called first."
+      onClose={onClose}
+    >
+      <form className="grid gap-4" onSubmit={handleSubmit}>
+        <label className="grid gap-1.5">
+          <span className="text-[0.9rem] font-bold">API code</span>
+          <input
+            className="los-input"
+            value={apiCode}
+            onChange={(event) => setApiCode(event.target.value)}
+            placeholder="cibil_fetch"
+            maxLength={64}
+            required
+          />
+        </label>
+        <label className="grid gap-1.5">
+          <span className="text-[0.9rem] font-bold">API name</span>
+          <input
+            className="los-input"
+            value={apiName}
+            onChange={(event) => setApiName(event.target.value)}
+            placeholder="CIBIL fetch"
+            maxLength={120}
+            required
+          />
+        </label>
+        <label className="grid gap-1.5">
+          <span className="text-[0.9rem] font-bold">Vendor name</span>
+          <input
+            className="los-input"
+            value={vendorName}
+            onChange={(event) => setVendorName(event.target.value)}
+            placeholder="Tenacio"
+            maxLength={80}
+            required
+          />
+        </label>
+        <label className="grid gap-1.5">
+          <span className="text-[0.9rem] font-bold">Priority</span>
+          <input
+            className="los-input"
+            type="number"
+            min={1}
+            max={99}
+            value={priority}
+            onChange={(event) => setPriority(event.target.value)}
+            required
+          />
+          <span className="text-[0.78rem] text-brand-muted">
+            1 = primary, 2+ = fallback (tried automatically when the primary errors).
+          </span>
+        </label>
+        <label className="grid gap-1.5">
+          <span className="text-[0.9rem] font-bold">Status</span>
+          <select className="los-input" value={status} onChange={(event) => setStatus(event.target.value)}>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="INACTIVE">INACTIVE</option>
+          </select>
+        </label>
+        <label className="grid gap-1.5">
+          <span className="text-[0.9rem] font-bold">Notes</span>
+          <input
+            className="los-input"
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            maxLength={255}
+          />
+        </label>
+
+        {error ? (
+          <div className="rounded-[10px] border border-[rgba(231,95,95,0.22)] bg-[rgba(255,241,241,0.92)] p-[10px_14px] text-[0.86rem] text-[#8d3434]">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[40px] flex-1 cursor-pointer rounded-[8px] border border-[rgba(23,44,113,0.14)] bg-transparent font-bold text-brand-text"
+          >
+            Cancel
+          </button>
+          <button type="submit" className="los-btn-primary flex-1" disabled={saving}>
+            {saving ? 'Saving...' : 'Save changes'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
+  );
+}
+
 export function VendorApiConfigPanel() {
   const [rows, setRows] = useState<LosVendorApiConfig[]>([]);
   const [loading, setLoading] = useState(true);
@@ -184,6 +326,7 @@ export function VendorApiConfigPanel() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<LosVendorApiConfig | null>(null);
 
   const loadRows = useCallback(async (tokenOverride?: string) => {
     const token = tokenOverride ?? getLosToken();
@@ -309,29 +452,51 @@ export function VendorApiConfigPanel() {
       sortable: false,
       filter: false,
       render: (item) => (
-        <IconButton
-          title={item.status.toUpperCase() === 'ACTIVE' ? 'Switch off' : 'Switch on'}
-          tone={item.status.toUpperCase() === 'ACTIVE' ? 'danger' : 'default'}
-          disabled={busyKey === `vendor-api-${item.id}`}
-          onClick={() => {
-            void handleToggleStatus(item);
-          }}
-        >
-          <svg
-            width={14}
-            height={14}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden
+        <div className="flex items-center gap-2">
+          <IconButton
+            title="Edit vendor API"
+            disabled={busyKey === `vendor-api-${item.id}`}
+            onClick={() => setEditing(item)}
           >
-            <path d="M12 2v10" />
-            <path d="M18.4 6.6a8 8 0 1 1-12.8 0" />
-          </svg>
-        </IconButton>
+            <svg
+              width={14}
+              height={14}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+            </svg>
+          </IconButton>
+          <IconButton
+            title={item.status.toUpperCase() === 'ACTIVE' ? 'Switch off' : 'Switch on'}
+            tone={item.status.toUpperCase() === 'ACTIVE' ? 'danger' : 'default'}
+            disabled={busyKey === `vendor-api-${item.id}`}
+            onClick={() => {
+              void handleToggleStatus(item);
+            }}
+          >
+            <svg
+              width={14}
+              height={14}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M12 2v10" />
+              <path d="M18.4 6.6a8 8 0 1 1-12.8 0" />
+            </svg>
+          </IconButton>
+        </div>
       ),
     },
   ], [busyKey]);
@@ -345,8 +510,8 @@ export function VendorApiConfigPanel() {
           <div>
             <h2 className="m-0 text-[1.15rem] font-extrabold tracking-[-0.03em]">Vendor APIs</h2>
             <p className="m-0 mt-1 max-w-[70ch] text-[0.86rem] leading-[1.5] text-brand-muted">
-              Switch vendor APIs on or off. The lowest ACTIVE priority is called first; the next
-              ACTIVE vendor is used automatically as a fallback when it errors.
+              Edit a vendor API, or switch it on or off. The lowest ACTIVE priority is called first;
+              the next ACTIVE vendor is used automatically as a fallback when it errors.
             </p>
           </div>
           <button type="button" className="los-btn-primary" onClick={() => setAdding(true)}>
@@ -377,6 +542,18 @@ export function VendorApiConfigPanel() {
           onClose={() => setAdding(false)}
           onSubmit={(data) =>
             runAction('vendor-api-create', (token) => createVendorApiConfig(token, data))
+          }
+        />
+      ) : null}
+
+      {editing ? (
+        <EditVendorApiModal
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSubmit={(data) =>
+            runAction(`vendor-api-${editing.id}`, (token) =>
+              updateVendorApiConfig(token, editing.id, data),
+            )
           }
         />
       ) : null}
