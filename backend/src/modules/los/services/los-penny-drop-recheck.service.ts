@@ -8,12 +8,12 @@ import {
   PENNY_DROP_FAILED_NOTE,
 } from '../../../common/constants/bank.constants';
 import { SettingKey } from '../../../common/constants/setting.constants';
-import { isTenacioVendorBusinessSuccess } from '../../../common/kyc/aadhaar-vendor-parse.util';
+import { isPennyDropBusinessSuccess } from '../../../common/vendor/credostack/credostack-penny-drop-response.util';
 import {
   compareJourneyNameToPennyDrop,
   extractPennyDropBankName,
 } from '../../../common/kyc/penny-drop-name-match.util';
-import { BankTenacioVendorService } from '../../../common/vendor/bank-tenacio-vendor.service';
+import { CredostackPennyDropService } from '../../../common/vendor/credostack/credostack-penny-drop.service';
 import { pennyDropVendorFailMessage } from '../../../common/vendor/penny-drop-vendor.util';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { canRecheckPennyDrop } from '../penny-drop-grant-retry.util';
@@ -34,7 +34,7 @@ export class LosPennyDropRecheckService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly bankVendor: BankTenacioVendorService,
+    private readonly bankVendor: CredostackPennyDropService,
   ) {}
 
   /**
@@ -132,7 +132,7 @@ export class LosPennyDropRecheckService {
     }
 
     const vendor = pennyOut.vendorBody ?? null;
-    const pennyOk = pennyOut.ok && isTenacioVendorBusinessSuccess(vendor);
+    const pennyOk = pennyOut.ok && isPennyDropBusinessSuccess(vendor);
     const currentStatus = application.applicationStatus.name;
 
     if (!pennyOk) {

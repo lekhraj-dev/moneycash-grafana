@@ -36,6 +36,7 @@ export function classifyVendorApiLogOutcome(
 
   if (httpStatus >= 200 && httpStatus < 300) {
     if (responsePayload != null && typeof responsePayload === 'object') {
+      if ((responsePayload as { status?: unknown }).status === false) return 'failure';
       const status =
         typeof (responsePayload as { status?: unknown }).status === 'string'
           ? (responsePayload as { status: string }).status.trim().toLowerCase()

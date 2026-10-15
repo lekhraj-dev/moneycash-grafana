@@ -74,6 +74,8 @@ export type VendorApiCallOptions<TBody = unknown> = {
   bodyEncoding?: 'json' | 'form';
   /** Optional FK linking this call to a lead, for cross-table joins on the audit log. */
   leadId?: bigint | null;
+  /** When true, a 5xx never marks the lead INTERNAL_ERROR (the caller handles the failure itself). */
+  skipInternalErrorEscalation?: boolean;
   /** Override the default request timeout (ms). */
   timeoutMs?: number;
   /**
@@ -252,7 +254,8 @@ export class VendorApiService {
     if (opts.leadId != null) {
       if (
         isVendorApi5xxFailure({ httpStatus, body: parsedResponse }) &&
-        !isAadhaarXmlOtpFallbackService(opts.serviceName)
+        !isAadhaarXmlOtpFallbackService(opts.serviceName) &&
+        !opts.skipInternalErrorEscalation
       ) {
         void this.internalError
           .handleVendor5xx({

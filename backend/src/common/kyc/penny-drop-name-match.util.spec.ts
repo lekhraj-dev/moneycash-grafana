@@ -63,3 +63,11 @@ describe('penny-drop-name-match.util', () => {
     expect(result).toMatchObject({ matched: false, reason: 'vendor_name_mismatch' });
   });
 });
+
+describe('extractPennyDropBankName nested payloads', () => {
+  it('reads data.result.beneficiary_name', () => {
+    expect(
+      extractPennyDropBankName({ status: 'success', data: { result: { beneficiary_name: 'RAM KUMAR' } } }),
+    ).toBe('RAM KUMAR');
+  });
+});
