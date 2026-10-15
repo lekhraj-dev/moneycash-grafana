@@ -23,6 +23,7 @@ import { LosDenyAgentGuard } from './auth/los-deny-agent.guard';
 import { LosAdminGuard } from './auth/los-admin.guard';
 import type { LosSessionPayload } from './auth/los-session.service';
 import { CheckCibilDto } from './dto/check-cibil.dto';
+import { RecheckPennyDropDto } from './dto/recheck-penny-drop.dto';
 import { RejectWorkspaceRecordDto } from './dto/reject-workspace-record.dto';
 import { WaiveLoanChargesDto } from './dto/waive-loan-charges.dto';
 import { ManualDisbursalExportDto } from './dto/manual-disbursal-export.dto';
@@ -989,10 +990,19 @@ export class LosDataController {
   @UseGuards(LosDenyAgentGuard)
   @ApiOperation({
     summary:
-      'Grant one more penny-drop (bank verification) attempt when the customer has used the configured maximum',
+      'Grant one more penny-drop attempt when the customer has used the configured maximum. Their next try starts on the next priority vendor after the last attempt.',
   })
   grantPennyDropAttempt(@Param('applicationUuid') applicationUuid: string) {
     return this.losApplication.grantPennyDropAttempt(applicationUuid);
+  }
+
+  @Get('applications/:applicationUuid/bank/penny-drop-vendors')
+  @UseGuards(LosDenyAgentGuard)
+  @ApiOperation({
+    summary: 'List ACTIVE penny-drop vendors from vendor API config for the LOS recheck menu',
+  })
+  pennyDropVendors() {
+    return this.losPennyDropRecheck.listVendors();
   }
 
   @Post('applications/:applicationUuid/bank/recheck-penny-drop')
@@ -1001,8 +1011,11 @@ export class LosDataController {
     summary:
       'Re-run penny drop on the last submitted bank account. Does not use a customer attempt.',
   })
-  recheckPennyDrop(@Param('applicationUuid') applicationUuid: string) {
-    return this.losPennyDropRecheck.recheck(applicationUuid);
+  recheckPennyDrop(
+    @Param('applicationUuid') applicationUuid: string,
+    @Body() body: RecheckPennyDropDto,
+  ) {
+    return this.losPennyDropRecheck.recheck(applicationUuid, body?.vendor);
   }
 
   @Get('applications/:applicationUuid/kyc/selfie-photo')

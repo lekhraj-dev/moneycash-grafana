@@ -139,6 +139,8 @@ model ApplicationBankAccountDetail {
   status              Boolean
   /// 0–100 fuzzing score between accountHolderName and nameAtBank. Null when a name was missing.
   nameMatchScore      Int?     @map("name_match_score") @db.SmallInt
+  /// Penny-drop vendor that produced this attempt (vendor_api_config `vendor_name`).
+  vendorName          String?  @map("vendor_name") @db.VarChar(80)
   pennyDropVendorJson Json?    @map("penny_drop_vendor_json")
   createdAt           DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.DateTime(3)

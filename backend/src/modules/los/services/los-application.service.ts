@@ -12,6 +12,8 @@ import {
   pickTenacioVendorErrorMessage,
 } from '../../../common/kyc/aadhaar-vendor-parse.util';
 import { extractVendorServiceError } from '../../../common/vendor/vendor-api-error.util';
+import { summarizePennyDropResponse } from '../../../common/vendor/penny-drop-vendor.util';
+import { PennyDropVendorService } from '../../../common/vendor/penny-drop-vendor.service';
 import { resolveCibilVendorDisplayName } from '../../../common/vendor/cibil-vendor.util';
 import { classifyVendorApiLogOutcome } from '../../../common/vendor/vendor-api-log-outcome.util';
 import {
@@ -612,6 +614,7 @@ export class LosApplicationService {
     private readonly cibilCreditAssessment: CibilCreditAssessmentService,
     private readonly kycCompletion: KycCompletionService,
     private readonly losCheckCibil: LosCheckCibilService,
+    private readonly pennyDropVendors: PennyDropVendorService,
   ) {}
 
   private applicationQueueWhere(
@@ -1385,6 +1388,8 @@ export class LosApplicationService {
             nameAtBank: true,
             status: true,
             nameMatchScore: true,
+            vendorName: true,
+            pennyDropVendorJson: true,
             createdAt: true,
           },
         },
@@ -1662,6 +1667,9 @@ export class LosApplicationService {
         nameAtBank: attempt.nameAtBank,
         status: attempt.status,
         nameMatchScore: attempt.nameMatchScore,
+        vendorName: attempt.vendorName,
+        vendorMessage: summarizePennyDropResponse(attempt.pennyDropVendorJson),
+        vendorResponse: attempt.pennyDropVendorJson,
         createdAt: attempt.createdAt.toISOString(),
       })),
       canEnableAadhaarReattempt: canEnableAadhaarReattempt({
@@ -2768,6 +2776,7 @@ export class LosApplicationService {
   /**
    * Grants one more penny-drop attempt when the customer has used the configured maximum
    * and is stuck on bank details. Sets attempts used to (allowed - 1) so one try remains.
+   * The customer's next submit starts on the next priority vendor after their last attempt.
    */
   async grantPennyDropAttempt(applicationUuid: string): Promise<{
     success: true;
@@ -2775,6 +2784,8 @@ export class LosApplicationService {
     attemptsUsed: number;
     attemptsAllowed: number;
     attemptsRemaining: number;
+    /** Next priority vendor the customer journey will start on (null if none / wrap to primary). */
+    nextVendorName: string | null;
   }> {
     const [application, attemptsAllowed] = await Promise.all([
       this.prisma.client.application.findUnique({
@@ -2786,6 +2797,11 @@ export class LosApplicationService {
           loanAccount: { select: { disbursedAt: true } },
           applicationStatus: { select: { name: true } },
           lead: { select: { id: true, leadStatusNote: true, leadStatus: { select: { name: true } } } },
+          bankAccountDetails: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { vendorName: true },
+          },
         },
       }),
       this.loadPennyDropRetryCount(),
@@ -2811,6 +2827,10 @@ export class LosApplicationService {
     ) {
       throw new BadRequestException('This application is not eligible for another bank verification attempt.');
     }
+
+    const lastVendorName = application.bankAccountDetails[0]?.vendorName?.trim() || null;
+    const nextVendors = await this.pennyDropVendors.vendorsAfter(lastVendorName);
+    const nextVendorName = nextVendors[0]?.vendorName ?? null;
 
     const nextAttemptsUsed = Math.max(0, attemptsAllowed - 1);
     const leadWasRejected = application.lead.leadStatus.name === LEAD_STATUS.REJECTED;
@@ -2875,6 +2895,7 @@ export class LosApplicationService {
       attemptsUsed: nextAttemptsUsed,
       attemptsAllowed,
       attemptsRemaining: Math.max(0, attemptsAllowed - nextAttemptsUsed),
+      nextVendorName,
     };
   }
 

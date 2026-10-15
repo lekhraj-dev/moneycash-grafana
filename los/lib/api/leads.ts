@@ -352,6 +352,12 @@ export type LosApplicationDetails = {
     nameAtBank: string | null;
     status: boolean;
     nameMatchScore?: number | null;
+    /** Penny-drop vendor that produced this attempt (null for old rows with no matching log). */
+    vendorName?: string | null;
+    /** One-line summary of the vendor response, e.g. `Verified` or `422 · Account not found`. */
+    vendorMessage?: string | null;
+    /** Stored penny-drop vendor response JSON. */
+    vendorResponse?: unknown;
     createdAt: string;
   }>;
   /** True when LOS ops may re-enable KYC selfie (DigiLocker Aadhaar is kept if already captured). */
