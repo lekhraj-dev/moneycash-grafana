@@ -268,3 +268,20 @@ export function monthGrid(year: number, month: number): Array<{ ymd: string } | 
 }
 
 export const WEEKDAY_LABELS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
+
+/**
+ * Calendar-date match against a serialized range, ignoring the time part. Accepts a bare
+ * `YYYY-MM-DD` (DOB / due date) or a full ISO timestamp (created / disbursed), which is first
+ * reduced to its IST calendar day so it agrees with the backend's IST day-range filters.
+ * This is intentional: unlike the old browser-local `isoDateKey` filter, the same instant falls on
+ * the same day for every viewer regardless of their timezone.
+ */
+export function matchesDateRange(date: string | null | undefined, filterValue: string): boolean {
+  const rangeValue = parseDatetimeRange(filterValue);
+  if (!rangeValue) return true;
+  const raw = date?.trim() ?? '';
+  const instant = raw.length > 10 ? new Date(raw) : null;
+  const ymd = instant && !Number.isNaN(instant.getTime()) ? istYmd(getIstParts(instant)) : raw.slice(0, 10);
+  if (!parseYmd(ymd)) return false;
+  return ymdInRange(ymd, rangeValue.fromYmd, rangeValue.toYmd);
+}

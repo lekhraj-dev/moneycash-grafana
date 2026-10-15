@@ -7,6 +7,7 @@ import {
   readBureauFetchMode,
   type BureauFetchMode,
 } from '../../../../common/constants/bureau-fetch-settings.util';
+import {loadCapAtAvgUnsecuredLoanEnabled} from '../../../../common/cibil/credit-limit-average-cap';
 import {SettingKey} from '../../../../common/constants/setting.constants';
 import {loadRepayCoolingPeriodDays as readRepayCoolingPeriodDays} from '../../../../common/loan/repay-cooling-period.util';
 import {loadMinPayAmountInr as readMinPayAmountInr} from '../../../../common/loan/min-pay-amount.util';
@@ -369,6 +370,10 @@ export class SettingsRepository implements OnModuleInit {
       rejectedGenderIds: genderRows.map((r) => r.id),
       rejectedOccupationIds: occupationRows.map((r) => r.id),
     };
+  }
+
+  async isCapAtAvgUnsecuredLoanEnabled(): Promise<boolean> {
+    return loadCapAtAvgUnsecuredLoanEnabled(this.prisma.client);
   }
 
   async loadLoanCalculationSettings(): Promise<LoanCalculationSettings> {

@@ -33,6 +33,9 @@ export type BureauTenacioRequestBody = {
   input: BureauTenacioInput;
 };
 
+/** Explicit LOS recheck target. Omitting it keeps the configured fallback chain. */
+export type BureauRecheckVendor = 'tenacio' | 'cibil07';
+
 export type BureauFetchResult = {
   configured: boolean;
   skipReason?: string;
@@ -84,15 +87,19 @@ export class BureauFetchService {
    * Tenacio POST uses `TENACIO_CIBIL_URL` when set (full URL), otherwise
    * `${VENDOR_HOST}/${path}` with path from `TENACIO_CIBIL_SERVICE` or
    * {@link TENACIO_BUREAU_SOFT_PULL_SERVICE}.
+   *
+   * Pass `vendor` to pull from that integration only (no fallback). Used by
+   * the LOS application RECHECK menu (Tenacio or CIBIL07).
    */
   async fetchBureauFromTenacio(
     body: BureauTenacioRequestBody,
     leadId: bigint | null,
+    vendor?: BureauRecheckVendor,
   ): Promise<BureauFetchResult> {
     const bureauMode = await readBureauFetchMode(this.prisma.client);
     if (bureauMode === 2) {
       this.logger.debug(
-        `Tenacio bureau skipped (mock): BUREAU_FETCH_ENABLED=2 leadId=${leadId?.toString() ?? 'n/a'}`,
+        `Tenacio bureau skipped (mock): BUREAU_FETCH_ENABLED=2 leadId=${leadId?.toString() ?? 'n/a'} vendor=${vendor ?? 'chain'}`,
       );
       return {
         configured: true,
@@ -102,8 +109,12 @@ export class BureauFetchService {
         dummyPayload: true,
         isNewToCredit: false,
         serviceErrorMessage: null,
-        vendorKind: 'tenacio',
+        vendorKind: vendor ?? 'tenacio',
       };
+    }
+
+    if (vendor) {
+      return this.fetchBureauFromNamedVendor(body, leadId, vendor);
     }
 
     const vendorChain = await this.resolveCibilVendorChain();
@@ -155,6 +166,19 @@ export class BureauFetchService {
 
     // All vendors failed — lastResult holds the most meaningful failure.
     return lastResult as BureauFetchResult;
+  }
+
+  /** One vendor, no fallback. A miss is returned as that vendor's own result. */
+  private async fetchBureauFromNamedVendor(
+    body: BureauTenacioRequestBody,
+    leadId: bigint | null,
+    vendor: BureauRecheckVendor,
+  ): Promise<BureauFetchResult> {
+    const result =
+      vendor === 'cibil07'
+        ? await this.fetchBureauFromCibil07(body, leadId)
+        : await this.fetchDirectFromTenacio(body, leadId);
+    return { ...result, vendorKind: vendor };
   }
 
   /**

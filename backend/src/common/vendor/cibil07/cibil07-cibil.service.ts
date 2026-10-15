@@ -97,7 +97,11 @@ export class Cibil07CibilService {
       },
     });
 
-    const email = detail?.emailId?.trim() ?? '';
+    let email = detail?.emailId?.trim() ?? '';
+    if (!isProviderEmail(email)) {
+      const applicationEmail = await this.latestApplicationEmail(leadId);
+      if (isProviderEmail(applicationEmail)) email = applicationEmail;
+    }
     const pincode = detail?.pincode?.trim() ?? '';
     const address = joinAddressParts([detail?.addressLine1, detail?.addressLine2, detail?.city?.name]);
 
@@ -109,7 +113,7 @@ export class Cibil07CibilService {
 
     if (missing.length > 0 || !detail?.dateOfBirth) {
       return this.skip(
-        `CIBIL07 skipped (leadId=${leadId.toString()}): missing/invalid ${missing.join(', ')} on lead_detail.`,
+        `CIBIL07 skipped (leadId=${leadId.toString()}): missing/invalid ${missing.join(', ')}.`,
       );
     }
 
@@ -152,6 +156,16 @@ export class Cibil07CibilService {
       vendorBody,
       error: result.error,
     };
+  }
+
+  /** Address-step email lives on `lead_detail`; older journeys stored it only on `application_detail`. */
+  private async latestApplicationEmail(leadId: bigint): Promise<string> {
+    const application = await this.prisma.client.application.findFirst({
+      where: { leadId },
+      orderBy: { createdAt: 'desc' },
+      select: { details: { select: { emailId: true } } },
+    });
+    return application?.details?.emailId?.trim() ?? '';
   }
 
   private skip(skipReason: string): Cibil07CibilResult {

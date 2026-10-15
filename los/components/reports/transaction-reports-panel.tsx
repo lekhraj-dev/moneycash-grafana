@@ -142,6 +142,7 @@ export function TransactionReportsPanel() {
     {
       key: 'transaction',
       label: 'Transaction',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.transactionId,
       getSortValue: (row) => row.transactionId.toLowerCase(),
@@ -174,6 +175,7 @@ export function TransactionReportsPanel() {
     {
       key: 'customer',
       label: 'Customer name',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.fullName?.trim() ?? '',
       getSortValue: (row) => (row.fullName?.trim() ?? '').toLowerCase(),
@@ -212,7 +214,7 @@ export function TransactionReportsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.dateOfBirth ?? '',
       getSortValue: (row) => isoDateTimestamp(row.dateOfBirth),
-      filter: { type: 'date', placeholder: 'Date' },
+      filter: { type: 'date-range', placeholder: 'Date range' },
       cellClassName: 'text-brand-muted text-[0.78rem] whitespace-nowrap',
       render: (row) => formatDate(row.dateOfBirth),
     },
@@ -248,7 +250,7 @@ export function TransactionReportsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.dueDate ?? '',
       getSortValue: (row) => isoDateTimestamp(row.dueDate),
-      filter: { type: 'date', placeholder: 'Date' },
+      filter: { type: 'date-range', placeholder: 'Date range' },
       cellClassName: 'text-brand-muted text-[0.78rem] whitespace-nowrap',
       render: (row) => formatDate(row.dueDate),
     },
@@ -287,7 +289,7 @@ export function TransactionReportsPanel() {
   const interestTotal = reports.reduce((sum, row) => sum + (toNumber(row.interestReceived) ?? 0), 0);
 
   return (
-    <div className="grid gap-3">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
       {!loading && !fetchError ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           <SummaryCard label="Total transactions" value={reports.length} />
@@ -303,6 +305,8 @@ export function TransactionReportsPanel() {
         columns={columns}
         getRowKey={(row) => row.uuid}
         entityLabel="transactions"
+        variant="queue"
+        tableId="transaction-reports"
         loading={loading}
         error={fetchError}
         onRetry={() => void load()}

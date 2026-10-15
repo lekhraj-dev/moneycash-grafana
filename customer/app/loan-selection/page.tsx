@@ -260,6 +260,10 @@ export default function LoanSelectionPage() {
       }
       router.replace(CUSTOMER_EMAIL_JOURNEY_PATH);
     } catch (e) {
+      if (e instanceof ApiRequestError && e.statusCode === 403) {
+        router.replace('/thank-you-interest');
+        return;
+      }
       setSettingsError(e instanceof Error ? e.message : 'Unable to save loan selection.');
       setIsSaving(false);
     }

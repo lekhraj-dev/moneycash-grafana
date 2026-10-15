@@ -1,8 +1,10 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
-import { LOAN_STATUS } from '../../../../common/constants/loan.constants';
+import { REPAID_LOAN_ACCOUNT_WHERE } from '../../../../common/constants/loan.constants';
 import { generateLeadNumber } from '../../../../common/loan/application-number.util';
+import { resolveCustomerTypeForNewLead } from '../../../../common/loan/customer-recurring-status.util';
+import { CustomerTypeService } from '../../../../common/customer-type/customer-type.service';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import type { DbClient } from './db.client';
 
@@ -10,7 +12,10 @@ const LEAD_NUMBER_CREATE_ATTEMPTS = 8;
 
 @Injectable()
 export class LeadRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
+  ) {}
 
   private db(tx?: DbClient) {
     return tx ?? this.prisma.client;
@@ -57,12 +62,16 @@ export class LeadRepository {
     params: { customerId: bigint; leadStatusId: number },
     tx?: DbClient
   ) {
+    const customerTypeId = await this.customerTypeService.getIdByKey(
+      await resolveCustomerTypeForNewLead(this.db(tx), params.customerId),
+    );
     let lastError: unknown;
     for (let attempt = 0; attempt < LEAD_NUMBER_CREATE_ATTEMPTS; attempt += 1) {
       try {
         return await this.db(tx).lead.create({
           data: {
             customerId: params.customerId,
+            customerTypeId,
             leadStatusId: params.leadStatusId,
             leadNumber: generateLeadNumber(),
           },
@@ -176,7 +185,7 @@ export class LeadRepository {
 
   /**
    * Prior lead_detail for a recurring customer only: a loan was disbursed and
-   * repaid successfully (CLOSED). Written-off, rejected, or unfinished apps do not count.
+   * repaid successfully (CLOSED or SETTLED). Written-off, rejected, or unfinished apps do not count.
    */
   async findLatestPriorLeadDetailForCustomer(customerId: bigint, excludeLeadId: bigint, tx?: DbClient) {
     const include = {
@@ -188,8 +197,7 @@ export class LeadRepository {
     const repaid = await this.db(tx).loanAccount.findFirst({
       where: {
         customerId,
-        closedAt: { not: null },
-        loanStatus: { name: LOAN_STATUS.CLOSED, isActive: true },
+        ...REPAID_LOAN_ACCOUNT_WHERE,
         application: { leadId: { not: excludeLeadId } },
       },
       orderBy: { closedAt: 'desc' },

@@ -4,36 +4,34 @@ import type { Response } from 'express';
 import { APPLICATION_STATUS } from '../../../common/constants/application.constants';
 import { LOAN_STATUS } from '../../../common/constants/loan.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
-import { CUSTOMER_TYPE_LABEL } from '../../../common/constants/customer-type.constants';
-import {
-  loadClosedLoanLeadIdsByCustomer,
-  resolveCustomerType,
-  type ClosedLoanLeadIdsByCustomer,
-} from '../../../common/loan/customer-recurring-status.util';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import {
   LEAD_REPORT_REPAYMENT_STATUS,
   resolveLeadReportRepaymentStatus,
 } from '../../../common/loan/lead-report-repayment-status.util';
+import { istCalendarDateUtc } from '../../../common/loan/loan-calculation.util';
 import { computeFeeAmountsFromLoanDetail } from '../../../common/loan/loan-disbursement-view.util';
 import { overlayLiveRepaymentDueDateIfSelected, resolveRepaymentDueDateUtc } from '../../../common/loan/repayment-due-date.util';
+import { backfilledHighestDpdByUuid } from '../../../common/cibil/highest-dpd';
+import { highestDpdDaysFromBureauPayload } from '../../../common/cibil/cibil-bureau-rules.parser';
 import { TENACIO_SERVICE_PAN_NAME_DOB } from '../../../common/vendor/tenacio/tenacio-client.service';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
   EXPORT_EMPTY_FILTER_VALUE,
-  matchesExportDateFilter,
+  matchesExportDateRangeFilter,
   matchesExportDatetimeRangeFilter,
   matchesExportMultiSelectFilter,
   matchesExportNumberRangeFilter,
   matchesExportTextFilter,
-  parseExportDateOnly,
+  parseExportDateRange,
   parseExportDatetimeRange,
   parseExportNumberRange,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { formatLosPersonName } from '../format-los-person-name';
-import type { ExportLeadReportsQueryDto } from '../los-data.controller';
+import type { ExportLeadReportsQueryDto, ListLeadReportsQueryDto } from '../los-data.controller';
 
 function displayName(name: string, custom: string | null | undefined): string {
   return (custom?.trim() || name).trim();
@@ -126,17 +124,6 @@ function extractPanCardName(input: {
 }
 
 /**
- * Safe-superset raw `loan_status.name` values for an effective loan-status filter value.
- * `resolveEffectiveLoanStatus` only ever relabels a raw ACTIVE loan past maturity as OVERDUE — every
- * other effective value maps 1:1 onto the same raw name — so this is exhaustive, not a guess.
- */
-function loanStatusRawSuperset(effective: string): string[] {
-  return effective.toUpperCase() === LOAN_STATUS.OVERDUE
-    ? [LOAN_STATUS.OVERDUE, LOAN_STATUS.ACTIVE]
-    : [effective];
-}
-
-/**
  * Safe-superset raw `loan_status.name` values for a Lead Report repayment-status filter value —
  * the reverse of `resolveLeadReportRepaymentStatus`'s branches. `null` means there's no safe
  * stored-column equivalent (`NOT_APPLICABLE` means "no loan at all"), so that value's rows stay
@@ -162,6 +149,7 @@ function repaymentStatusRawLoanStatusSuperset(effective: string): string[] | nul
 }
 
 const leadReportInclude = {
+  customerType: { select: { customerTypeKey: true, displayName: true } },
   customer: { select: { uuid: true, mobileNumber: true } },
   leadStatus: { select: { name: true, displayName: true } },
   rejectionReason: { select: { name: true } },
@@ -180,7 +168,10 @@ const leadReportInclude = {
       occupation: { select: { name: true } },
       bureauReport: {
         select: {
+          id: true,
+          uuid: true,
           cibilScore: true,
+          highestDpd: true,
           cibilCreditAssessment: { select: { category: true } },
         },
       },
@@ -253,7 +244,7 @@ function moneyOrNull(value: number | null | undefined): string | null {
 function mapLeadReport(
   lead: LeadReportRecord,
   liveRepayDate: Date | null | undefined,
-  closedLoanLeadIds: ClosedLoanLeadIdsByCustomer,
+  filledHighestDpd?: ReadonlyMap<string, number>,
 ) {
   const profile = lead.leadDetail;
   const application = lead.applications[0] ?? null;
@@ -279,7 +270,8 @@ function mapLeadReport(
   });
   const enteredName = formatLosPersonName(profile?.fullName);
   const rejectionReason = mapLeadRejectionReason(lead.rejectionReason, application?.applicationStatus.name);
-  const customerType = resolveCustomerType(closedLoanLeadIds, lead.customerId, lead.id);
+  const customerType = lead.customerType.customerTypeKey;
+  const customerTypeLabel = lead.customerType.displayName;
   const panLog = lead.vendorApiLogs[0];
   const latestUtm = lead.leadUtms[0] ?? null;
   const fees = computeFeeAmountsFromLoanDetail(
@@ -319,6 +311,9 @@ function mapLeadReport(
     address: [profile?.addressLine1, profile?.addressLine2].filter(Boolean).join(', ') || null,
     netMonthlyIncome: profile?.netMonthlyIncome?.toString() ?? null,
     cibilScore: profile?.bureauReport?.cibilScore ?? null,
+    highestDpd:
+      profile?.bureauReport?.highestDpd ??
+      (profile?.bureauReport ? filledHighestDpd?.get(profile.bureauReport.uuid) ?? null : null),
     cibilCreditAssessmentCategory: profile?.bureauReport?.cibilCreditAssessment?.category ?? null,
     leadStatusCode: lead.leadStatus.name,
     leadStatusLabel: displayName(lead.leadStatus.name, lead.leadStatus.displayName),
@@ -326,7 +321,7 @@ function mapLeadReport(
     rejectionReasonLabel: rejectionReason?.label ?? null,
     rejectionNote: lead.leadStatusNote?.trim() || null,
     customerType,
-    customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
+    customerTypeLabel: customerTypeLabel,
     utmSource: latestUtm?.utmSource ?? null,
     utmMedium: latestUtm?.utmMedium ?? null,
     utmCampaign: latestUtm?.utmCampaign ?? null,
@@ -384,6 +379,7 @@ const LEAD_REPORT_HEADERS = [
   'Address',
   'Monthly income',
   'CIBIL',
+  'Highest DPD',
   'Grade',
   'Customer type',
   'Purpose of loan',
@@ -426,34 +422,155 @@ const LEAD_REPORT_HEADERS = [
 
 @Injectable()
 export class LosLeadReportService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
+  ) {}
 
-  async listLeadReports() {
-    const [leads, liveRepayDate, closedLoanLeadIds] = await Promise.all([
-      this.prisma.read.lead.findMany({
-        where: { isInternalTesting: false },
-        orderBy: { createdAt: 'desc' },
-        include: leadReportInclude,
-      }),
+  async listLeadReports(query: ListLeadReportsQueryDto = {}) {
+    const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 100));
+    const requestedPage = Math.max(1, query.page ?? 1);
+    const sortDir = query.sortDir === 'asc' ? 'asc' : 'desc';
+    const sortBy = query.sortBy?.trim() || 'created';
+    const where = await this.listWhere(query);
+
+    const [filteredTotal, summary, liveRepayDate] = await Promise.all([
+      this.prisma.read.lead.count({ where }),
+      this.leadReportSummary(),
       resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
     ]);
-    return leads.map((lead) => mapLeadReport(lead, liveRepayDate, closedLoanLeadIds));
+    const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const leads = await this.prisma.read.lead.findMany({
+      where,
+      orderBy: this.leadOrderBy(sortBy, sortDir),
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: leadReportInclude,
+    });
+    const filled = backfilledHighestDpdByUuid();
+    return {
+      items: leads.map((lead) => mapLeadReport(lead, liveRepayDate, filled)),
+      page,
+      pageSize,
+      total: filteredTotal,
+      totalPages,
+      summary,
+    };
+  }
+
+  /** Unfiltered book totals for the summary cards. Not affected by the table filters. */
+  private async leadReportSummary() {
+    const base: Prisma.LeadWhereInput = { isInternalTesting: false };
+    const today = istCalendarDateUtc();
+    const [total, withApplication, disbursed, overdue, paid] = await Promise.all([
+      this.prisma.read.lead.count({ where: base }),
+      this.prisma.read.lead.count({ where: { ...base, applications: { some: {} } } }),
+      this.prisma.read.lead.count({
+        where: { ...base, applications: { some: { loanAccount: { isNot: null } } } },
+      }),
+      this.prisma.read.lead.count({
+        where: {
+          ...base,
+          applications: {
+            some: {
+              loanAccount: {
+                OR: [
+                  { loanStatus: { name: LOAN_STATUS.OVERDUE } },
+                  {
+                    closedAt: null,
+                    loanStatus: { name: LOAN_STATUS.ACTIVE },
+                    loanMaturityDate: { lt: today },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+      this.prisma.read.lead.count({
+        where: {
+          ...base,
+          applications: {
+            some: { loanAccount: { loanStatus: { name: { in: [LOAN_STATUS.CLOSED, LOAN_STATUS.SETTLED] } } } },
+          },
+        },
+      }),
+    ]);
+    return { total, withApplication, disbursed, overdue, paid };
+  }
+
+  private async listWhere(query: ListLeadReportsQueryDto): Promise<Prisma.LeadWhereInput> {
+    const parts: Prisma.LeadWhereInput[] = [{ isInternalTesting: false }];
+    const columns = await this.buildExportWhere(query);
+    if (Object.keys(columns).length > 0) parts.push(columns);
+    const customer = query.customer?.trim();
+    if (customer) parts.push({ leadDetail: { fullName: { contains: customer } } });
+    const reason = query.reason?.trim();
+    if (reason) {
+      parts.push({
+        OR: [
+          { rejectionReason: { name: { contains: reason } } },
+          { leadStatusNote: { contains: reason } },
+        ],
+      });
+    }
+    const reasonNote = query.reasonNote?.trim();
+    if (reasonNote) parts.push({ leadStatusNote: { contains: reasonNote } });
+    return { AND: parts };
+  }
+
+  /** Columns that live on the lead or a to-one relation. Other sorts stay on created date. */
+  private leadOrderBy(sortBy: string, sortDir: 'asc' | 'desc'): Prisma.LeadOrderByWithRelationInput[] {
+    const primary: Prisma.LeadOrderByWithRelationInput = (() => {
+      switch (sortBy) {
+        case 'lead':
+          return { leadNumber: sortDir };
+        case 'customer':
+          return { leadDetail: { fullName: sortDir } };
+        case 'mobile':
+          return { customer: { mobileNumber: sortDir } };
+        case 'pan':
+          return { leadDetail: { panNumber: sortDir } };
+        case 'dob':
+          return { leadDetail: { dateOfBirth: sortDir } };
+        case 'city':
+          return { leadDetail: { city: { name: sortDir } } };
+        case 'state':
+          return { leadDetail: { city: { state: { name: sortDir } } } };
+        case 'cibil':
+          return { leadDetail: { bureauReport: { cibilScore: sortDir } } };
+        case 'highestDpd':
+          return { leadDetail: { bureauReport: { highestDpd: sortDir } } };
+        case 'grade':
+          return { leadDetail: { bureauReport: { cibilCreditAssessment: { category: sortDir } } } };
+        case 'customerType':
+          return { customerType: { displayName: sortDir } };
+        case 'leadStatus':
+          return { leadStatus: { displayName: sortDir } };
+        case 'reasonNote':
+          return { leadStatusNote: sortDir };
+        case 'created':
+        default:
+          return { createdAt: sortDir };
+      }
+    })();
+    return [primary, { id: 'desc' }];
   }
 
   async getLeadReportDetails(leadUuid: string) {
-    const [lead, liveRepayDate, closedLoanLeadIds] = await Promise.all([
+    const [lead, liveRepayDate] = await Promise.all([
       this.prisma.read.lead.findUnique({
         where: { uuid: leadUuid },
         include: leadReportInclude,
       }),
       resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
     ]);
     if (!lead) {
       throw new NotFoundException('Lead not found');
     }
-    return mapLeadReport(lead, liveRepayDate, closedLoanLeadIds);
+    await this.fillMissingHighestDpd([lead]);
+    return mapLeadReport(lead, liveRepayDate);
   }
 
   private matchesExportFilters(
@@ -465,7 +582,7 @@ export class LosLeadReportService {
       return false;
     if (query.mobile && !matchesExportTextFilter(row.mobileNumber, query.mobile)) return false;
     if (query.pan && !matchesExportTextFilter(row.panNumber, query.pan)) return false;
-    if (query.dob && !matchesExportDateFilter(row.dateOfBirth, query.dob)) return false;
+    if (query.dob && !matchesExportDateRangeFilter(row.dateOfBirth, query.dob, 'dob')) return false;
     if (query.city && !matchesExportMultiSelectFilter(row.city, query.city)) return false;
     if (query.state && !matchesExportMultiSelectFilter(row.state, query.state)) return false;
     if (query.purpose && !matchesExportMultiSelectFilter(row.purposeOfLoan, query.purpose)) return false;
@@ -480,9 +597,12 @@ export class LosLeadReportService {
     )
       return false;
     if (query.cibil && !matchesExportNumberRangeFilter(row.cibilScore, query.cibil, 'cibil')) return false;
-    if (query.grade && !matchesExportMultiSelectFilter(row.cibilCreditAssessmentCategory, query.grade))
+    if (
+      query.highestDpd &&
+      !matchesExportNumberRangeFilter(row.highestDpd, query.highestDpd, 'highestDpd')
+    )
       return false;
-    if (query.customerType && !matchesExportMultiSelectFilter(row.customerType, query.customerType))
+    if (query.grade && !matchesExportMultiSelectFilter(row.cibilCreditAssessmentCategory, query.grade))
       return false;
     if (query.leadStatus && !matchesExportMultiSelectFilter(row.leadStatusCode, query.leadStatus))
       return false;
@@ -493,6 +613,7 @@ export class LosLeadReportService {
         .toLowerCase();
       if (!haystack.includes(query.reason.trim().toLowerCase())) return false;
     }
+    if (query.reasonNote && !matchesExportTextFilter(row.rejectionNote, query.reasonNote)) return false;
     if (query.utmSource && !matchesExportTextFilter(row.utmSource, query.utmSource)) return false;
     if (query.utmMedium && !matchesExportTextFilter(row.utmMedium, query.utmMedium)) return false;
     if (query.utmCampaign && !matchesExportTextFilter(row.utmCampaign, query.utmCampaign)) return false;
@@ -532,6 +653,7 @@ export class LosLeadReportService {
       row.address,
       toExcelNumber(row.netMonthlyIncome),
       toExcelNumber(row.cibilScore),
+      toExcelNumber(row.highestDpd),
       row.cibilCreditAssessmentCategory,
       row.customerTypeLabel,
       row.purposeOfLoan,
@@ -582,7 +704,8 @@ export class LosLeadReportService {
    * relation `some`) onto a real column, so `buildExportWhere` pushes those down as a Prisma
    * `where` to shrink what the batched fetch pulls back — including `loanStatus` and
    * `repaymentStatus`, via the exhaustive raw-`loan_status.name` supersets in
-   * `loanStatusRawSuperset` / `repaymentStatusRawLoanStatusSuperset`. Only `customer` has no safe
+   * `repaymentStatusRawLoanStatusSuperset`. Loan status is filtered from the effective label
+   * (an open ACTIVE loan past maturity counts as Overdue). Only `customer` has no safe
    * SQL equivalent at all (it falls back to a panCardName parsed from a vendor-log JSON payload) and
    * is left entirely to the JS pass. Requires at least one filter, same as the download button
    * staying disabled until a filter matches a row. Streams straight to `res`, cursor-paged from the
@@ -593,7 +716,7 @@ export class LosLeadReportService {
       Object.values(query),
       'Apply at least one filter before downloading the lead report dump.',
     );
-    const where = this.buildExportWhere(query);
+    const where = await this.buildExportWhere(query);
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Lead report',
@@ -609,7 +732,7 @@ export class LosLeadReportService {
    * condition. Either way `matchesExportFilters` still re-checks every row afterward, so a bug here
    * can only ever over-fetch, never silently drop a row that should be in the report.
    */
-  private buildExportWhere(query: ExportLeadReportsQueryDto): Prisma.LeadWhereInput {
+  private async buildExportWhere(query: ExportLeadReportsQueryDto): Promise<Prisma.LeadWhereInput> {
     const and: Prisma.LeadWhereInput[] = [];
 
     const leadText = query.lead?.trim();
@@ -621,8 +744,8 @@ export class LosLeadReportService {
     const panText = query.pan?.trim();
     if (panText) and.push({ leadDetail: { panNumber: { contains: panText } } });
 
-    const dob = parseExportDateOnly(query.dob, 'dob');
-    if (dob) and.push({ leadDetail: { dateOfBirth: dob } });
+    const dob = parseExportDateRange(query.dob, 'dob');
+    if (dob) and.push({ leadDetail: { dateOfBirth: { gte: dob.start, lte: dob.end } } });
 
     const cityValues = this.multiSelectSqlValues(query.city);
     if (cityValues) and.push({ leadDetail: { city: { name: { in: cityValues } } } });
@@ -681,12 +804,29 @@ export class LosLeadReportService {
       });
     }
 
+    const highestDpdRange = parseExportNumberRange(query.highestDpd, 'highestDpd');
+    if (highestDpdRange) {
+      and.push({
+        leadDetail: {
+          bureauReport: {
+            highestDpd: {
+              ...(highestDpdRange.min != null ? { gte: highestDpdRange.min } : {}),
+              ...(highestDpdRange.max != null ? { lte: highestDpdRange.max } : {}),
+            },
+          },
+        },
+      });
+    }
+
     const gradeValues = this.multiSelectSqlValues(query.grade);
     if (gradeValues) {
       and.push({
         leadDetail: { bureauReport: { cibilCreditAssessment: { category: { in: gradeValues } } } },
       });
     }
+
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
+    if (customerTypes) and.push({ customerType: { customerTypeKey: { in: customerTypes } } });
 
     const leadStatusValues = this.multiSelectSqlValues(query.leadStatus);
     if (leadStatusValues) and.push({ leadStatus: { name: { in: leadStatusValues } } });
@@ -723,8 +863,44 @@ export class LosLeadReportService {
     // only ever over-fetch, never silently drop a row that should be in the report.
     const loanStatusValues = this.multiSelectSqlValues(query.loanStatus);
     if (loanStatusValues) {
-      const rawStatuses = [...new Set(loanStatusValues.flatMap((value) => loanStatusRawSuperset(value)))];
-      and.push({ applications: { some: { loanAccount: { loanStatus: { name: { in: rawStatuses } } } } } });
+      const today = istCalendarDateUtc();
+      const or: Prisma.LeadWhereInput[] = loanStatusValues.map((value) => {
+        const code = value.toUpperCase();
+        if (code === LOAN_STATUS.OVERDUE) {
+          return {
+            applications: {
+              some: {
+                loanAccount: {
+                  OR: [
+                    { loanStatus: { name: LOAN_STATUS.OVERDUE } },
+                    {
+                      closedAt: null,
+                      loanStatus: { name: LOAN_STATUS.ACTIVE },
+                      loanMaturityDate: { lt: today },
+                    },
+                  ],
+                },
+              },
+            },
+          };
+        }
+        if (code === LOAN_STATUS.ACTIVE) {
+          return {
+            applications: {
+              some: {
+                loanAccount: {
+                  loanStatus: { name: LOAN_STATUS.ACTIVE },
+                  NOT: { closedAt: null, loanMaturityDate: { lt: today } },
+                },
+              },
+            },
+          };
+        }
+        return {
+          applications: { some: { loanAccount: { loanStatus: { name: code } } } },
+        };
+      });
+      and.push(or.length === 1 ? or[0]! : { OR: or });
     }
 
     const repaymentStatusValues = this.multiSelectSqlValues(query.repaymentStatus);
@@ -765,15 +941,51 @@ export class LosLeadReportService {
     return selected;
   }
 
+  /** Computes highest DPD for exported or opened leads whose bureau row is not stored yet. */
+  private async fillMissingHighestDpd(leads: LeadReportRecord[]): Promise<void> {
+    const filled = backfilledHighestDpdByUuid();
+    const missingIds: bigint[] = [];
+    const seen = new Set<string>();
+    for (const lead of leads) {
+      const bureau = lead.leadDetail?.bureauReport;
+      if (!bureau || bureau.highestDpd != null) continue;
+      const remembered = filled.get(bureau.uuid);
+      if (remembered != null) {
+        bureau.highestDpd = remembered;
+        continue;
+      }
+      const key = bureau.id.toString();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      missingIds.push(bureau.id);
+    }
+    if (missingIds.length === 0) return;
+
+    const stored = new Map<string, number>();
+    for (let offset = 0; offset < missingIds.length; offset += 20) {
+      const slice = missingIds.slice(offset, offset + 20);
+      const payloads = await this.prisma.read.bureauReport.findMany({
+        where: { id: { in: slice } },
+        select: { id: true, rawPayload: true },
+      });
+      for (const row of payloads) {
+        stored.set(row.id.toString(), highestDpdDaysFromBureauPayload(row.rawPayload));
+      }
+    }
+    for (const lead of leads) {
+      const bureau = lead.leadDetail?.bureauReport;
+      if (!bureau || bureau.highestDpd != null) continue;
+      const days = stored.get(bureau.id.toString());
+      if (days != null) bureau.highestDpd = days;
+    }
+  }
+
   private async *streamLeadReportsForExport(
     where: Prisma.LeadWhereInput,
     query: ExportLeadReportsQueryDto,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
-    const [liveRepayDate, closedLoanLeadIds] = await Promise.all([
-      resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
-    ]);
+    const liveRepayDate = await resolveRepaymentDueDateUtc(this.prisma.client);
 
     for (;;) {
       const batch = await this.prisma.read.lead.findMany({
@@ -785,8 +997,10 @@ export class LosLeadReportService {
       });
       if (batch.length === 0) return;
 
+      await this.fillMissingHighestDpd(batch);
+
       for (const record of batch) {
-        const row = mapLeadReport(record, liveRepayDate, closedLoanLeadIds);
+        const row = mapLeadReport(record, liveRepayDate);
         if (!this.matchesExportFilters(row, query)) continue;
         yield this.leadReportRowCells(row);
       }

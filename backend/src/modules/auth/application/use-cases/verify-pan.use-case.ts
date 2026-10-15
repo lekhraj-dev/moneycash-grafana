@@ -794,19 +794,13 @@ export class VerifyPanUseCase {
         dummyFetched: out.dummyPayload,
         vendorKind: out.vendorKind,
       });
-      try {
-        const offerResult = await this.postBureauOffer.runAfterSuccessfulBureauFetch({
-          leadId,
-          customerId: row.customerId,
-          leadUuid: row.uuid,
-        });
-        if (!offerResult.ok) {
-          return 'post_bre_failed';
-        }
-      } catch (err) {
-        this.logger.error(
-          `Post-bureau offer persistence failed (leadId=${leadId.toString()}): ${err instanceof Error ? err.stack : String(err)}`,
-        );
+      const offerResult = await this.postBureauOffer.runAfterSuccessfulBureauFetch({
+        leadId,
+        customerId: row.customerId,
+        leadUuid: row.uuid,
+      });
+      if (!offerResult.ok) {
+        return 'post_bre_failed';
       }
       return 'success';
     }
@@ -981,15 +975,8 @@ export class VerifyPanUseCase {
     customerId: bigint;
     leadUuid: string;
   }): Promise<boolean> {
-    try {
-      const offerResult = await this.postBureauOffer.runAfterSuccessfulBureauFetch(params);
-      return !offerResult.ok;
-    } catch (err) {
-      this.logger.error(
-        `Post-bureau offer persistence failed (leadId=${params.leadId.toString()}): ${err instanceof Error ? err.stack : String(err)}`,
-      );
-      return false;
-    }
+    const offerResult = await this.postBureauOffer.runAfterSuccessfulBureauFetch(params);
+    return !offerResult.ok;
   }
 
   private async rejectLead(leadId: bigint, note: string, rejectionReasonCode?: string | null) {

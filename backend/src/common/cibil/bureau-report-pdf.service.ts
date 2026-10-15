@@ -121,6 +121,10 @@ export class BureauReportPdfService {
     return this.pdfGenerator.buildEnrichedReportData(vendorBody);
   }
 
+  async readStoredPdf(relativePath: string): Promise<Buffer> {
+    return this.kycFiles.readBytes(relativePath);
+  }
+
   /**
    * Builds a CIBIL-style summary PDF from TrueLink JSON only, uploads to Spaces/local storage,
    * and stores the object key on `bureau_report.report_pdf_relative_path`.

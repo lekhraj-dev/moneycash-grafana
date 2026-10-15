@@ -1,4 +1,4 @@
-import { authorizedLosRequest } from './_shared';
+import { authorizedLosRequest, clientApiUrl, fetchWithTimeout, messageFromBody, parseJsonResponse } from './_shared';
 
 export type LosCibilHitLog = {
   id: string;
@@ -20,6 +20,9 @@ export type LosCibilHitsPayload = {
   hitCount: number;
   hits: LosCibilHitLog[];
 };
+
+/** Vendor chosen from the application RECHECK menu. */
+export type LosCibilRecheckVendor = 'tenacio' | 'cibil07';
 
 export type LosCheckCibilOutcome =
   | 'fetched_and_passed'
@@ -69,24 +72,62 @@ export async function getApplicationCibilHits(
   );
 }
 
-export async function checkLeadCibilScore(token: string, leadUuid: string): Promise<LosCheckCibilResult> {
+export async function checkLeadCibilScore(
+  token: string,
+  leadUuid: string,
+  vendor: LosCibilRecheckVendor,
+): Promise<LosCheckCibilResult> {
   return authorizedLosRequest<LosCheckCibilResult>(
     token,
     `/leads/${encodeURIComponent(leadUuid)}/check-cibil`,
-    { method: 'POST' },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vendor }),
+    },
     'Failed to check CIBIL score.',
     CHECK_CIBIL_TIMEOUT_MS,
   );
 }
 
+export async function fetchCibilHitPdf(
+  token: string,
+  hitId: string,
+  scope: { applicationUuid?: string; leadUuid?: string },
+): Promise<Blob> {
+  const separator = hitId.indexOf(':');
+  const kind = separator > 0 ? hitId.slice(0, separator) : '';
+  const sourceUuid = separator > 0 ? hitId.slice(separator + 1) : '';
+  const encodedKind = encodeURIComponent(kind);
+  const encodedSourceUuid = encodeURIComponent(sourceUuid);
+  const path = scope.applicationUuid
+    ? `/applications/${encodeURIComponent(scope.applicationUuid)}/cibil-hits/${encodedKind}/${encodedSourceUuid}/pdf`
+    : `/leads/${encodeURIComponent(scope.leadUuid ?? '')}/cibil-hits/${encodedKind}/${encodedSourceUuid}/pdf`;
+  const response = await fetchWithTimeout(
+    `${clientApiUrl()}${path}`,
+    { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' },
+    CHECK_CIBIL_TIMEOUT_MS,
+  );
+  if (!response.ok) {
+    const body = await parseJsonResponse(response);
+    throw new Error(messageFromBody(body) ?? 'Failed to open CIBIL report PDF.');
+  }
+  return response.blob();
+}
+
 export async function checkApplicationCibilScore(
   token: string,
   applicationUuid: string,
+  vendor: LosCibilRecheckVendor,
 ): Promise<LosCheckCibilResult> {
   return authorizedLosRequest<LosCheckCibilResult>(
     token,
     `/applications/${encodeURIComponent(applicationUuid)}/check-cibil`,
-    { method: 'POST' },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vendor }),
+    },
     'Failed to check CIBIL score.',
     CHECK_CIBIL_TIMEOUT_MS,
   );

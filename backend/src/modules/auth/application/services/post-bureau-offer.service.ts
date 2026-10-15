@@ -1,13 +1,21 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import type { Request } from 'express';
 import { PostBreCheckService } from '../../../../common/bre/post-bre-check.service';
-import { APPLICATION_STATUS } from '../../../../common/constants/application.constants';
+import {
+  APPLICATION_STATUS,
+  isPostBreRejectionEnforceable,
+} from '../../../../common/constants/application.constants';
 import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
+import { REJECTION_REASON } from '../../../../common/constants/rejection-reason.constants';
 import { CibilCreditAssessmentService } from '../../../../common/cibil/cibil-credit-assessment.service';
 import { SmsService } from '../../../../common/sms/sms.service';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { ApplicationRepository } from '../../infrastructure/repositories/application.repository';
-import { CheckLoanEligibilityUseCase } from '../use-cases/check-loan-eligibility.use-case';
+import {
+  AvgUnsecuredLoanBelowMinError,
+  CheckLoanEligibilityUseCase,
+} from '../use-cases/check-loan-eligibility.use-case';
 
 export type PostBureauOfferResult =
   | { ok: true }
@@ -85,7 +93,27 @@ export class PostBureauOfferService {
       };
     }
 
-    const { preApprovedAmountInr } = await this.checkLoanEligibility.computeForLead(params.leadId);
+    let preApprovedAmountInr: number;
+    try {
+      ({ preApprovedAmountInr } = await this.checkLoanEligibility.computeForLead(params.leadId));
+    } catch (err) {
+      if (!(err instanceof AvgUnsecuredLoanBelowMinError)) throw err;
+      const note = `Average unsecured exposure ${err.averageInr} INR is below minimum loan amount ${err.minLoanAmountInr} INR.`;
+      await this.rejectLeadAndApplication({
+        leadId: params.leadId,
+        customerId: params.customerId,
+        note,
+        rejectionReasonCode: REJECTION_REASON.AVG_UNSECURED_LOAN_BELOW_MIN,
+        cibilScore: postBre.cibilScore,
+        ineligibleReason: note,
+      });
+      return {
+        ok: false,
+        rejectReason: note,
+        rejectionReasonCode: REJECTION_REASON.AVG_UNSECURED_LOAN_BELOW_MIN,
+        cibilScore: postBre.cibilScore,
+      };
+    }
     const approved = new Prisma.Decimal(preApprovedAmountInr);
 
     const convertedLeadStatus = await this.prisma.client.leadStatus.findFirst({
@@ -120,6 +148,88 @@ export class PostBureauOfferService {
     );
 
     return { ok: true };
+  }
+
+  /**
+   * Offer screen and loan selection. A failed post-BRE rejects the lead and
+   * application, then blocks the offer so the customer cannot continue the form.
+   */
+  async rejectIfPostBreFailedForSession(req: Request): Promise<void> {
+    const session = req.customerSession;
+    if (!session) return;
+
+    const customer = await this.prisma.client.customer.findUnique({
+      where: { uuid: session.sub },
+      select: { id: true },
+    });
+    if (!customer) return;
+
+    const lead = await this.prisma.client.lead.findFirst({
+      where: { customerId: customer.id, isActive: true },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, uuid: true },
+    });
+    if (!lead) return;
+
+    const rejected = await this.rejectIfPostBreFailed({
+      leadId: lead.id,
+      customerId: customer.id,
+      leadUuid: lead.uuid,
+    });
+    if (rejected) {
+      throw new ForbiddenException('We are unable to offer a loan based on your current credit profile.');
+    }
+  }
+
+  /**
+   * Re-applies the current post-BRE decision to an in-journey lead.
+   * A pass leaves the lead and application unchanged. A fail rejects both.
+   */
+  async rejectIfPostBreFailed(params: {
+    leadId: bigint;
+    customerId: bigint;
+    leadUuid: string;
+  }): Promise<boolean> {
+    const application = await this.prisma.client.application.findFirst({
+      where: { leadId: params.leadId, customerId: params.customerId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        applicationStatus: { select: { name: true } },
+        loanAccount: { select: { id: true } },
+        lead: { select: { leadStatus: { select: { name: true } } } },
+      },
+    });
+
+    const leadStatusName = application?.lead.leadStatus.name;
+    if (
+      leadStatusName != null &&
+      !isPostBreRejectionEnforceable({
+        applicationStatusName: application?.applicationStatus.name ?? null,
+        hasLoanAccount: application?.loanAccount != null,
+        leadStatusName,
+      })
+    ) {
+      return false;
+    }
+
+    const postBre = await this.postBreCheck.run({
+      leadId: params.leadId,
+      customerId: params.customerId,
+    });
+    if (postBre.passed) return false;
+
+    this.logger.debug(
+      `Post-BRE failed on re-check (leadUuid=${params.leadUuid}): ${postBre.rejectReason ?? 'no reason'}`,
+    );
+    await this.rejectLeadAndApplication({
+      leadId: params.leadId,
+      customerId: params.customerId,
+      note: postBre.rejectReason ?? 'Post-BRE check failed',
+      rejectionReasonCode: postBre.rejectionReasonCode,
+      cibilScore: postBre.cibilScore,
+      ineligibleReason: postBre.rejectReason,
+    });
+    return true;
   }
 
   private async rejectLeadAndApplication(params: {
@@ -175,8 +285,11 @@ export class PostBureauOfferService {
             preApprovedLoanAmount: null,
             applicationStatusNote:
               params.ineligibleReason?.slice(0, 256) ?? params.note.slice(0, 256),
+            ...(rejectionReason ? { rejectionReasonId: rejectionReason.id } : {}),
           },
         });
+      } else {
+        this.logger.warn('ApplicationStatus REJECTED not found — lead rejected without application status.');
       }
     });
 

@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import {
+  applyAverageUnsecuredCap,
+  loadCapAtAvgUnsecuredLoanEnabled,
+} from '../cibil/credit-limit-average-cap';
+import {
   computeOpenUnsecuredExposureBreakdown,
   type OpenUnsecuredTradelineRow,
 } from '../cibil/cibil-tradeline.parser';
@@ -67,7 +71,20 @@ export class PreApprovedOfferDryRunService {
       },
     });
 
-    const preApprovedAmountInr = this.clampToBounds(resolved.maxBulletLoan, bounds);
+    const assignedInr = this.clampToBounds(resolved.maxBulletLoan, bounds);
+    const cap = applyAverageUnsecuredCap({
+      enabled: await loadCapAtAvgUnsecuredLoanEnabled(this.prisma.read),
+      assignedInr,
+      lines: exposure.lines,
+      minLoanAmountInr: bounds.minLoanAmountInr,
+    });
+    const preApprovedAmountInr = cap.kind === 'offer' ? cap.amountInr : null;
+    const detail =
+      cap.kind === 'no_offer'
+        ? `Average unsecured exposure Rs. ${cap.averageInr.toLocaleString('en-IN')} is below the minimum loan amount Rs. ${cap.minLoanAmountInr.toLocaleString('en-IN')}. No loan is offered.`
+        : cap.capped
+          ? `Tier #${resolved.tierId}: max bullet loan Rs. ${resolved.maxBulletLoan.toLocaleString('en-IN')}, capped at average unsecured exposure Rs. ${cap.amountInr.toLocaleString('en-IN')}.`
+          : `Tier #${resolved.tierId}: max bullet loan Rs. ${resolved.maxBulletLoan.toLocaleString('en-IN')} (clamped to product min/max).`;
 
     return {
       cibilScore: parsed.bureauScore,
@@ -91,7 +108,7 @@ export class PreApprovedOfferDryRunService {
       preApprovedAmountInr,
       minLoanAmountInr: bounds.minLoanAmountInr,
       maxLoanAmountInr: bounds.maxLoanAmountInr,
-      detail: `Tier #${resolved.tierId}: max bullet loan Rs. ${resolved.maxBulletLoan.toLocaleString('en-IN')} (clamped to product min/max).`,
+      detail,
     };
   }
 

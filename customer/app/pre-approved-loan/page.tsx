@@ -172,14 +172,34 @@ export default function PreApprovedLoanPage() {
     (async () => {
       setError(null);
 
-      // 1) Fast path: amount already on session (post-BRE).
-      const fromSession = readPreApprovedAmount(session);
-      if (fromSession != null) {
-        if (isCurrent()) setAmountInr(fromSession);
+      if (session?.authenticated && session.lead && isLeadRejectedAndLocked(session.lead)) {
+        router.replace('/thank-you-interest');
         return;
       }
 
-      // 2) Refresh session once (cookie may have just been set after OTP).
+      // Live ceiling. The amount saved on the session can predate the average-unsecured cap.
+      try {
+        const res = await fetchLoanEligibility();
+        if (!isCurrent()) return;
+        if (typeof res.preApprovedAmountInr === 'number' && res.preApprovedAmountInr > 0) {
+          // #region agent log
+          fetch('http://127.0.0.1:7466/ingest/138be94e-acae-485f-874b-e3471013cfc1',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5ed938'},body:JSON.stringify({sessionId:'5ed938',hypothesisId:'C',location:'pre-approved-loan/page.tsx',message:'offer screen amount',data:{preApprovedAmountInr:res.preApprovedAmountInr,source:'eligibility-first'},timestamp:Date.now()})}).catch(()=>{});
+          // #endregion
+          setAmountInr(res.preApprovedAmountInr);
+          return;
+        }
+      } catch (e) {
+        if (!isCurrent()) return;
+        if (e instanceof ApiRequestError && e.statusCode === 403) {
+          router.replace('/thank-you-interest');
+          return;
+        }
+        if (e instanceof ApiRequestError && e.statusCode === 401) {
+          setError('Your session expired. Please sign in again and return to this page.');
+          return;
+        }
+      }
+
       const latest = await refresh();
       if (!isCurrent()) return;
 
@@ -188,17 +208,13 @@ export default function PreApprovedLoanPage() {
         return;
       }
 
-      const fromRefresh = readPreApprovedAmount(latest);
-      if (fromRefresh != null) {
-        setAmountInr(fromRefresh);
-        return;
-      }
-
-      // 3) Always try eligibility with the session cookie — do not gate on client session shape.
       try {
         const res = await fetchLoanEligibility();
         if (!isCurrent()) return;
         if (typeof res.preApprovedAmountInr === 'number' && res.preApprovedAmountInr > 0) {
+          // #region agent log
+          fetch('http://127.0.0.1:7466/ingest/138be94e-acae-485f-874b-e3471013cfc1',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'5ed938'},body:JSON.stringify({sessionId:'5ed938',hypothesisId:'C',location:'pre-approved-loan/page.tsx',message:'offer screen amount',data:{preApprovedAmountInr:res.preApprovedAmountInr,source:'eligibility-retry'},timestamp:Date.now()})}).catch(()=>{});
+          // #endregion
           setAmountInr(res.preApprovedAmountInr);
           return;
         }

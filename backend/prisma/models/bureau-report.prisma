@@ -4,6 +4,8 @@ model BureauReport {
   customerId            BigInt   @map("customer_id") @db.UnsignedBigInt
   /// Bureau / credit score when present (e.g. `Borrower.CreditScore.riskScore`). Column name `cibil_score` is legacy.
   cibilScore            Int?     @map("cibil_score")
+  /// Highest days-past-due across tradeline payment history. `0` means no delinquency. Null until computed from `raw_payload`.
+  highestDpd            Int?     @map("highest_dpd")
   /// Object key: `customer/{uuid}/bureau-reports/{bureau_report_uuid}/cibil-summary-report.pdf`
   reportPdfRelativePath String?  @map("report_pdf_relative_path") @db.VarChar(512)
   vendorRequestId       String?  @map("vendor_request_id") @db.VarChar(64)
@@ -25,6 +27,7 @@ model BureauReport {
   @@index([customerId, createdAt])
   @@index([createdAt])
   @@index([cibilScore])
+  @@index([highestDpd])
   @@map("bureau_report")
 }
 

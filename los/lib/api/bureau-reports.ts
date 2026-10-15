@@ -1,4 +1,4 @@
-import { cachedAuthorizedLosGet, downloadAuthenticatedWorkbook } from './_shared';
+import { authorizedLosRequest, downloadAuthenticatedWorkbook } from './_shared';
 
 export type LosBureauReportListItem = {
   uuid: string;
@@ -12,19 +12,54 @@ export type LosBureauReportListItem = {
   mobileNumber: string;
   panNumber: string | null;
   cibilScore: number | null;
+  /** Highest days-past-due on the bureau payment history. Null until computed. */
+  highestDpd: number | null;
   /** Rule-based CIBIL credit-assessment category (A best .. H worst); null if not yet computed. */
   cibilCreditAssessmentCategory: string | null;
   /** 'NEW' (no prior repaid loan) or 'RECURRING' (has a fully repaid loan under a different lead). */
-  customerType: 'NEW' | 'RECURRING';
+  customerType: string;
   customerTypeLabel: string;
   dummyFetched: boolean;
   fetchedAt: string;
 };
 
-export async function getBureauReports(token: string): Promise<LosBureauReportListItem[]> {
-  return cachedAuthorizedLosGet<LosBureauReportListItem[]>(
+export type LosBureauReportListResult = {
+  items: LosBureauReportListItem[];
+  page: number;
+  pageSize: number;
+  /** Rows matching the current filters. */
+  total: number;
+  totalPages: number;
+  /** Unfiltered book totals for the summary cards. */
+  summary: {
+    total: number;
+    fetchedToday: number;
+    dummy: number;
+  };
+};
+
+export type BureauReportListQuery = {
+  page?: number;
+  pageSize?: number;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  [filter: string]: string | number | undefined;
+};
+
+export async function getBureauReports(
+  token: string,
+  query: BureauReportListQuery = {},
+): Promise<LosBureauReportListResult> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value == null || value === '') continue;
+    params.set(key, String(value));
+  }
+  const qs = params.toString();
+  return authorizedLosRequest<LosBureauReportListResult>(
     token,
-    '/bureau-reports',
+    `/bureau-reports${qs ? `?${qs}` : ''}`,
+    { method: 'GET', cache: 'no-store' },
     'Failed to load bureau reports',
   );
 }

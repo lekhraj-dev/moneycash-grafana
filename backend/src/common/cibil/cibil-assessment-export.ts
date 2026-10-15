@@ -24,6 +24,7 @@ import {
   GOLD_LOAN_ACCOUNT_TYPE,
 } from './cibil-assessment-insights';
 import {
+  creditCardExposureInr,
   getTradelineExposureInr,
   isCibilTradelineOpen,
   normalizeCibilAccountTypeSymbol,
@@ -185,11 +186,10 @@ type RawTradeline = {
 };
 
 /**
- * Export-only exposure amount. For credit cards, this workbook's amount columns
- * (sanction_amount, unsecured_loans_amount, etc.) should reflect credit limit
- * utilization — i.e. the "High Credit" field — rather than the sanctioned
- * CreditLimit. Falls back to the shared exposure logic when High Credit is
- * missing/zero, or for non-credit-card tradelines.
+ * Workbook amount. Credit cards (including secured, corporate, and kisan cards)
+ * use the lower of high credit and sanctioned CreditLimit when both are positive.
+ * If only one is positive, that amount is used. Otherwise the shared exposure
+ * fallback applies. Non-card tradelines use the shared exposure logic.
  */
 function getExportTradelineAmount(
   tradeline: Record<string, unknown>,
@@ -197,8 +197,8 @@ function getExportTradelineAmount(
   isCreditCard: boolean,
 ): number {
   if (isCreditCard) {
-    const highCredit = parseInrAmount(tradeline.highBalance ?? tradeline.HighBalance);
-    if (highCredit != null && highCredit > 0) return highCredit;
+    const cardAmount = creditCardExposureInr(tradeline);
+    if (cardAmount != null) return cardAmount;
   }
   return getTradelineExposureInr(tradeline, accountTypeSymbol);
 }

@@ -58,7 +58,7 @@
   border: 1px solid rgba(23, 44, 113, 0.2);
   background: #fff;
   font-size: 0.76rem;
-  font-weight: 800;
+  font-weight: 650;
   color: var(--brand-navy, #172c71);
   cursor: pointer;
 }
@@ -91,7 +91,7 @@
 
 .kpiLabel {
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
@@ -101,7 +101,7 @@
 .kpiValue {
   margin-top: 4px;
   font-size: clamp(1rem, 1.5vw, 1.2rem);
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: -0.03em;
   line-height: 1.15;
   color: var(--brand-text, #0f172a);
@@ -123,7 +123,7 @@
 }
 
 .queueItem strong {
-  font-weight: 800;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 
@@ -144,8 +144,8 @@
 .reportSectionTitle {
   margin: 0 0 10px;
   font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
+  font-weight: 650;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--brand-blue-deep, #0b5cab);
 }
@@ -167,7 +167,7 @@
   padding: 0 6px;
   font-size: 0.85rem;
   color: rgba(23, 44, 113, 0.35);
-  font-weight: 700;
+  font-weight: 620;
 }
 
 .funnelBox {
@@ -183,7 +183,7 @@
 
 .funnelN {
   font-size: 1.35rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -192,7 +192,7 @@
 .funnelL {
   margin-top: 4px;
   font-size: 0.65rem;
-  font-weight: 700;
+  font-weight: 620;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted);
@@ -263,7 +263,7 @@
 
 .reportTable th {
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -271,7 +271,7 @@
 }
 
 .reportTable tfoot td {
-  font-weight: 800;
+  font-weight: 650;
   border-bottom: none;
   border-top: 1px solid rgba(23, 44, 113, 0.12);
 }
@@ -293,7 +293,7 @@
 .mono {
   font-family: ui-monospace, monospace;
   font-size: 0.76rem;
-  font-weight: 700;
+  font-weight: 620;
 }
 
 .dim {
@@ -349,7 +349,7 @@
 .chartTitle {
   margin: 0;
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--brand-blue-deep, #0b5cab);
@@ -368,7 +368,7 @@
   gap: 12px;
   margin-bottom: 8px;
   font-size: 0.7rem;
-  font-weight: 700;
+  font-weight: 620;
   color: var(--brand-text, #0f172a);
 }
 
@@ -459,7 +459,7 @@
 
 .chartTick {
   font-size: 0.58rem;
-  font-weight: 700;
+  font-weight: 620;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   line-height: 1;
@@ -480,7 +480,7 @@
   border: 1px solid rgba(23, 44, 113, 0.14);
   background: rgba(255, 255, 255, 0.92);
   font-size: 0.82rem;
-  font-weight: 800;
+  font-weight: 650;
   color: var(--brand-navy, #172c71);
   text-decoration: none;
   box-shadow: var(--shadow-sm, 0 1px 2px rgba(23, 44, 113, 0.06));
@@ -515,7 +515,7 @@
   border: 1px solid rgba(23, 44, 113, 0.2);
   background: #fff;
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 650;
   color: var(--brand-navy, #172c71);
   cursor: pointer;
 }
@@ -591,8 +591,8 @@
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.12);
   font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
+  font-weight: 650;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
@@ -649,7 +649,7 @@
   display: block;
   margin-top: 4px;
   font-size: clamp(1.25rem, 1.8vw, 1.55rem);
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: -0.03em;
   line-height: 1.1;
 }
@@ -741,7 +741,7 @@
   background: rgba(20, 150, 243, 0.1);
   color: var(--brand-blue-deep);
   font-size: 0.76rem;
-  font-weight: 800;
+  font-weight: 650;
   white-space: nowrap;
 }
 
@@ -774,7 +774,7 @@
   display: block;
   margin-top: 4px;
   font-size: 1.75rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: -0.04em;
 }
 
@@ -809,7 +809,7 @@
   display: block;
   margin-top: 3px;
   font-size: 1.6rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: -0.05em;
 }
 
@@ -846,7 +846,7 @@
   display: block;
   margin-top: 3px;
   font-size: 1.55rem;
-  font-weight: 800;
+  font-weight: 650;
   letter-spacing: -0.05em;
 }
 
@@ -874,7 +874,7 @@
   background: rgba(20, 150, 243, 0.08);
   color: var(--brand-blue-deep);
   font-size: 0.76rem;
-  font-weight: 800;
+  font-weight: 650;
   white-space: nowrap;
 }
 

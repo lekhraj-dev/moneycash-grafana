@@ -928,6 +928,26 @@ function collectMonthlyDpdEntries(body: unknown, bureauAsOf: Date = new Date()):
   return entries;
 }
 
+/**
+ * Highest days-past-due across every tradeline payment-history month.
+ * Adverse statuses (SUB / DBT / LSS / SMA / …) count as 90, matching
+ * `parsePayStatusToDpdDays`. Returns `0` when the payload has no delinquency
+ * or no readable history.
+ */
+export function highestDpdDaysFromBureauPayload(body: unknown): number {
+  if (body == null) return 0;
+  try {
+    const entries = collectMonthlyDpdEntries(body, resolveBureauAsOfDate(body));
+    let max = 0;
+    for (const entry of entries) {
+      if (entry.dpdDays > max) max = entry.dpdDays;
+    }
+    return max;
+  } catch {
+    return 0;
+  }
+}
+
 type DpdWindowRule = {
   ruleKey: BureauDpdRuleKey;
   thresholdKey: keyof BureauDpdThresholds;

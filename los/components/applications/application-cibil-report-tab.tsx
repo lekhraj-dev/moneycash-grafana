@@ -95,7 +95,7 @@ function PostBreView({
         <div>
           <h3 className="m-0 text-[0.95rem] font-extrabold text-brand-navy">Post-BRE eligibility check</h3>
           <p className="m-0 mt-0.5 text-[0.8rem] text-brand-muted">
-            Dry-run inspector against the stored bureau payload. Use Check CIBIL score to persist rejection on failure.
+            Dry-run inspector against the stored bureau payload. Use RECHECK to persist rejection on failure.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">

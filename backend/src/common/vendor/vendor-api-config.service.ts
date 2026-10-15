@@ -178,7 +178,9 @@ export class VendorApiConfigService {
   async update(
     id: number,
     patch: {
+      apiCode?: string;
       apiName?: string;
+      vendorName?: string;
       priority?: number;
       status?: string;
       notes?: string | null;
@@ -191,17 +193,29 @@ export class VendorApiConfigService {
     }
 
     const data: {
+      apiCode?: string;
       apiName?: string;
+      vendorName?: string;
       priority?: number;
       status?: string;
       notes?: string | null;
       isActive?: boolean;
     } = {};
 
+    if (patch.apiCode !== undefined) {
+      const apiCode = patch.apiCode.trim().toLowerCase();
+      if (!apiCode) throw new BadRequestException('apiCode cannot be empty.');
+      data.apiCode = apiCode;
+    }
     if (patch.apiName !== undefined) {
       const trimmed = patch.apiName.trim();
       if (!trimmed) throw new BadRequestException('apiName cannot be empty.');
       data.apiName = trimmed;
+    }
+    if (patch.vendorName !== undefined) {
+      const vendorName = patch.vendorName.trim();
+      if (!vendorName) throw new BadRequestException('vendorName cannot be empty.');
+      data.vendorName = vendorName;
     }
     if (patch.priority !== undefined) {
       if (!Number.isInteger(patch.priority) || patch.priority < 1 || patch.priority > 99) {
@@ -224,13 +238,24 @@ export class VendorApiConfigService {
     }
 
     if (Object.keys(data).length === 0) {
-      throw new BadRequestException('Provide apiName, priority, status, notes, and/or isActive to update.');
+      throw new BadRequestException(
+        'Provide apiCode, apiName, vendorName, priority, status, notes, and/or isActive to update.',
+      );
     }
 
-    const row = await this.prisma.client.vendorApiConfig.update({
-      where: { id },
-      data,
-    });
-    return toRow(row);
+    try {
+      const row = await this.prisma.client.vendorApiConfig.update({
+        where: { id },
+        data,
+      });
+      return toRow(row);
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'P2002') {
+        throw new ConflictException(
+          `A vendor API config already exists for apiCode=${data.apiCode ?? existing.apiCode} and vendorName=${data.vendorName ?? existing.vendorName}.`,
+        );
+      }
+      throw err;
+    }
   }
 }

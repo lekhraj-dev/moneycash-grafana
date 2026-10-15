@@ -1,6 +1,7 @@
 import { Controller, Get, Req, UseGuards } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
+import { PostBureauOfferService } from '../application/services/post-bureau-offer.service';
 import { CheckLoanEligibilityUseCase } from '../application/use-cases/check-loan-eligibility.use-case';
 import { BankRepository } from '../infrastructure/repositories/bank.repository';
 import { SettingsRepository } from '../infrastructure/repositories/settings.repository';
@@ -12,6 +13,7 @@ import { RequiredCustomerSessionGuard } from './guards/required-customer-session
 export class LoansController {
   constructor(
     private readonly checkLoanEligibility: CheckLoanEligibilityUseCase,
+    private readonly postBureauOffer: PostBureauOfferService,
     private readonly settingsRepository: SettingsRepository,
     private readonly banks: BankRepository
   ) {}
@@ -32,7 +34,8 @@ export class LoansController {
       },
     },
   })
-  eligibility(@Req() req: Request) {
+  async eligibility(@Req() req: Request) {
+    await this.postBureauOffer.rejectIfPostBreFailedForSession(req);
     return this.checkLoanEligibility.executeForCustomerSession(req);
   }
 

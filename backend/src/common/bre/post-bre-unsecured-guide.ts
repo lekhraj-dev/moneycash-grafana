@@ -37,7 +37,7 @@ export type PostBreUnsecuredExposureGuide = {
 
 function exposureBasisForSymbol(symbol: string): string {
   if (CIBIL_CREDIT_CARD_ACCOUNT_TYPE_SYMBOLS.has(symbol)) {
-    return 'Credit card: GrantedTrade.CreditLimit if > 0, else highBalance → currentBalance → GrantedTrade.CreditLimit';
+    return 'Credit card: the lower of highBalance and GrantedTrade.CreditLimit when both are > 0; otherwise the positive one, then currentBalance';
   }
   return 'Non-card: highBalance → currentBalance → GrantedTrade.CreditLimit (first positive INR amount)';
 }
@@ -69,7 +69,7 @@ export function buildPostBreUnsecuredExposureGuide(input: {
     tierSelectionRule:
       'First active credit_limit_tier (sortOrder asc) where minUnsecuredLoan ≤ total unsecured exposure ≤ maxUnsecuredLoan (null max = no upper bound).',
     preApprovedFormula:
-      'preApprovedAmountInr = clamp(tier.maxBulletLoan, min_loan_amount, max_loan_amount) from eligibility criteria / BRE settings.',
+      'preApprovedAmountInr = clamp(tier.maxBulletLoan, min_loan_amount, max_loan_amount). When setting CAP_AT_AVG_UNSECURED_LOAN is active and that amount is higher than the average unsecured tradeline exposure (open and closed, including credit cards), the offer is capped at that average rounded down to the nearest 500. If the average, or that rounded amount, is below MIN_LOAN_AMOUNT, no loan is offered.',
     minLoanAmountInr: input.minLoanAmountInr,
     maxLoanAmountInr: input.maxLoanAmountInr,
     accountTypes: buildUnsecuredAccountTypeCatalog(),
@@ -78,6 +78,7 @@ export function buildPostBreUnsecuredExposureGuide(input: {
     configurationPaths: [
       '/eligibility-criteria/credit-limit-eligibility-check',
       '/eligibility-criteria/profile-eligibility-check',
+      '/masters/settings',
     ],
   };
 }

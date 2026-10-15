@@ -2,24 +2,69 @@
 
 import {
   DataTable,
+  hasActiveColumnFilters,
   isoDateTimestamp,
   LOS_LISTING_PAGE_SIZE,
   LOS_LISTING_PAGE_SIZE_OPTIONS,
-  useDataTableFilterState,
+  type ColumnFilters,
   type DataTableColumn,
+  type SortState,
 } from '@/components/ui/data-table';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { losStatusPillStyles } from '@/components/shared/los-status-pill';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
-import { downloadLeadReportsExport, getLeadReports, type LosLeadReportListItem } from '@/lib/api';
+import { downloadLeadReportsExport, getLeadReports, getMasters, type LosLeadReportListItem, type LosLeadReportListResult } from '@/lib/api';
 import { formatCibilScoreLabel, formatReviewDateOnly, formatReviewInr, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
 import { getLosToken } from '@/lib/auth';
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
 import { formatPersonName } from '@/lib/format-person-name';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const EMPTY_FILTER_VALUE = '__none__';
+
+const LOAN_STATUS_FILTER_OPTIONS = [
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'OVERDUE', label: 'Overdue' },
+  { value: 'CLOSED', label: 'Closed' },
+  { value: 'SETTLED', label: 'Settled' },
+  { value: 'WRITTEN_OFF', label: 'Written off' },
+];
+
+const REPAYMENT_STATUS_FILTER_OPTIONS = [
+  { value: 'PENDING', label: 'Pending' },
+  { value: 'OVERDUE', label: 'Overdue' },
+  { value: 'FAILED', label: 'Failed' },
+  { value: 'PAID', label: 'Paid' },
+  { value: 'PARTIALLY_PAID', label: 'Partially paid' },
+  { value: 'WRITTEN_OFF', label: 'Written off' },
+];
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+function namedOptions(rows: Array<{ name: string }> | undefined) {
+  const seen = new Set<string>();
+  const options: Array<{ value: string; label: string }> = [];
+  for (const row of rows ?? []) {
+    const name = row.name.trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    options.push({ value: name, label: name });
+  }
+  options.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+  return options;
+}
+
+function statusOptions(rows: Array<{ code: string; displayName: string }> | undefined) {
+  return (rows ?? []).map((row) => ({ value: row.code, label: row.displayName }));
+}
 
 const CIBIL_RANGE_PRESETS = [
   { label: '750+', min: 750 },
@@ -39,29 +84,6 @@ function formatDateTime(iso: string) {
   });
 }
 
-function uniqueValueOptions(
-  rows: LosLeadReportListItem[],
-  getValue: (row: LosLeadReportListItem) => string | null | undefined,
-  getLabel?: (row: LosLeadReportListItem) => string | null | undefined,
-) {
-  const seen = new Map<string, string>();
-  for (const row of rows) {
-    const code = getValue(row)?.trim() ?? '';
-    if (!code || code === 'NOT_APPLICABLE') {
-      seen.set(EMPTY_FILTER_VALUE, 'None');
-      continue;
-    }
-    if (!seen.has(code)) seen.set(code, getLabel?.(row)?.trim() || code);
-  }
-  return [...seen.entries()]
-    .sort((a, b) => {
-      if (a[0] === EMPTY_FILTER_VALUE) return 1;
-      if (b[0] === EMPTY_FILTER_VALUE) return -1;
-      return a[1].localeCompare(b[1], undefined, { sensitivity: 'base' });
-    })
-    .map(([value, label]) => ({ value, label }));
-}
-
 function emptyAwareValue(value: string | null | undefined): string {
   const trimmed = value?.trim() ?? '';
   return !trimmed || trimmed === 'NOT_APPLICABLE' ? EMPTY_FILTER_VALUE : trimmed;
@@ -77,6 +99,24 @@ const GRADE_TONE: Record<string, { background: string; color: string }> = {
   G: { background: 'rgba(239,68,68,0.1)', color: '#ef4444' },
   H: { background: 'rgba(239,68,68,0.1)', color: '#ef4444' },
 };
+
+function HighestDpdCell({ days }: { days: number | null }) {
+  if (days == null) return <span className="text-brand-muted">—</span>;
+  const style =
+    days >= 90
+      ? { background: 'rgba(239,68,68,0.1)', color: '#ef4444' }
+      : days >= 30
+        ? { background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }
+        : { background: 'rgba(16,185,129,0.1)', color: '#10b981' };
+  return (
+    <span
+      className="inline-flex items-center justify-center min-w-[46px] h-7 px-2 rounded-[7px] text-[0.8rem] font-extrabold"
+      style={style}
+    >
+      {days}
+    </span>
+  );
+}
 
 function GradeBadge({ category }: { category: string | null | undefined }) {
   if (!category) return <span className="text-brand-muted">—</span>;
@@ -125,27 +165,11 @@ function StatusBadge({ code, label }: { code: string | null; label: string | nul
 
 function RejectionReasonCell({ row }: { row: LosLeadReportListItem }) {
   const label = row.rejectionReasonLabel?.trim() ?? '';
-  const noteRaw = row.rejectionNote?.trim() ?? '';
-  // Don't repeat the note when it's the exact text the reason label came from.
-  const showNote = Boolean(noteRaw) && noteRaw.toLowerCase() !== label.toLowerCase();
-
-  if (!label && !showNote) {
-    return <span className="text-brand-muted">—</span>;
-  }
-
+  if (!label) return <span className="text-brand-muted">—</span>;
   return (
-    <div className="min-w-[140px] max-w-[220px]" title={[label, showNote ? noteRaw : null].filter(Boolean).join(' — ')}>
-      {label ? (
-        <p className="m-0 text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-[#991b1b] line-clamp-2">
-          {label}
-        </p>
-      ) : null}
-      {showNote ? (
-        <p className={`m-0 text-[0.72rem] font-semibold leading-snug text-brand-muted line-clamp-2 ${label ? 'mt-0.5' : ''}`}>
-          {noteRaw}
-        </p>
-      ) : null}
-    </div>
+    <span className="block max-w-[320px] text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-[#991b1b] line-clamp-2" title={label}>
+      {label}
+    </span>
   );
 }
 
@@ -165,69 +189,82 @@ function SummaryCard({ label, value }: { label: string; value: number }) {
 
 export function LeadReportsPanel() {
   const [reports, setReports] = useState<LosLeadReportListItem[]>([]);
+  const [summary, setSummary] = useState<LosLeadReportListResult['summary'] | null>(null);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const { filteredCount, filtersActive, activeColumnFilters, onFilteredItemsChange } = useDataTableFilterState();
+  const [customerTypeOptions, setCustomerTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [cityOptions, setCityOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [stateOptions, setStateOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [purposeOptions, setPurposeOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [leadStatusOptions, setLeadStatusOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [applicationStatusOptions, setApplicationStatusOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(LOS_LISTING_PAGE_SIZE);
+  const [sort, setSort] = useState<SortState>({ key: 'created', dir: 'desc' });
+  const [filters, setFilters] = useState<ColumnFilters>({});
+  const debouncedFilters = useDebouncedValue(filters, 300);
+  const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setFetchError(null);
     const token = getLosToken();
     if (!token) {
+      if (seq !== requestSeq.current) return;
       setFetchError('Session expired — please log in again.');
       setLoading(false);
       return;
     }
     try {
-      setReports(await getLeadReports(token));
+      const reportsRes = await getLeadReports(token, {
+        page,
+        pageSize,
+        sortBy: sort?.key ?? 'created',
+        sortDir: sort?.dir ?? 'desc',
+        ...debouncedFilters,
+      });
+      if (seq !== requestSeq.current) return;
+      setReports(reportsRes.items);
+      setTotal(reportsRes.total);
+      setSummary(reportsRes.summary);
+      if (reportsRes.page !== page) setPage(reportsRes.page);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setFetchError(err instanceof Error ? err.message : 'Failed to load lead reports');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [page, pageSize, sort, debouncedFilters]);
 
   useEffect(() => {
+    if (filters !== debouncedFilters) return;
     void load();
-  }, [load]);
+  }, [load, filters, debouncedFilters]);
 
-  const cityOptions = useMemo(
-    () => uniqueValueOptions(reports, (row) => row.city),
-    [reports],
-  );
-  const stateOptions = useMemo(
-    () => uniqueValueOptions(reports, (row) => row.state),
-    [reports],
-  );
-  const purposeOptions = useMemo(
-    () => uniqueValueOptions(reports, (row) => row.purposeOfLoan),
-    [reports],
-  );
-  const leadStatusOptions = useMemo(
-    () => uniqueValueOptions(reports, (row) => row.leadStatusCode, (row) => row.leadStatusLabel),
-    [reports],
-  );
-  const applicationStatusOptions = useMemo(
-    () => uniqueValueOptions(reports, (row) => row.applicationStatusCode, (row) => row.applicationStatusLabel),
-    [reports],
-  );
-  const loanStatusOptions = useMemo(
-    () => uniqueValueOptions(reports, (row) => row.loanStatusCode, (row) => row.loanStatusLabel),
-    [reports],
-  );
-  const repaymentStatusOptions = useMemo(
-    () => uniqueValueOptions(reports, (row) => row.repaymentStatusCode, (row) => row.repaymentStatusLabel),
-    [reports],
-  );
-  const customerTypeOptions = useMemo(
-    () => uniqueValueOptions(reports, (row) => row.customerType, (row) => row.customerTypeLabel),
-    [reports],
-  );
+  useEffect(() => {
+    const token = getLosToken();
+    if (!token) return;
+    void getMasters(token)
+      .then((masters) => {
+        setCustomerTypeOptions(masters.customerTypes);
+        setCityOptions(namedOptions(masters.cities));
+        setStateOptions(namedOptions(masters.states));
+        setPurposeOptions(namedOptions(masters.reasonsForLoan));
+        setLeadStatusOptions(statusOptions(masters.leadStatuses));
+        setApplicationStatusOptions(statusOptions(masters.applicationStatuses));
+      })
+      .catch(() => {
+        // Filters fall back to an empty list if masters fail to load.
+      });
+  }, []);
 
   const columns = useMemo((): DataTableColumn<LosLeadReportListItem>[] => [
     {
       key: 'lead',
       label: 'Application ID',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.leadNumber,
       getSortValue: (row) => row.leadNumber.toLowerCase(),
@@ -244,6 +281,7 @@ export function LeadReportsPanel() {
     {
       key: 'customer',
       label: 'PAN card name',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.panCardName?.trim() ?? row.fullName?.trim() ?? '',
       getSortValue: (row) => (row.panCardName?.trim() ?? row.fullName?.trim() ?? '').toLowerCase(),
@@ -282,7 +320,7 @@ export function LeadReportsPanel() {
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.dateOfBirth ?? '',
       getSortValue: (row) => row.dateOfBirth ?? '',
-      filter: { type: 'date', placeholder: 'Date' },
+      filter: { type: 'date-range', placeholder: 'Date range' },
       cellClassName: 'whitespace-nowrap text-[0.82rem] text-brand-text',
       render: (row) => formatReviewDateOnly(row.dateOfBirth),
     },
@@ -353,6 +391,27 @@ export function LeadReportsPanel() {
       render: (row) => <CibilScorePill score={row.cibilScore} />,
     },
     {
+      key: 'highestDpd',
+      label: 'Highest DPD',
+      headerClassName: 'min-w-[128px] whitespace-nowrap',
+      getFilterValue: (row) => row.highestDpd,
+      getSortValue: (row) => row.highestDpd,
+      filter: {
+        type: 'number-range',
+        placeholder: 'DPD range',
+        min: 0,
+        max: 999,
+        presets: [
+          { label: '90+', min: 90 },
+          { label: '30–89', min: 30, max: 89 },
+          { label: '1–29', min: 1, max: 29 },
+          { label: '0', min: 0, max: 0 },
+        ],
+      },
+      cellClassName: 'whitespace-nowrap',
+      render: (row) => <HighestDpdCell days={row.highestDpd} />,
+    },
+    {
       key: 'grade',
       label: 'Grade',
       headerClassName: 'min-w-[108px] whitespace-nowrap',
@@ -374,7 +433,7 @@ export function LeadReportsPanel() {
       getSortValue: (row) => row.customerTypeLabel.toLowerCase(),
       filter: { type: 'multi-select', placeholder: 'Type', options: customerTypeOptions },
       cellClassName: 'whitespace-nowrap',
-      render: (row) => <CustomerTypeBadge customerType={row.customerType} label={row.customerTypeLabel} />,
+      render: (row) => <CustomerTypeBadge label={row.customerTypeLabel} />,
     },
     {
       key: 'leadStatus',
@@ -389,21 +448,32 @@ export function LeadReportsPanel() {
     {
       key: 'reason',
       label: 'Rejection reason',
-      headerClassName: 'min-w-[160px]',
+      headerClassName: 'min-w-[320px]',
       getFilterValue: (row) => row.rejectionReasonLabel ?? '',
       getSortValue: (row) => (row.rejectionReasonLabel ?? '').toLowerCase(),
       filter: {
         type: 'text',
         placeholder: 'Search reason…',
-        matches: (row, value) => {
-          const reasonText = [row.rejectionReasonCode, row.rejectionReasonLabel, row.rejectionNote]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-          return reasonText.includes(value.toLowerCase());
-        },
       },
       render: (row) => <RejectionReasonCell row={row} />,
+    },
+    {
+      key: 'reasonNote',
+      label: 'Rejection note',
+      headerClassName: 'min-w-[440px]',
+      getFilterValue: (row) => row.rejectionNote ?? '',
+      getSortValue: (row) => (row.rejectionNote ?? '').toLowerCase(),
+      filter: { type: 'text', placeholder: 'Search note…' },
+      render: (row) => {
+        const note = row.rejectionNote?.trim();
+        return note ? (
+          <span className="block max-w-[440px] text-[0.78rem] font-semibold leading-snug text-brand-text line-clamp-2" title={note}>
+            {note}
+          </span>
+        ) : (
+          <span className="text-brand-muted">—</span>
+        );
+      },
     },
     {
       key: 'applicationStatus',
@@ -423,7 +493,7 @@ export function LeadReportsPanel() {
       headerClassName: 'min-w-[128px] whitespace-nowrap',
       getFilterValue: (row) => emptyAwareValue(row.loanStatusCode),
       getSortValue: (row) => (row.loanStatusLabel ?? '').toLowerCase(),
-      filter: { type: 'multi-select', placeholder: 'Statuses', options: loanStatusOptions },
+      filter: { type: 'multi-select', placeholder: 'Statuses', options: LOAN_STATUS_FILTER_OPTIONS },
       cellClassName: 'whitespace-nowrap',
       render: (row) => <StatusBadge code={row.loanStatusCode} label={row.loanStatusLabel} />,
     },
@@ -433,7 +503,7 @@ export function LeadReportsPanel() {
       headerClassName: 'min-w-[148px] whitespace-nowrap',
       getFilterValue: (row) => emptyAwareValue(row.repaymentStatusCode),
       getSortValue: (row) => row.repaymentStatusLabel.toLowerCase(),
-      filter: { type: 'multi-select', placeholder: 'Statuses', options: repaymentStatusOptions },
+      filter: { type: 'multi-select', placeholder: 'Statuses', options: REPAYMENT_STATUS_FILTER_OPTIONS },
       cellClassName: 'whitespace-nowrap',
       render: (row) => (
         <StatusBadge code={row.repaymentStatusCode} label={row.repaymentStatusLabel} />
@@ -499,22 +569,19 @@ export function LeadReportsPanel() {
       cellClassName: 'text-brand-muted text-[0.78rem] whitespace-nowrap',
       render: (row) => formatDateTime(row.createdAt),
     },
-  ], [applicationStatusOptions, cityOptions, customerTypeOptions, leadStatusOptions, loanStatusOptions, purposeOptions, repaymentStatusOptions, stateOptions]);
+  ], [applicationStatusOptions, cityOptions, customerTypeOptions, leadStatusOptions, purposeOptions, stateOptions]);
 
-  const withApplication = reports.filter((row) => row.applicationUuid).length;
-  const disbursed = reports.filter((row) => row.loanUuid).length;
-  const overdue = reports.filter((row) => row.repaymentStatusCode === 'OVERDUE').length;
-  const paid = reports.filter((row) => row.repaymentStatusCode === 'PAID').length;
+  const filtersActive = hasActiveColumnFilters(debouncedFilters);
 
   return (
-    <div className="grid gap-3">
-      {!loading && !fetchError ? (
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
+      {summary && !fetchError ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-          <SummaryCard label="Total leads" value={reports.length} />
-          <SummaryCard label="With application" value={withApplication} />
-          <SummaryCard label="Disbursed" value={disbursed} />
-          <SummaryCard label="Overdue" value={overdue} />
-          <SummaryCard label="Paid" value={paid} />
+          <SummaryCard label="Total leads" value={summary.total} />
+          <SummaryCard label="With application" value={summary.withApplication} />
+          <SummaryCard label="Disbursed" value={summary.disbursed} />
+          <SummaryCard label="Overdue" value={summary.overdue} />
+          <SummaryCard label="Paid" value={summary.paid} />
         </div>
       ) : null}
 
@@ -523,23 +590,43 @@ export function LeadReportsPanel() {
         columns={columns}
         getRowKey={(row) => row.uuid}
         entityLabel="leads"
+        variant="queue"
+        tableId="lead-reports"
         loading={loading}
         error={fetchError}
         onRetry={() => void load()}
         emptyMessage="No leads have been recorded yet."
         noResultsMessage="No leads match your filters."
-        minWidth="2950px"
-        pageSize={LOS_LISTING_PAGE_SIZE}
+        minWidth="3280px"
+        pageSize={pageSize}
         pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
-        initialSort={{ key: 'created', dir: 'desc' }}
-        onFilteredItemsChange={onFilteredItemsChange}
+        remote={{
+          page,
+          pageSize,
+          total,
+          sort,
+          filters,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          onSortChange: (next) => {
+            setSort(next);
+            setPage(1);
+          },
+          onFiltersChange: (next) => {
+            setFilters(next);
+            setPage(1);
+          },
+        }}
         toolbarActions={
           <div className="flex items-center gap-2">
             <DownloadDumpButton
               filtersActive={filtersActive}
               loading={loading}
-              resultCount={filteredCount}
-              onDownload={(token) => downloadLeadReportsExport(token, activeColumnFilters)}
+              resultCount={total}
+              onDownload={(token) => downloadLeadReportsExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}
               label="⬇ Download"
