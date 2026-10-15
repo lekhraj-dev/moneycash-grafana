@@ -71,4 +71,6 @@ USER appuser
 EXPOSE 4001
 
 # Migrate → start.
-CMD ["sh", "-c", "npx prisma migrate deploy --config prisma.config.ts && node build/src/main.js"]
+# The resolve step clears the failed-state record left by the 2026-10-13 partial run so the
+# (now idempotent) migration re-applies; it is a no-op error once that migration has succeeded.
+CMD ["sh", "-c", "npx prisma migrate resolve --rolled-back 20260930120000_lead_customer_type --config prisma.config.ts || true; npx prisma migrate deploy --config prisma.config.ts && node build/src/main.js"]
