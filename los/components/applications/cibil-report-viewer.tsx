@@ -79,14 +79,6 @@ function InsightFlagList({ items, emptyLabel = 'None' }: { items: string[]; empt
 }
 
 function CibilInsightsSection({ insights }: { insights: CibilAssessmentInsights }) {
-  const score = insights.riskScore;
-  const scoreLabel =
-    score == null
-      ? '—'
-      : score === -1 || score === 0 || score === 1
-        ? `NTC (${score})`
-        : String(score);
-
   const flagRows: Array<{ label: string; hint: string; items: string[] }> = [
     { label: 'Default loans', hint: 'Wilful default / suit filed', items: insights.defaultLoans },
     { label: 'Write-off amounts', hint: 'Write-off per tradeline (INR)', items: insights.writeoffLoan },
@@ -118,15 +110,19 @@ function CibilInsightsSection({ insights }: { insights: CibilAssessmentInsights 
       </p>
       <InsightMetricGrid
         rows={[
-          {
-            label: 'CIBIL risk score',
-            hint: '300–900; 0 / −1 / 1 = no usable score (NTC)',
-            value: scoreLabel,
-            tone: score != null && (score < 1 || score === 1) ? 'warn' : undefined,
-          },
           { label: 'Total tradelines', hint: 'Active + closed loan accounts', value: formatInsightCount(insights.noOfLoans) },
           { label: 'Credit cards', hint: 'Credit card tradeline count', value: formatInsightCount(insights.noOfCreditcards) },
           { label: 'Unsecured loans', hint: 'Personal, consumer, cards, etc.', value: formatInsightCount(insights.noOfUnsecuredLoans) },
+          {
+            label: 'Unsecured loan amount',
+            hint: 'Sum across open and closed unsecured tradelines',
+            value: formatInr(insights.unsecuredLoansAmountInr),
+          },
+          {
+            label: 'Avg unsecured loan amount',
+            hint: 'Unsecured amount divided by unsecured loan count',
+            value: formatInr(insights.avgUnsecuredLoanAmountInr),
+          },
           { label: 'Secured loans', hint: 'Home, auto, gold, etc.', value: formatInsightCount(insights.noOfSecuredLoans) },
           { label: 'Gold loans', hint: 'Gold loan tradeline count', value: formatInsightCount(insights.noOfGoldLoans) },
           { label: 'Enquiries (6 months)', hint: 'Bureau enquiries in last 6 months', value: formatInsightCount(insights.sixMEnq) },
@@ -138,7 +134,6 @@ function CibilInsightsSection({ insights }: { insights: CibilAssessmentInsights 
             value: formatInr(insights.totalOverdueAmounts),
             tone: insights.totalOverdueAmounts > 0 ? 'bad' : 'ok',
           },
-          { label: 'Category', hint: 'Original model category (A–H); blank for new data', value: insights.category?.trim() || '—' },
         ]}
       />
 

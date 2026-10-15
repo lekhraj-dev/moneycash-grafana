@@ -2,21 +2,39 @@
 
 import {
   DataTable,
+  hasActiveColumnFilters,
   isoDateTimestamp,
-  LOS_LISTING_PAGE_SIZE,
-  LOS_LISTING_PAGE_SIZE_OPTIONS,
-  useDataTableFilterState,
+  type ColumnFilters,
   type DataTableColumn,
+  type SortState,
 } from '@/components/ui/data-table';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
 import { formatCibilScoreLabel, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
-import { downloadBureauReportsExport, getBureauReports, getMasters, type LosBureauReportListItem } from '@/lib/api';
+import {
+  downloadBureauReportsExport,
+  getBureauReports,
+  getMasters,
+  type LosBureauReportListItem,
+  type LosBureauReportListResult,
+} from '@/lib/api';
 import { getLosToken } from '@/lib/auth';
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
 import { formatPersonName } from '@/lib/format-person-name';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+const BUREAU_PAGE_SIZE_OPTIONS = [50, 100];
+const DEFAULT_SORT = { key: 'fetched', dir: 'desc' } as const;
+
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
 
 function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString('en-IN', {
@@ -59,6 +77,24 @@ const GRADE_TONE: Record<string, { background: string; color: string }> = {
   H: { background: 'rgba(239,68,68,0.1)', color: '#ef4444' },
 };
 
+function HighestDpdCell({ days }: { days: number | null }) {
+  if (days == null) return <span className="text-brand-muted">—</span>;
+  const style =
+    days >= 90
+      ? { background: 'rgba(239,68,68,0.1)', color: '#ef4444' }
+      : days >= 30
+        ? { background: 'rgba(245,158,11,0.1)', color: '#f59e0b' }
+        : { background: 'rgba(16,185,129,0.1)', color: '#10b981' };
+  return (
+    <span
+      className="inline-flex items-center justify-center min-w-[46px] h-7 px-2 rounded-[7px] text-[0.8rem] font-extrabold"
+      style={style}
+    >
+      {days}
+    </span>
+  );
+}
+
 function GradeBadge({ category }: { category: string | null }) {
   if (!category) return <span className="text-brand-muted">—</span>;
   const style = GRADE_TONE[category] ?? { background: 'rgba(99,102,241,0.12)', color: '#4f46e5' };
@@ -85,39 +121,72 @@ function SummaryCard({ label, value }: { label: string; value: number }) {
 
 export function BureauReportsPanel() {
   const [reports, setReports] = useState<LosBureauReportListItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [summary, setSummary] = useState<LosBureauReportListResult['summary'] | null>(null);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [customerTypeOptions, setCustomerTypeOptions] = useState<Array<{ value: string; label: string }>>([]);
-  const { filteredCount, filtersActive, activeColumnFilters, onFilteredItemsChange } = useDataTableFilterState();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(BUREAU_PAGE_SIZE_OPTIONS[1]);
+  const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
+  const [filters, setFilters] = useState<ColumnFilters>({});
+  const debouncedFilters = useDebouncedValue(filters, 300);
+  const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setFetchError(null);
     const token = getLosToken();
     if (!token) {
+      if (seq !== requestSeq.current) return;
       setFetchError('Session expired — please log in again.');
       setLoading(false);
       return;
     }
     try {
-      const [reportsRes, masters] = await Promise.all([getBureauReports(token), getMasters(token)]);
-      setReports(reportsRes);
-      setCustomerTypeOptions(masters.customerTypes);
+      const reportsRes = await getBureauReports(token, {
+        page,
+        pageSize,
+        sortBy: sort?.key ?? 'fetched',
+        sortDir: sort?.dir ?? 'desc',
+        ...debouncedFilters,
+      });
+      if (seq !== requestSeq.current) return;
+      setReports(reportsRes.items);
+      setTotal(reportsRes.total);
+      setSummary(reportsRes.summary);
+      if (reportsRes.page !== page) setPage(reportsRes.page);
     } catch (err) {
+      if (seq !== requestSeq.current) return;
       setFetchError(err instanceof Error ? err.message : 'Failed to load bureau reports');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [page, pageSize, sort, debouncedFilters]);
 
   useEffect(() => {
+    // Page resets as soon as a filter changes. Wait for the debounced value so that
+    // reset does not fetch the previous, unfiltered page first.
+    if (filters !== debouncedFilters) return;
     void load();
-  }, [load]);
+  }, [load, filters, debouncedFilters]);
+
+  useEffect(() => {
+    const token = getLosToken();
+    if (!token) return;
+    void getMasters(token)
+      .then((masters) => setCustomerTypeOptions(masters.customerTypes))
+      .catch(() => {
+        // The customer-type filter falls back to an empty list if masters fail to load.
+      });
+  }, []);
 
   const columns = useMemo((): DataTableColumn<LosBureauReportListItem>[] => [
     {
       key: 'lead',
       label: 'Application ID',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.leadNumber ?? '',
       getSortValue: (row) => (row.leadNumber ?? '').toLowerCase(),
@@ -137,6 +206,7 @@ export function BureauReportsPanel() {
     {
       key: 'customer',
       label: 'Customer',
+      pinned: true,
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => row.fullName?.trim() ?? '',
       getSortValue: (row) => (row.fullName?.trim() ?? '').toLowerCase(),
@@ -195,6 +265,27 @@ export function BureauReportsPanel() {
       render: (row) => <CibilScorePill score={row.cibilScore} />,
     },
     {
+      key: 'highestDpd',
+      label: 'Highest DPD',
+      headerClassName: 'min-w-[128px] whitespace-nowrap',
+      getFilterValue: (row) => row.highestDpd,
+      getSortValue: (row) => row.highestDpd,
+      filter: {
+        type: 'number-range',
+        placeholder: 'DPD range',
+        min: 0,
+        max: 999,
+        presets: [
+          { label: '90+', min: 90 },
+          { label: '30–89', min: 30, max: 89 },
+          { label: '1–29', min: 1, max: 29 },
+          { label: '0', min: 0, max: 0 },
+        ],
+      },
+      cellClassName: 'whitespace-nowrap',
+      render: (row) => <HighestDpdCell days={row.highestDpd} />,
+    },
+    {
       key: 'grade',
       label: 'Grade',
       headerClassName: 'min-w-[108px] whitespace-nowrap',
@@ -216,7 +307,7 @@ export function BureauReportsPanel() {
       getSortValue: (row) => row.customerTypeLabel.toLowerCase(),
       filter: { type: 'multi-select', placeholder: 'Type', options: customerTypeOptions },
       cellClassName: 'whitespace-nowrap',
-      render: (row) => <CustomerTypeBadge customerType={row.customerType} label={row.customerTypeLabel} />,
+      render: (row) => <CustomerTypeBadge label={row.customerTypeLabel} />,
     },
     {
       key: 'source',
@@ -257,20 +348,15 @@ export function BureauReportsPanel() {
     },
   ], [customerTypeOptions]);
 
-  const todayCount = reports.filter((row) => {
-    const d = new Date(row.fetchedAt);
-    const now = new Date();
-    return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-  }).length;
-  const dummyCount = reports.filter((row) => row.dummyFetched).length;
+  const filtersActive = hasActiveColumnFilters(debouncedFilters);
 
   return (
-    <div className="grid gap-3">
-      {!loading && !fetchError ? (
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
+      {summary ? (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <SummaryCard label="Total reports" value={reports.length} />
-          <SummaryCard label="Fetched today" value={todayCount} />
-          <SummaryCard label="Dummy pulls" value={dummyCount} />
+          <SummaryCard label="Total reports" value={summary.total} />
+          <SummaryCard label="Fetched today" value={summary.fetchedToday} />
+          <SummaryCard label="Dummy pulls" value={summary.dummy} />
         </div>
       ) : null}
 
@@ -279,23 +365,43 @@ export function BureauReportsPanel() {
         columns={columns}
         getRowKey={(row) => row.uuid}
         entityLabel="bureau reports"
+        variant="queue"
+        tableId="bureau-reports"
         loading={loading}
         error={fetchError}
         onRetry={() => void load()}
         emptyMessage="No bureau reports have been stored yet."
         noResultsMessage="No bureau reports match your filters."
-        minWidth="1200px"
-        pageSize={LOS_LISTING_PAGE_SIZE}
-        pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
-        initialSort={{ key: 'fetched', dir: 'desc' }}
-        onFilteredItemsChange={onFilteredItemsChange}
+        minWidth="1340px"
+        pageSizeOptions={BUREAU_PAGE_SIZE_OPTIONS}
+        remote={{
+          page,
+          pageSize,
+          total,
+          sort,
+          filters,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          onSortChange: (next) => {
+            setSort(next ?? DEFAULT_SORT);
+            setPage(1);
+          },
+          onFiltersChange: (next) => {
+            setFilters(next);
+            setPage(1);
+          },
+          defaultSort: DEFAULT_SORT,
+        }}
         toolbarActions={
           <div className="flex items-center gap-2">
             <DownloadDumpButton
               filtersActive={filtersActive}
-              loading={loading}
-              resultCount={filteredCount}
-              onDownload={(token) => downloadBureauReportsExport(token, activeColumnFilters)}
+              loading={loading || filters !== debouncedFilters}
+              resultCount={total}
+              onDownload={(token) => downloadBureauReportsExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}
               label="⬇ Download"

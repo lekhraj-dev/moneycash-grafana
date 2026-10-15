@@ -6,6 +6,7 @@ export default function TransactionReportPage() {
     <CrmShell
       title="Transaction Report"
       subtitle="Disbursed loans with customer details, fees, repayment, and penal charges."
+      fillViewport
     >
       <TransactionReportsPanel />
     </CrmShell>

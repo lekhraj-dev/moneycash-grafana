@@ -63,9 +63,14 @@ COPY --from=builder --chown=appuser:appuser /app/package.json ./
 # Copy assets (loan document templates, etc.)
 COPY --from=builder --chown=appuser:appuser /app/assets ./assets
 
+# Signing PFX is not in the image. The API task writes it here at start.
+RUN install -d -o appuser -g appuser /app/storage/digital-signin
+
 USER appuser
 
 EXPOSE 4001
 
 # Migrate → start.
-CMD ["sh", "-c", "npx prisma migrate deploy --config prisma.config.ts && node build/src/main.js"]
+# The resolve step clears the failed-state record left by the 2026-10-13 partial run so the
+# (now idempotent) migration re-applies; it is a no-op error once that migration has succeeded.
+CMD ["sh", "-c", "npx prisma migrate resolve --rolled-back 20260930120000_lead_customer_type --config prisma.config.ts || true; npx prisma migrate deploy --config prisma.config.ts && node build/src/main.js"]

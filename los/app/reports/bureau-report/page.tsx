@@ -3,10 +3,7 @@ import { BureauReportsPanel } from '@/components/reports/bureau-reports-panel';
 
 export default function BureauReportPage() {
   return (
-    <CrmShell
-      title="Bureau Report"
-      subtitle="CIBIL bureau pulls stored on leads. Open a row to view the formatted report."
-    >
+    <CrmShell title="Bureau Report" showPageHead={false} fillViewport>
       <BureauReportsPanel />
     </CrmShell>
   );

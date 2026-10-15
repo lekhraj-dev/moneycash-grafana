@@ -5,7 +5,7 @@ import { APPLICATION_STATUS } from '../../../common/constants/application.consta
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
 import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { REJECTION_REASON } from '../../../common/constants/rejection-reason.constants';
-import { isCibilVendorServiceName, isRecoverableBureauSoftPullRejection, LosCheckCibilService, wrapCibilHitJson } from './los-check-cibil.service';
+import { isCibilVendorServiceName, isRecoverableBureauSoftPullRejection, LosCheckCibilService, matchBureauReportUuids, wrapCibilHitJson } from './los-check-cibil.service';
 
 describe('isRecoverableBureauSoftPullRejection', () => {
   it('matches the dedicated soft-pull rejection reason', () => {
@@ -54,6 +54,31 @@ describe('isCibilVendorServiceName', () => {
     assert.equal(isCibilVendorServiceName('pan-name-dob'), false);
     assert.equal(isCibilVendorServiceName('digilocker-download-aadhaar'), false);
     assert.equal(isCibilVendorServiceName('sms-rejection'), false);
+  });
+});
+
+describe('matchBureauReportUuids', () => {
+  it('gives a later pull the later snapshot when both fall in the same window', () => {
+    const assigned = matchBureauReportUuids(
+      [
+        { key: 'new', at: new Date('2026-10-07T01:04:13.000Z'), outcome: 'success' },
+        { key: 'old', at: new Date('2026-10-07T01:00:00.000Z'), outcome: 'success' },
+      ],
+      [
+        { uuid: 'rep-old', createdAt: new Date('2026-10-07T01:00:08.000Z') },
+        { uuid: 'rep-new', createdAt: new Date('2026-10-07T01:04:20.000Z') },
+      ],
+    );
+    assert.equal(assigned.get('old'), 'rep-old');
+    assert.equal(assigned.get('new'), 'rep-new');
+  });
+
+  it('does not attach a snapshot to a failed pull', () => {
+    const assigned = matchBureauReportUuids(
+      [{ key: 'fail', at: new Date('2026-10-07T01:00:00.000Z'), outcome: 'failure' }],
+      [{ uuid: 'rep-1', createdAt: new Date('2026-10-07T01:00:08.000Z') }],
+    );
+    assert.equal(assigned.size, 0);
   });
 });
 
@@ -156,6 +181,8 @@ describe('LosCheckCibilService', () => {
     }>;
     fetchResult?: Record<string, unknown>;
     postBre?: { passed: boolean; rejectReason: string | null; rejectionReasonCode: string | null; cibilScore: number | null };
+    panNumber?: string;
+    panLog?: { requestPayload: unknown; responsePayload: unknown } | null;
     leadStatusName?: string;
     leadStatusNote?: string | null;
     rejectionReasonName?: string | null;
@@ -177,6 +204,9 @@ describe('LosCheckCibilService', () => {
     const reports = overrides?.reports ?? [];
     let bureauFindManyCalled = false;
     let bureauFetchCalled = false;
+    let lastFetchVendor: string | undefined;
+    let lastFetchPan: string | undefined;
+    const leadDetailUpdates: Array<Record<string, unknown>> = [];
     let postBreCalled = false;
     let leadUpdated = false;
     let rejectionSmsSent = false;
@@ -194,7 +224,7 @@ describe('LosCheckCibilService', () => {
         : null,
       leadDetail: {
         fullName: 'Test User',
-        panNumber: 'ABCDE1234F',
+        panNumber: overrides?.panNumber ?? 'ABCDE1234F',
         panVerified: 1,
         bureauFetched: BUREAU_FETCHED.NOT_FETCHED,
       },
@@ -228,7 +258,13 @@ describe('LosCheckCibilService', () => {
           },
         },
         leadDetail: {
-          update: async () => ({}),
+          update: async ({ data }: { data: Record<string, unknown> }) => {
+            leadDetailUpdates.push(data);
+            return {};
+          },
+        },
+        vendorApiLog: {
+          findFirst: async () => overrides?.panLog ?? null,
         },
         leadStatus: {
           findFirst: async ({ where }: { where: { name: string } }) => {
@@ -264,8 +300,10 @@ describe('LosCheckCibilService', () => {
     };
 
     const bureauFetch = {
-      fetchBureauFromTenacio: async () => {
+      fetchBureauFromTenacio: async (body: { input?: { panNumber?: string } }, _leadId: unknown, vendor?: string) => {
         bureauFetchCalled = true;
+        lastFetchVendor = vendor;
+        lastFetchPan = body.input?.panNumber;
         return (
           overrides?.fetchResult ?? {
             configured: true,
@@ -325,6 +363,15 @@ describe('LosCheckCibilService', () => {
         get bureauFetchCalled() {
           return bureauFetchCalled;
         },
+        get lastFetchVendor() {
+          return lastFetchVendor;
+        },
+        get lastFetchPan() {
+          return lastFetchPan;
+        },
+        get leadDetailUpdates() {
+          return leadDetailUpdates;
+        },
         get postBreCalled() {
           return postBreCalled;
         },
@@ -365,9 +412,62 @@ describe('LosCheckCibilService', () => {
     const hits = await service.listHitsForLead(leadId, customerId, createdAt);
     assert.equal(hits.hitCount, 1);
     assert.equal(hits.hits[0]?.vendorLogUuid, 'log-1');
+    assert.equal(hits.hits[0]?.bureauReportUuid, null);
     assert.deepEqual(hits.hits[0]?.originalJson, { status: 'success' });
     assert.deepEqual(hits.hits[0]?.wrappedJson, { status: 'success' });
-    assert.equal(flags.bureauFindManyCalled, false);
+    assert.equal(flags.bureauFindManyCalled, true);
+  });
+
+  it('links each successful vendor pull to the bureau report saved for that pull', async () => {
+    const { service } = buildService({
+      vendorLogs: [
+        {
+          id: 2n,
+          uuid: 'log-new',
+          providerName: 'CIBIL07',
+          serviceName: 'cibil-soft-pull',
+          httpStatus: 200,
+          requestedAt: new Date('2026-10-07T01:04:13.000Z'),
+          responsePayload: { success: true },
+        },
+        {
+          id: 1n,
+          uuid: 'log-old',
+          providerName: 'CIBIL07',
+          serviceName: 'cibil-soft-pull',
+          httpStatus: 200,
+          requestedAt: new Date('2026-10-06T18:36:33.000Z'),
+          responsePayload: { success: true },
+        },
+      ],
+      reports: [
+        {
+          id: 2n,
+          uuid: 'rep-new',
+          cibilScore: 742,
+          dummyFetched: false,
+          serviceStatusCode: 200,
+          createdAt: new Date('2026-10-07T01:04:20.000Z'),
+        },
+        {
+          id: 1n,
+          uuid: 'rep-old',
+          cibilScore: 730,
+          dummyFetched: false,
+          serviceStatusCode: 200,
+          createdAt: new Date('2026-10-06T18:36:40.000Z'),
+        },
+      ],
+    });
+
+    const hits = await service.listHitsForLead(leadId, customerId, createdAt);
+    assert.deepEqual(
+      hits.hits.map((hit) => [hit.vendorLogUuid, hit.bureauReportUuid]),
+      [
+        ['log-new', 'rep-new'],
+        ['log-old', 'rep-old'],
+      ],
+    );
   });
 
   it('unwraps truncated vendor-log JSON and converts it to Tenacio', async () => {
@@ -445,6 +545,41 @@ describe('LosCheckCibilService', () => {
     const hits = await service.listHitsForLead(leadId, customerId, createdAt);
     assert.equal(hits.hitCount, 2);
     assert.deepEqual(hits.hits.map((h) => h.bureauReportUuid), ['rep-a', 'rep-b']);
+  });
+
+  it('uses the verified NSDL PAN when the lead PAN is not 10 characters', async () => {
+    const { service, flags } = buildService({
+      panNumber: 'a3',
+      panLog: {
+        requestPayload: { input: { panNumber: 'aqtpa4652r', name: 'SAURABH AGARWAL' } },
+        responsePayload: { data: { panNumber: 'AQTPA4652R', panStatus: 'valid' } },
+      },
+    });
+
+    await service.checkForLead('lead-uuid', 'cibil07');
+
+    assert.equal(flags.lastFetchPan, 'AQTPA4652R');
+    assert.equal(flags.leadDetailUpdates[0]?.panNumber, 'AQTPA4652R');
+  });
+
+  it('rejects a short lead PAN when NSDL has no 10-character PAN', async () => {
+    const { service, flags } = buildService({ panNumber: 'a3', panLog: null });
+
+    await assert.rejects(
+      () => service.checkForLead('lead-uuid', 'cibil07'),
+      (err: unknown) =>
+        err instanceof BadRequestException &&
+        err.message === 'A 10-character PAN is required on the lead before checking CIBIL.',
+    );
+    assert.equal(flags.bureauFetchCalled, false);
+  });
+
+  it('pulls CIBIL from the requested vendor only', async () => {
+    const { service, flags } = buildService();
+    await service.checkForLead('lead-uuid', 'cibil07');
+    assert.equal(flags.bureauFetchCalled, true);
+    assert.equal(flags.lastFetchVendor, 'cibil07');
+    assert.equal(flags.postBreCalled, true);
   });
 
   it('rejects a blacklisted lead before calling the bureau', async () => {

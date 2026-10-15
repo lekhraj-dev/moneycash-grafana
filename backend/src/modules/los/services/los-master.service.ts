@@ -19,7 +19,7 @@ import type { UpdateCreditLimitTierDto } from '../dto/update-credit-limit-tier.d
 import type { UpdateSmsTemplateDto } from '../dto/update-sms-template.dto';
 import type { UpdateSettingDto } from '../dto/update-setting.dto';
 import { CIBIL_GRADES, CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
-import { CUSTOMER_TYPE, CUSTOMER_TYPE_LABEL } from '../../../common/constants/customer-type.constants';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 
 function displayName(name: string, custom: string | null): string {
   return (custom?.trim() || name).trim();
@@ -109,7 +109,10 @@ type LosSourceUtmRow = {
 
 @Injectable()
 export class LosMasterService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
+  ) {}
 
   async getMasters() {
     const prismaAny = this.prisma.read as any;
@@ -127,6 +130,7 @@ export class LosMasterService {
       rejectionReasons,
       sourceUtms,
       repaymentDueDates,
+      customerTypes,
     ] = await Promise.all([
       this.prisma.read.leadStatus.findMany({ orderBy: { id: 'asc' } }),
       this.prisma.read.applicationStatus.findMany({ orderBy: { id: 'asc' } }),
@@ -143,6 +147,7 @@ export class LosMasterService {
         orderBy: [{ leadSource: { name: 'asc' } }, { id: 'asc' }],
       }),
       this.prisma.read.repaymentDueDate.findMany({ orderBy: [{ year: 'desc' }, { month: 'desc' }] }),
+      this.customerTypeService.getAll(),
     ]);
 
     return {
@@ -208,10 +213,9 @@ export class LosMasterService {
       })),
       sourceUtms: (sourceUtms as LosSourceUtmRow[]).map((item) => this.mapSourceUtm(item)),
       repaymentDueDates: repaymentDueDates.map((item) => this.mapRepaymentDueDate(item)),
-      customerTypes: Object.values(CUSTOMER_TYPE).map((value) => ({
-        value,
-        label: CUSTOMER_TYPE_LABEL[value],
-      })),
+      customerTypes: customerTypes
+        .filter((item) => item.isActive)
+        .map((item) => ({ value: item.customerTypeKey, label: item.displayName })),
     };
   }
 

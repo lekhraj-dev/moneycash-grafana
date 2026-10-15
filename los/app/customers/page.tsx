@@ -3,7 +3,7 @@ import { CustomersPanel } from '@/components/customers/customers-panel';
 
 export default function CustomersPage() {
   return (
-    <CrmShell title="Customer Management" showPageHead={false}>
+    <CrmShell title="Customer Management" showPageHead={false} fillViewport>
       <CustomersPanel />
     </CrmShell>
   );

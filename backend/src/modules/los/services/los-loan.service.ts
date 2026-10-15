@@ -21,12 +21,7 @@ import {
 } from '../../../common/loan/bounce-charge.util';
 import { BounceChargeTierResolverService } from '../../../common/loan/bounce-charge-tier.resolver';
 import { billDueNowAfterWaiverInr, waivedAmountFromLoan } from '../../../common/loan/loan-charge-waiver.util';
-import { CUSTOMER_TYPE_LABEL } from '../../../common/constants/customer-type.constants';
-import {
-  loadClosedLoanLeadIdsByCustomer,
-  resolveCustomerType,
-  type ClosedLoanLeadIdsByCustomer,
-} from '../../../common/loan/customer-recurring-status.util';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import { roundInr2 } from '../../../common/loan/loan-repayment-outstanding.util';
 import { isCollectedRepaymentStatus } from '../../../common/constants/loan-repayment.constants';
@@ -36,14 +31,14 @@ import { formatLosPersonName } from '../format-los-person-name';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
-  matchesExportMultiSelectFilter,
   matchesExportTextFilter,
-  parseExportDateOnly,
-  parseExportIstDayRange,
+  parseExportDateRange,
+  parseExportDatetimeRange,
+  parseExportMultiSelect,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
-import type { ExportLoansQueryDto } from '../los-data.controller';
+import type { ExportLoansQueryDto, ListLoansQueryDto } from '../los-data.controller';
 import { LosLoanRepaymentSyncService } from './los-loan-repayment-sync.service';
 
 function toExcelDate(iso: string | null | undefined): Date | null {
@@ -110,13 +105,33 @@ function maskAccountNumber(value: string | null | undefined): string | null {
 export class LosLoanService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
     private readonly bounceChargeTiers: BounceChargeTierResolverService,
     private readonly repaymentSync: LosLoanRepaymentSyncService,
     private readonly kycFiles: KycFilesService,
     private readonly nocLetter: NocLetterService,
   ) {}
 
-  private readonly loanListInclude = {
+  /** List/export select. Omits `gateway_transfer_json` — that blob is only needed on the loan detail. */
+  private readonly loanListSelect = {
+    id: true,
+    uuid: true,
+    loanNumber: true,
+    loanAccountNumber: true,
+    principalAmount: true,
+    netDisbursedAmount: true,
+    interestRate: true,
+    interestAmount: true,
+    totalRepaymentAmount: true,
+    disbursedAt: true,
+    loanMaturityDate: true,
+    utr: true,
+    bankAccountNumber: true,
+    ifscCode: true,
+    closedAt: true,
+    isNocSent: true,
+    waivedAmount: true,
+    waivedAt: true,
     loanStatus: { select: { name: true, displayName: true } },
     waivedByUser: { select: { fullName: true } },
     customer: { select: { uuid: true, mobileNumber: true } },
@@ -142,6 +157,7 @@ export class LosLoanService {
           select: {
             id: true,
             uuid: true,
+            customerType: { select: { customerTypeKey: true, displayName: true } },
             leadDetail: {
               select: {
                 fullName: true,
@@ -156,17 +172,17 @@ export class LosLoanService {
         },
       },
     },
-  } satisfies Prisma.LoanAccountInclude;
+  } satisfies Prisma.LoanAccountSelect;
 
   private async toLoanListItems(
-    loans: Array<Prisma.LoanAccountGetPayload<{ include: LosLoanService['loanListInclude'] }>>,
+    loans: Array<Prisma.LoanAccountGetPayload<{ select: LosLoanService['loanListSelect'] }>>,
     penal: Awaited<ReturnType<BounceChargeTierResolverService['loadPenalConfig']>>,
-    closedLoanLeadIds: ClosedLoanLeadIdsByCustomer,
   ) {
     const unsettledByLoanId = await this.repaymentSync.unsettledFlagsByLoanId(loans);
 
     return loans.map((loan) => {
-      const customerType = resolveCustomerType(closedLoanLeadIds, loan.customerId, loan.application.lead.id);
+      const customerType = loan.application.lead.customerType.customerTypeKey;
+      const customerTypeLabel = loan.application.lead.customerType.displayName;
       const details = loan.application.details;
       const fees = computeFeeAmountsFromLoanDetail(
         details
@@ -228,7 +244,7 @@ export class LosLoanService {
         cibilCreditAssessmentCategory:
           loan.application.lead.leadDetail?.bureauReport?.cibilCreditAssessment?.category ?? null,
         customerType,
-        customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
+        customerTypeLabel: customerTypeLabel,
         mobileNumber: loan.customer.mobileNumber,
         email: details?.emailId ?? null,
         principalAmount: loan.principalAmount.toString(),
@@ -278,18 +294,154 @@ export class LosLoanService {
     };
   }
 
-  /** `extraWhere`, when given, further restricts the result (used by the filtered export dump). */
-  async listLoans(extraWhere?: Prisma.LoanAccountWhereInput) {
-    const loans = await this.prisma.read.loanAccount.findMany({
-      where: this.loanQueueWhere(extraWhere),
-      orderBy: { disbursedAt: 'desc' },
-      include: this.loanListInclude,
-    });
-    const [penal, closedLoanLeadIds] = await Promise.all([
-      this.bounceChargeTiers.loadPenalConfig(),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
+  /**
+   * One page of the loan book. Column filters that map to stored fields are applied in SQL.
+   * Loan-number and borrower searches match any of the fields the table concatenates.
+   */
+  async listLoans(query: ListLoansQueryDto = {}) {
+    const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 100));
+    const requestedPage = Math.max(1, query.page ?? 1);
+    const sortDir = query.sortDir === 'asc' ? 'asc' : 'desc';
+    const sortBy = query.sortBy?.trim() || 'disbursed';
+    const where = this.loanQueueWhere(await this.listWhere(query));
+
+    const [filteredTotal, summary] = await Promise.all([
+      this.prisma.read.loanAccount.count({ where }),
+      this.loanBookSummary(),
     ]);
-    return this.toLoanListItems(loans, penal, closedLoanLeadIds);
+    const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const loans = await this.prisma.read.loanAccount.findMany({
+      where,
+      orderBy: this.loanOrderBy(sortBy, sortDir),
+      skip: filteredTotal === 0 ? 0 : (page - 1) * pageSize,
+      take: pageSize,
+      select: this.loanListSelect,
+    });
+    const penal = await this.bounceChargeTiers.loadPenalConfig();
+    return {
+      items: await this.toLoanListItems(loans, penal),
+      page,
+      pageSize,
+      total: filteredTotal,
+      totalPages,
+      summary,
+    };
+  }
+
+  /** Unfiltered book totals for the summary cards. Not affected by the table filters. */
+  private async loanBookSummary() {
+    const where = this.loanQueueWhere();
+    const today = istCalendarDateUtc();
+    const openPastDue: Prisma.LoanAccountWhereInput = {
+      closedAt: null,
+      loanMaturityDate: { lt: today },
+      loanStatus: { name: { in: [LOAN_STATUS.ACTIVE, LOAN_STATUS.OVERDUE] } },
+    };
+    const overdueWhere: Prisma.LoanAccountWhereInput = {
+      AND: [
+        where,
+        {
+          OR: [
+            { closedAt: null, loanStatus: { name: LOAN_STATUS.OVERDUE } },
+            openPastDue,
+          ],
+        },
+      ],
+    };
+    const activeWhere: Prisma.LoanAccountWhereInput = {
+      AND: [
+        where,
+        { loanStatus: { name: LOAN_STATUS.ACTIVE } },
+        { NOT: { OR: [{ closedAt: null, loanStatus: { name: LOAN_STATUS.OVERDUE } }, openPastDue] } },
+      ],
+    };
+    const [total, active, overdue, sum] = await Promise.all([
+      this.prisma.read.loanAccount.count({ where }),
+      this.prisma.read.loanAccount.count({ where: activeWhere }),
+      this.prisma.read.loanAccount.count({ where: overdueWhere }),
+      this.prisma.read.loanAccount.aggregate({ where, _sum: { netDisbursedAmount: true } }),
+    ]);
+    return {
+      total,
+      active,
+      overdue,
+      netDisbursedAmount: sum._sum.netDisbursedAmount?.toString() ?? '0',
+    };
+  }
+
+  private async listWhere(query: ListLoansQueryDto): Promise<Prisma.LoanAccountWhereInput> {
+    const parts: Prisma.LoanAccountWhereInput[] = [];
+    const columns = await this.buildExportWhere(query);
+    if (Object.keys(columns).length > 0) parts.push(columns);
+    const text = this.loanTextWhere(query);
+    if (text) parts.push(text);
+    return parts.length > 0 ? { AND: parts } : {};
+  }
+
+  /** Loan id and borrower search across the fields the table joins into one string. */
+  private loanTextWhere(query: Pick<ListLoansQueryDto, 'loan' | 'borrower'>): Prisma.LoanAccountWhereInput | null {
+    const and: Prisma.LoanAccountWhereInput[] = [];
+    const loanText = query.loan?.trim();
+    if (loanText) {
+      and.push({
+        OR: [
+          { loanNumber: { contains: loanText } },
+          { loanAccountNumber: { contains: loanText } },
+          { application: { applicationNumber: { contains: loanText } } },
+        ],
+      });
+    }
+    const borrowerText = query.borrower?.trim();
+    if (borrowerText) {
+      and.push({
+        OR: [
+          { application: { lead: { leadDetail: { fullName: { contains: borrowerText } } } } },
+          { customer: { mobileNumber: { contains: borrowerText } } },
+          { application: { details: { emailId: { contains: borrowerText } } } },
+        ],
+      });
+    }
+    return and.length > 0 ? { AND: and } : null;
+  }
+
+  private loanOrderBy(sortBy: string, sortDir: 'asc' | 'desc'): Prisma.LoanAccountOrderByWithRelationInput[] {
+    const primary: Prisma.LoanAccountOrderByWithRelationInput = (() => {
+      switch (sortBy) {
+        case 'loan':
+          return { loanNumber: sortDir };
+        case 'borrower':
+          return { application: { lead: { leadDetail: { fullName: sortDir } } } };
+        case 'mobile':
+          return { customer: { mobileNumber: sortDir } };
+        case 'grade':
+          return {
+            application: {
+              lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: sortDir } } } },
+            },
+          };
+        case 'customerType':
+          return { application: { lead: { customerType: { displayName: sortDir } } } };
+        case 'principal':
+          return { principalAmount: sortDir };
+        case 'netDisbursed':
+          return { netDisbursedAmount: sortDir };
+        case 'repaymentWithPenal':
+          return { totalRepaymentAmount: sortDir };
+        case 'repayBy':
+          return { loanMaturityDate: sortDir };
+        case 'waived':
+          return { waivedAmount: sortDir };
+        case 'overdueDays':
+          return { loanMaturityDate: sortDir === 'asc' ? 'desc' : 'asc' };
+        case 'status':
+          return { loanStatus: { displayName: sortDir } };
+        case 'disbursed':
+        default:
+          return { disbursedAt: sortDir };
+      }
+    })();
+    return [primary, { id: 'desc' }];
   }
 
   private loanRowCells(loan: Awaited<ReturnType<LosLoanService['toLoanListItems']>>[number]): SimpleXlsxCell[] {
@@ -346,15 +498,14 @@ export class LosLoanService {
       Object.values(filterFields),
       'Apply at least one filter before downloading the loans dump.',
     );
-    const where = this.buildExportWhere(query);
+    const where = await this.buildExportWhere(query);
     const loanText = query.loan?.trim();
     const borrowerText = query.borrower?.trim();
-    const customerType = query.customerType?.trim();
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Loans',
       headers: LOAN_DUMP_HEADERS,
-      rows: this.streamLoansForExport(where, loanText, borrowerText, customerType),
+      rows: this.streamLoansForExport(where, loanText, borrowerText),
     });
   }
 
@@ -362,14 +513,10 @@ export class LosLoanService {
     extraWhere: Prisma.LoanAccountWhereInput,
     loanText: string | undefined,
     borrowerText: string | undefined,
-    customerTypeFilter: string | undefined,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
     const where = this.loanQueueWhere(extraWhere);
-    const [penal, closedLoanLeadIds] = await Promise.all([
-      this.bounceChargeTiers.loadPenalConfig(),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
-    ]);
+    const penal = await this.bounceChargeTiers.loadPenalConfig();
 
     for (;;) {
       const batch = await this.prisma.read.loanAccount.findMany({
@@ -377,11 +524,11 @@ export class LosLoanService {
         ...(cursorId != null ? { skip: 1, cursor: { id: cursorId } } : {}),
         where,
         orderBy: { id: 'desc' },
-        include: this.loanListInclude,
+        select: this.loanListSelect,
       });
       if (batch.length === 0) return;
 
-      const loans = await this.toLoanListItems(batch, penal, closedLoanLeadIds);
+      const loans = await this.toLoanListItems(batch, penal);
       for (const loan of loans) {
         if (loanText && !matchesExportTextFilter(`${loan.loanNumber} ${loan.applicationNumber}`, loanText)) {
           continue;
@@ -395,9 +542,6 @@ export class LosLoanService {
         ) {
           continue;
         }
-        if (customerTypeFilter && !matchesExportMultiSelectFilter(loan.customerType, customerTypeFilter)) {
-          continue;
-        }
         yield this.loanRowCells(loan);
       }
 
@@ -407,29 +551,34 @@ export class LosLoanService {
   }
 
   /** Builds the export's Prisma `where` from the LOS Loans table's own filters. Throws when none are set. */
-  private buildExportWhere(query: ExportLoansQueryDto): Prisma.LoanAccountWhereInput {
+  private async buildExportWhere(query: ExportLoansQueryDto): Promise<Prisma.LoanAccountWhereInput> {
     const and: Prisma.LoanAccountWhereInput[] = [];
 
-    const grade = query.grade?.trim().toUpperCase();
-    if (grade) {
-      if (!CIBIL_GRADE_SET.has(grade as CibilGrade)) {
-        throw new BadRequestException('grade must be one of A-H.');
+    const grades = parseExportMultiSelect(query.grade).map((value) => value.toUpperCase());
+    if (grades.length > 0) {
+      if (grades.some((grade) => !CIBIL_GRADE_SET.has(grade as CibilGrade))) {
+        throw new BadRequestException('grade must be one or more of A-H.');
       }
       and.push({
         application: {
-          lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: grade } } } },
+          lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: { in: grades } } } } },
         },
       });
     }
 
-    const repayByDate = parseExportDateOnly(query.repayBy, 'repayBy');
-    if (repayByDate) {
-      and.push({ loanMaturityDate: repayByDate });
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
+    if (customerTypes) {
+      and.push({ application: { lead: { customerType: { customerTypeKey: { in: customerTypes } } } } });
     }
 
-    const disbursedRange = parseExportIstDayRange(query.disbursed, 'disbursed');
+    const repayByRange = parseExportDateRange(query.repayBy, 'repayBy');
+    if (repayByRange) {
+      and.push({ loanMaturityDate: { gte: repayByRange.start, lte: repayByRange.end } });
+    }
+
+    const disbursedRange = parseExportDatetimeRange(query.disbursed, 'disbursed');
     if (disbursedRange) {
-      and.push({ disbursedAt: { gte: disbursedRange.start, lt: disbursedRange.end } });
+      and.push({ disbursedAt: { gte: disbursedRange.start, lte: disbursedRange.end } });
     }
 
     const statusText = query.status?.trim();
@@ -437,7 +586,12 @@ export class LosLoanService {
       and.push(this.buildStatusWhere(statusText));
     }
 
-    return { AND: and };
+    const mobile = query.mobile?.trim();
+    if (mobile) {
+      and.push({ customer: { mobileNumber: { contains: mobile } } });
+    }
+
+    return and.length > 0 ? { AND: and } : {};
   }
 
   /**

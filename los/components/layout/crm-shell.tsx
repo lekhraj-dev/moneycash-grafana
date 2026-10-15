@@ -14,6 +14,7 @@ import {
   useState,
 } from 'react';
 import { ELIGIBILITY_SECTION_DEFINITIONS } from '@/components/eligibility/eligibility-definitions';
+import { getMasterDefinition } from '@/components/masters/master-definitions';
 import { DEVELOPER_TOOL_LINKS } from '@/components/developer/developer-tools-nav';
 import { useNavigationProgress } from '@/components/ui/navigation-progress-provider';
 import { LogoutButton } from '@/components/ui/logout-button';
@@ -270,8 +271,26 @@ function isNavActive(pathname: string, item: NavItem) {
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
 }
 
+function titleCaseSlug(slug: string): string {
+  return slug
+    .split('-')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function masterSegmentLabel(pathname: string): string {
+  if (BREADCRUMBS[pathname]) return BREADCRUMBS[pathname];
+  const parts = pathname.split('/').filter(Boolean);
+  if (parts.length === 2) {
+    return getMasterDefinition(parts[1])?.label ?? titleCaseSlug(parts[1]);
+  }
+  return titleCaseSlug(parts[parts.length - 1] ?? '');
+}
+
 function breadcrumbLabel(pathname: string): string {
   if (BREADCRUMBS[pathname]) return BREADCRUMBS[pathname];
+  if (pathname.startsWith('/masters/')) return masterSegmentLabel(pathname);
   if (/^\/leads\/[^/]+$/.test(pathname)) return 'Lead detail';
   if (/^\/applications\/[^/]+$/.test(pathname)) return 'Application detail';
   if (/^\/loans\/[^/]+$/.test(pathname)) return 'Loan detail';
@@ -286,6 +305,19 @@ type BreadcrumbItem = { label: string; href?: string };
 
 /** Segments after the fixed "Home" link. */
 function breadcrumbTrail(pathname: string): BreadcrumbItem[] {
+  if (pathname.startsWith('/masters/')) {
+    const parts = pathname.split('/').filter(Boolean);
+    const items: BreadcrumbItem[] = [{ label: 'Masters', href: '/masters' }];
+    for (let index = 1; index < parts.length; index += 1) {
+      const path = `/${parts.slice(0, index + 1).join('/')}`;
+      const isLast = index === parts.length - 1;
+      items.push({
+        label: index === 1 ? masterSegmentLabel(path) : (BREADCRUMBS[path] ?? titleCaseSlug(parts[index])),
+        ...(isLast ? {} : { href: path }),
+      });
+    }
+    return items;
+  }
   if (/^\/applications\/[^/]+$/.test(pathname)) {
     return [
       { label: 'Applications', href: '/applications' },
@@ -465,11 +497,14 @@ export function CrmShell({
   title,
   subtitle,
   showPageHead = true,
+  fillViewport = false,
   children,
 }: {
   title?: string;
   subtitle?: string;
   showPageHead?: boolean;
+  /** Lock the page to the screen so a queue table can keep its header fixed and scroll its rows. */
+  fillViewport?: boolean;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -866,7 +901,7 @@ export function CrmShell({
       </aside>
 
       {/* ── Main content ─────────────────────────────────────────────────────── */}
-      <div className={cx('flex-1 min-w-0 flex flex-col', isMobileLayout ? 'p-3' : isHidden ? 'p-3' : 'p-[10px_14px_16px_0]')}>
+      <div className={cx('flex-1 min-w-0 flex flex-col', fillViewport && 'h-dvh max-h-dvh overflow-hidden', isMobileLayout ? 'p-3' : isHidden ? 'p-3' : 'p-[10px_14px_16px_0]')}>
 
         <header className={cx('sticky z-20 grid gap-2', isMobileLayout ? 'top-3' : 'top-0')}>
           {/* Top bar */}
@@ -1036,19 +1071,13 @@ export function CrmShell({
                 <span className="flex-shrink-0 w-[3px] h-8 rounded-full" style={{ background: activeGroup.color }} aria-hidden />
               )}
               <div className="min-w-0">
-                <span className="block text-[0.68rem] font-extrabold tracking-[0.16em] uppercase text-brand-blue leading-none mb-0.5">MoneyCash LOS</span>
                 <h1 className="m-0 text-brand-text text-[1.5rem] leading-tight tracking-[-0.03em] font-extrabold">{title}</h1>
-                {subtitle ? (
-                  <p className="m-0 mt-1 max-w-[72ch] text-[0.84rem] leading-[1.45] text-brand-muted">
-                    {subtitle}
-                  </p>
-                ) : null}
               </div>
             </div>
           )}
         </header>
 
-        <main className="pt-3">{blockConfigContent ? null : children}</main>
+        <main className={cx('min-w-0 w-full pt-3', fillViewport && 'flex min-h-0 flex-1 flex-col overflow-hidden')}>{blockConfigContent ? null : children}</main>
       </div>
 
       {showPasswordModal && (

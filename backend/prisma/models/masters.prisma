@@ -6,6 +6,16 @@
 // application data (gender, occupation, banks, KYC document types,
 // pipeline statuses, etc.). All are admin-managed and rarely change.
 
+model CustomerType {
+  id              Int     @id @default(autoincrement()) @db.SmallInt
+  customerTypeKey String  @unique @map("customer_type_key") @db.VarChar(20)
+  displayName     String  @map("display_name") @db.VarChar(50)
+  isActive        Boolean @default(true) @map("is_active")
+  leads           Lead[]
+
+  @@map("customer_type")
+}
+
 model Gender {
   id          Int          @id @default(autoincrement()) @db.SmallInt
   key         String       @unique @db.VarChar(20)

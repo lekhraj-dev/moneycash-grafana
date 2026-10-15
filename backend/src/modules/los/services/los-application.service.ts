@@ -40,6 +40,7 @@ import { parsePersistedSelfieFaceValidation } from '../../../common/kyc/kyc-self
 import { KycFilesService } from '../../../common/kyc/kyc-files.service';
 import { resolveLivenessVideoRelativePath } from '../../../common/kyc/kyc-liveness-video-path.util';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { LosCheckCibilService } from './los-check-cibil.service';
 import { formatLosPersonName } from '../format-los-person-name';
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
@@ -57,15 +58,10 @@ import {
   syncExpectedRepaymentDateUntilDisbursed,
 } from '../../../common/loan/repayment-due-date.util';
 import { overdueDaysFromMaturity } from '../../../common/loan/bounce-charge.util';
-import { CUSTOMER_TYPE_LABEL } from '../../../common/constants/customer-type.constants';
-import {
-  loadClosedLoanLeadIdsByCustomer,
-  resolveCustomerType,
-  type ClosedLoanLeadIdsByCustomer,
-} from '../../../common/loan/customer-recurring-status.util';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import { APPLICATION_KYC_STATUS, APPLICATION_STATUS } from '../../../common/constants/application.constants';
-import { BANK_DETAIL_FAILED_NOTE, isBankNameMatchReviewPending, PENNY_DROP_FAILED_NOTE } from '../../../common/constants/bank.constants';
+import { BANK_DETAIL_FAILED_NOTE, BANK_NAME_REVIEW_NOTE, isBankNameMatchReviewPending, PENNY_DROP_FAILED_NOTE } from '../../../common/constants/bank.constants';
 import { SettingKey } from '../../../common/constants/setting.constants';
 import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
@@ -77,12 +73,14 @@ import {
 } from '../../../common/vendor/pan-nsdl-snapshot.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
 import {
-  matchesExportMultiSelectFilter,
+  exportNumberRangeBounds,
   matchesExportTextFilter,
-  parseExportIstDayRange,
+  parseExportDatetimeRange,
+  parseExportMultiSelect,
+  parseExportNumberRange,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
-import type { ExportApplicationsQueryDto } from '../los-data.controller';
+import type { ExportApplicationsQueryDto, ListApplicationsQueryDto } from '../los-data.controller';
 
 function displayName(name: string, custom: string | null): string {
   return (custom?.trim() || name).trim();
@@ -497,6 +495,80 @@ function toExcelNumber(value: string | number | null | undefined): number | null
 /** Batch size for the export's cursor-paged fetch. */
 const EXPORT_BATCH_SIZE = 100;
 
+const DOCUMENT_PILE_STAGES = new Set([
+  'Email verification',
+  'Sanction letter',
+  'Aadhaar KYC',
+  'Liveness KYC',
+  'Bank details',
+  'References',
+  'eSign',
+]);
+
+const TERMINAL_QUEUE_STATUSES = ['DISBURSED', 'CANCELLED', 'ACTIVE', 'DISBURSAL_INPROCESS'];
+const READY_QUEUE_STATUSES = ['APPROVED', 'DISBURSAL_FAILED'];
+const NEEDS_QUEUE_STATUSES = ['IN_REVIEW', 'UNDER_REVIEW', 'INTERNAL_ERROR'];
+
+type AadhaarFlagRow = {
+  customer_id: bigint;
+  aadhaar_verified_at: Date | null;
+  aadhaar_photo_path: string | null;
+  has_data: number | bigint;
+  name_mismatch: string | null;
+  vendor_attempt: string | null;
+  identity_mismatch: string | null;
+};
+
+function jsonFlag(value: string | null | undefined): boolean {
+  if (value == null) return false;
+  const text = String(value).trim().toLowerCase();
+  return text === 'true' || text === '1';
+}
+
+/** Enough of `aadhaar_data` for the list flags. The rest of the JSON stays in MySQL. */
+function syntheticAadhaarData(row: AadhaarFlagRow): Record<string, boolean> | null {
+  if (Number(row.has_data) === 0) return null;
+  const data: Record<string, boolean> = {};
+  if (jsonFlag(row.vendor_attempt)) data._vendorAttempt = true;
+  if (jsonFlag(row.identity_mismatch)) data._identityMismatch = true;
+  if (jsonFlag(row.name_mismatch)) data._nameMismatchPendingReview = true;
+  return data;
+}
+
+function applicationQueuePile(app: {
+  statusCode: string;
+  leadStatusCode: string;
+  nameMatchPendingReview?: boolean;
+  aadhaarNameMatchPendingReview?: boolean;
+  stage: string;
+}): 'needs' | 'documents' | 'ready' | null {
+  const lead = app.leadStatusCode.toUpperCase();
+  const code = app.statusCode.toUpperCase();
+  if (lead.includes('REJECT') || code.includes('REJECT') || code === 'KYC_FAILED' || code === 'PENNYDROP_FAILED') {
+    return null;
+  }
+  if (
+    code === 'DISBURSED' ||
+    code === 'CANCELLED' ||
+    code === 'ACTIVE' ||
+    code === 'DISBURSAL_INPROCESS'
+  ) {
+    return null;
+  }
+  if (code === 'APPROVED' || code === 'DISBURSAL_FAILED') return 'ready';
+  if (
+    code === 'IN_REVIEW' ||
+    code === 'UNDER_REVIEW' ||
+    code === 'INTERNAL_ERROR' ||
+    app.nameMatchPendingReview ||
+    app.aadhaarNameMatchPendingReview
+  ) {
+    return 'needs';
+  }
+  if (DOCUMENT_PILE_STAGES.has(app.stage)) return 'documents';
+  return null;
+}
+
 const APPLICATION_DUMP_HEADERS = [
   'Lead ID',
   'Application ID',
@@ -533,11 +605,13 @@ const APPLICATION_DUMP_HEADERS = [
 export class LosApplicationService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
     private readonly bureauReportPdf: BureauReportPdfService,
     private readonly kycFiles: KycFilesService,
     private readonly loanDocs: LoanDocumentApplicationService,
     private readonly cibilCreditAssessment: CibilCreditAssessmentService,
     private readonly kycCompletion: KycCompletionService,
+    private readonly losCheckCibil: LosCheckCibilService,
   ) {}
 
   private applicationQueueWhere(
@@ -565,6 +639,7 @@ export class LosApplicationService {
       select: {
         uuid: true,
         leadNumber: true,
+        customerType: { select: { customerTypeKey: true, displayName: true } },
         leadStatusNote: true,
         leadDetail: {
           select: {
@@ -625,10 +700,10 @@ export class LosApplicationService {
   private toApplicationListItem(
     application: Prisma.ApplicationGetPayload<{ include: LosApplicationService['applicationListInclude'] }>,
     liveRepayDate: Date | null,
-    closedLoanLeadIds: ClosedLoanLeadIdsByCustomer,
   ) {
     const loanAccount = application.loanAccount;
-      const customerType = resolveCustomerType(closedLoanLeadIds, application.customerId, application.leadId);
+      const customerType = application.lead.customerType.customerTypeKey;
+      const customerTypeLabel = application.lead.customerType.displayName;
       const appDetails = loanAccount
         ? application.details
         : overlayLiveRepaymentDueDateIfSelected(application.details, liveRepayDate) ?? application.details;
@@ -658,7 +733,7 @@ export class LosApplicationService {
         cibilScore: application.lead.leadDetail?.bureauReport?.cibilScore ?? null,
         cibilCreditAssessmentCategory: application.lead.leadDetail?.bureauReport?.cibilCreditAssessment?.category ?? null,
         customerType,
-        customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
+        customerTypeLabel: customerTypeLabel,
         eligibleLoanAmount,
         selectedLoanAmount: appDetails?.selectedLoanAmount?.toString() ?? null,
         repayDate: loanAccount
@@ -711,18 +786,338 @@ export class LosApplicationService {
       };
   }
 
-  /** `extraWhere`, when given, further restricts the result (used by the filtered export dump). */
-  async listApplications(extraWhere?: Prisma.ApplicationWhereInput) {
-    const applications = await this.prisma.read.application.findMany({
-      where: this.applicationQueueWhere(extraWhere),
-      orderBy: { createdAt: 'desc' },
-      include: this.applicationListInclude,
-    });
-    const [liveRepayDate, closedLoanLeadIds] = await Promise.all([
-      resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
+  /**
+   * One page of the Applications queue. Column filters that map to columns are applied in SQL.
+   * Stage, rejection reason, and the blank-name label are applied after mapping, same as the export.
+   * Aadhaar JSON is not selected; capture and name-match flags come from JSON_EXTRACT.
+   */
+  async listApplications(query: ListApplicationsQueryDto = {}) {
+    const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 100));
+    const requestedPage = Math.max(1, query.page ?? 1);
+    const sortDir = query.sortDir === 'asc' ? 'asc' : 'desc';
+    const sortBy = query.sortBy?.trim() || 'created';
+    const pile = query.pile ?? null;
+    const columnWhere = this.applicationQueueWhere(await this.buildExportWhere(query));
+    const reviewIds = await this.aadhaarNameReviewApplicationIds();
+    const derived = Boolean(query.stage?.trim() || query.reason?.trim() || query.name?.trim());
+    const memorySort = sortBy === 'stage' || sortBy === 'email' || sortBy === 'reason';
+
+    if (derived || memorySort) {
+      const rows = await this.prisma.read.application.findMany({
+        where: columnWhere,
+        orderBy: this.applicationOrderBy(sortBy, sortDir),
+        include: this.queueInclude(),
+      });
+      let items = this.applyDerivedQueueFilters(await this.mapQueueRows(rows), query);
+      const piles = this.countPiles(items);
+      if (pile) items = items.filter((item) => applicationQueuePile(item) === pile);
+      if (memorySort) items = this.sortQueueItems(items, sortBy, sortDir);
+      return this.pageQueueItems(items, requestedPage, pageSize, piles);
+    }
+
+    if (pile === 'documents') {
+      const [matched, needs, ready] = await Promise.all([
+        this.matchingDocumentRows(columnWhere, sortBy, sortDir),
+        this.prisma.read.application.count({ where: { AND: [columnWhere, this.needsPileWhere(reviewIds)] } }),
+        this.prisma.read.application.count({ where: { AND: [columnWhere, this.readyPileWhere()] } }),
+      ]);
+      return this.pageQueueItems(matched, requestedPage, pageSize, {
+        needs,
+        documents: matched.length,
+        ready,
+      });
+    }
+
+    const pageWhere =
+      pile === 'needs'
+        ? { AND: [columnWhere, this.needsPileWhere(reviewIds)] }
+        : pile === 'ready'
+          ? { AND: [columnWhere, this.readyPileWhere()] }
+          : columnWhere;
+
+    const [filteredTotal, needs, ready, documents] = await Promise.all([
+      this.prisma.read.application.count({ where: pageWhere }),
+      this.prisma.read.application.count({ where: { AND: [columnWhere, this.needsPileWhere(reviewIds)] } }),
+      this.prisma.read.application.count({ where: { AND: [columnWhere, this.readyPileWhere()] } }),
+      this.countDocumentPile(columnWhere),
     ]);
-    return applications.map((application) => this.toApplicationListItem(application, liveRepayDate, closedLoanLeadIds));
+    const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const rows = await this.prisma.read.application.findMany({
+      where: pageWhere,
+      orderBy: this.applicationOrderBy(sortBy, sortDir),
+      skip: filteredTotal === 0 ? 0 : (page - 1) * pageSize,
+      take: pageSize,
+      include: this.queueInclude(),
+    });
+    return {
+      items: await this.mapQueueRows(rows),
+      page,
+      pageSize,
+      total: filteredTotal,
+      totalPages,
+      piles: { needs, documents, ready },
+    };
+  }
+
+  /** List include without `customer_kyc.aadhaar_data`. Export keeps the full JSON include. */
+  private queueInclude() {
+    return {
+      ...this.applicationListInclude,
+      customer: {
+        select: {
+          uuid: true,
+          mobileNumber: true,
+        },
+      },
+    };
+  }
+
+  private openApplicationWhere(): Prisma.ApplicationWhereInput {
+    return {
+      NOT: {
+        OR: [
+          { lead: { leadStatus: { name: { contains: 'REJECT' } } } },
+          { applicationStatus: { name: { contains: 'REJECT' } } },
+          { applicationStatus: { name: { in: ['KYC_FAILED', 'PENNYDROP_FAILED'] } } },
+        ],
+      },
+    };
+  }
+
+  /** Applications whose Aadhaar JSON is waiting on a name review, without loading that JSON. */
+  private async aadhaarNameReviewApplicationIds(): Promise<bigint[]> {
+    const rows = await this.prisma.read.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
+      SELECT DISTINCT a.id AS id
+      FROM application a
+      INNER JOIN customer_kyc ck ON ck.customer_id = a.customer_id
+      WHERE JSON_EXTRACT(ck.aadhaar_data, '$._nameMismatchPendingReview') = CAST('true' AS JSON)
+    `);
+    return rows.map((row) => row.id);
+  }
+
+  private needsPileWhere(reviewIds: bigint[]): Prisma.ApplicationWhereInput {
+    const or: Prisma.ApplicationWhereInput[] = [
+      { applicationStatus: { name: { in: NEEDS_QUEUE_STATUSES } } },
+      { applicationStatusNote: BANK_NAME_REVIEW_NOTE },
+    ];
+    if (reviewIds.length > 0) or.push({ id: { in: reviewIds } });
+    return {
+      AND: [
+        this.openApplicationWhere(),
+        {
+          applicationStatus: {
+            name: { notIn: [...TERMINAL_QUEUE_STATUSES, ...READY_QUEUE_STATUSES] },
+          },
+        },
+        { OR: or },
+      ],
+    };
+  }
+
+  private readyPileWhere(): Prisma.ApplicationWhereInput {
+    return {
+      AND: [
+        this.openApplicationWhere(),
+        { applicationStatus: { name: { in: READY_QUEUE_STATUSES } } },
+      ],
+    };
+  }
+
+  /** Draft-like rows that might be waiting on a document stage. Stage is checked after mapping. */
+  private documentsCandidateWhere(): Prisma.ApplicationWhereInput {
+    return {
+      AND: [
+        this.openApplicationWhere(),
+        {
+          applicationStatus: {
+            name: { notIn: [...TERMINAL_QUEUE_STATUSES, ...READY_QUEUE_STATUSES, ...NEEDS_QUEUE_STATUSES] },
+          },
+        },
+        {
+          OR: [
+            { applicationStatusNote: null },
+            { applicationStatusNote: { not: BANK_NAME_REVIEW_NOTE } },
+          ],
+        },
+      ],
+    };
+  }
+
+  private applicationOrderBy(
+    sortBy: string,
+    sortDir: 'asc' | 'desc',
+  ): Prisma.ApplicationOrderByWithRelationInput[] {
+    const primary: Prisma.ApplicationOrderByWithRelationInput = (() => {
+      switch (sortBy) {
+        case 'app-id':
+          return { applicationNumber: sortDir };
+        case 'name':
+          return { lead: { leadDetail: { fullName: sortDir } } };
+        case 'mobile':
+          return { customer: { mobileNumber: sortDir } };
+        case 'cibil':
+          return { lead: { leadDetail: { bureauReport: { cibilScore: sortDir } } } };
+        case 'grade':
+          return { lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: sortDir } } } } };
+        case 'customerType':
+          return { lead: { customerType: { customerTypeKey: sortDir } } };
+        case 'loan':
+          return { details: { selectedLoanAmount: sortDir } };
+        case 'status':
+          return { applicationStatus: { displayName: sortDir } };
+        case 'reasonNote':
+          return { lead: { leadStatusNote: sortDir } };
+        case 'modified':
+          return { updatedAt: sortDir };
+        case 'created':
+        default:
+          return { createdAt: sortDir };
+      }
+    })();
+    return [primary, { id: 'desc' }];
+  }
+
+  private async countDocumentPile(columnWhere: Prisma.ApplicationWhereInput): Promise<number> {
+    const matched = await this.matchingDocumentRows(columnWhere, 'created', 'desc');
+    return matched.length;
+  }
+
+  private async matchingDocumentRows(
+    columnWhere: Prisma.ApplicationWhereInput,
+    sortBy: string,
+    sortDir: 'asc' | 'desc',
+  ) {
+    const rows = await this.prisma.read.application.findMany({
+      where: { AND: [columnWhere, this.documentsCandidateWhere()] },
+      orderBy: this.applicationOrderBy(sortBy, sortDir),
+      include: this.queueInclude(),
+    });
+    const items = await this.mapQueueRows(rows);
+    return items.filter((item) => applicationQueuePile(item) === 'documents');
+  }
+
+  private applyDerivedQueueFilters<T extends { stage: string; fullName: string | null; leadRejectionReason: { code: string } | null }>(
+    items: T[],
+    query: ListApplicationsQueryDto,
+  ): T[] {
+    const stages = parseExportMultiSelect(query.stage);
+    const reasons = parseExportMultiSelect(query.reason).map((code) => code.toUpperCase());
+    const name = query.name?.trim();
+    if (stages.length === 0 && reasons.length === 0 && !name) return items;
+    return items.filter((item) => {
+      if (stages.length > 0 && !stages.includes(item.stage)) return false;
+      if (reasons.length > 0 && !reasons.includes((item.leadRejectionReason?.code ?? '').toUpperCase())) return false;
+      if (name && !matchesExportTextFilter(item.fullName ?? 'Details pending', name)) return false;
+      return true;
+    });
+  }
+
+  private countPiles(items: Array<Parameters<typeof applicationQueuePile>[0]>) {
+    const piles = { needs: 0, documents: 0, ready: 0 };
+    for (const item of items) {
+      const id = applicationQueuePile(item);
+      if (id) piles[id] += 1;
+    }
+    return piles;
+  }
+
+  private sortQueueItems<T extends { stage: string; fullName: string | null; leadRejectionReason: { code: string } | null; email: string | null; updatedAt: string; createdAt: string }>(
+    items: T[],
+    sortBy: string,
+    sortDir: 'asc' | 'desc',
+  ): T[] {
+    const sign = sortDir === 'asc' ? 1 : -1;
+    const value = (item: T): string => {
+      if (sortBy === 'email') return (item.email ?? '').toLowerCase();
+      if (sortBy === 'reason') return (item.leadRejectionReason?.code ?? '').toLowerCase();
+      if (sortBy === 'stage') return item.stage.toLowerCase();
+      return item.createdAt;
+    };
+    return [...items].sort((a, b) => value(a).localeCompare(value(b)) * sign);
+  }
+
+  private pageQueueItems<T>(
+    items: T[],
+    requestedPage: number,
+    pageSize: number,
+    piles: { needs: number; documents: number; ready: number },
+  ) {
+    const total = items.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const start = total === 0 ? 0 : (page - 1) * pageSize;
+    return {
+      items: items.slice(start, start + pageSize),
+      page,
+      pageSize,
+      total,
+      totalPages,
+      piles,
+    };
+  }
+
+  /**
+   * Attach a tiny Aadhaar stand-in (the three flags the queue reads) without selecting `aadhaar_data`.
+   */
+  private async mapQueueRows<T extends { customerId: bigint; customer: { uuid: string; mobileNumber: string } }>(
+    rows: T[],
+  ) {
+    if (rows.length === 0) return [];
+    const [bundles, liveRepayDate] = await Promise.all([
+      this.loadAadhaarBundles(rows.map((row) => row.customerId)),
+      resolveRepaymentDueDateUtc(this.prisma.client),
+    ]);
+    return rows.map((row) => {
+      const item = this.toApplicationListItem(
+        {
+          ...row,
+          customer: {
+            ...row.customer,
+            customerKycs: bundles.get(row.customerId.toString()) ?? [],
+          },
+        } as unknown as Prisma.ApplicationGetPayload<{ include: LosApplicationService['applicationListInclude'] }>,
+        liveRepayDate,
+      );
+      return { ...item, stage: dumpApplicationStageLabel(item) };
+    });
+  }
+
+  private async loadAadhaarBundles(customerIds: bigint[]) {
+    const bundles = new Map<
+      string,
+      Array<{ aadhaarVerifiedAt: Date | null; aadhaarPhotoPath: string | null; aadhaarData: Record<string, boolean> | null }>
+    >();
+    const unique = [...new Map(customerIds.map((id) => [id.toString(), id])).values()];
+    const chunkSize = 400;
+    for (let offset = 0; offset < unique.length; offset += chunkSize) {
+      const chunk = unique.slice(offset, offset + chunkSize);
+      if (chunk.length === 0) continue;
+      const flags = await this.prisma.read.$queryRaw<AadhaarFlagRow[]>(Prisma.sql`
+        SELECT customer_id,
+               aadhaar_verified_at,
+               aadhaar_photo_path,
+               (aadhaar_data IS NOT NULL) AS has_data,
+               JSON_UNQUOTE(JSON_EXTRACT(aadhaar_data, '$._nameMismatchPendingReview')) AS name_mismatch,
+               JSON_UNQUOTE(JSON_EXTRACT(aadhaar_data, '$._vendorAttempt')) AS vendor_attempt,
+               JSON_UNQUOTE(JSON_EXTRACT(aadhaar_data, '$._identityMismatch')) AS identity_mismatch
+        FROM customer_kyc
+        WHERE customer_id IN (${Prisma.join(chunk)})
+        ORDER BY customer_id ASC, aadhaar_verified_at DESC, created_at DESC
+      `);
+      for (const row of flags) {
+        const key = row.customer_id.toString();
+        const list = bundles.get(key) ?? [];
+        if (list.length >= 10) continue;
+        list.push({
+          aadhaarVerifiedAt: row.aadhaar_verified_at,
+          aadhaarPhotoPath: row.aadhaar_photo_path,
+          aadhaarData: syntheticAadhaarData(row),
+        });
+        bundles.set(key, list);
+      }
+    }
+    return bundles;
   }
 
   private applicationRowCells(app: ReturnType<LosApplicationService['toApplicationListItem']>): SimpleXlsxCell[] {
@@ -776,32 +1171,27 @@ export class LosApplicationService {
       Object.values(filterFields),
       'Apply at least one filter before downloading the applications dump.',
     );
-    const where = this.buildExportWhere(query);
-    const stage = query.stage?.trim();
-    const reason = query.reason?.trim().toLowerCase();
+    const where = await this.buildExportWhere(query);
+    const stages = parseExportMultiSelect(query.stage);
+    const reasons = parseExportMultiSelect(query.reason).map((code) => code.toUpperCase());
     const name = query.name?.trim();
-    const customerType = query.customerType?.trim();
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Applications',
       headers: APPLICATION_DUMP_HEADERS,
-      rows: this.streamApplicationsForExport(where, stage, reason, name, customerType),
+      rows: this.streamApplicationsForExport(where, stages, reasons, name),
     });
   }
 
   private async *streamApplicationsForExport(
     extraWhere: Prisma.ApplicationWhereInput,
-    stage: string | undefined,
-    reason: string | undefined,
+    stages: string[],
+    reasons: string[],
     name: string | undefined,
-    customerType: string | undefined,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
     const where = this.applicationQueueWhere(extraWhere);
-    const [liveRepayDate, closedLoanLeadIds] = await Promise.all([
-      resolveRepaymentDueDateUtc(this.prisma.client),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
-    ]);
+    const liveRepayDate = await resolveRepaymentDueDateUtc(this.prisma.client);
 
     for (;;) {
       const batch = await this.prisma.read.application.findMany({
@@ -814,17 +1204,10 @@ export class LosApplicationService {
       if (batch.length === 0) return;
 
       for (const record of batch) {
-        const app = this.toApplicationListItem(record, liveRepayDate, closedLoanLeadIds);
-        if (stage && dumpApplicationStageLabel(app) !== stage) continue;
-        if (reason) {
-          const haystack = [app.leadRejectionReason?.code, app.leadRejectionReason?.label, app.leadStatusNote]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-          if (!haystack.includes(reason)) continue;
-        }
+        const app = this.toApplicationListItem(record, liveRepayDate);
+        if (stages.length > 0 && !stages.includes(dumpApplicationStageLabel(app))) continue;
+        if (reasons.length > 0 && !reasons.includes((app.leadRejectionReason?.code ?? '').toUpperCase())) continue;
         if (name && !matchesExportTextFilter(app.fullName ?? 'Details pending', name)) continue;
-        if (customerType && !matchesExportMultiSelectFilter(app.customerType, customerType)) continue;
         yield this.applicationRowCells(app);
       }
 
@@ -834,7 +1217,7 @@ export class LosApplicationService {
   }
 
   /** Builds the export's Prisma `where` from the LOS Applications table's own filters. Throws when none are set. */
-  private buildExportWhere(query: ExportApplicationsQueryDto): Prisma.ApplicationWhereInput {
+  private async buildExportWhere(query: ExportApplicationsQueryDto): Promise<Prisma.ApplicationWhereInput> {
     const and: Prisma.ApplicationWhereInput[] = [];
 
     const appIdText = query['app-id']?.trim();
@@ -854,6 +1237,11 @@ export class LosApplicationService {
       and.push({ customer: { mobileNumber: { contains: mobileText } } });
     }
 
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
+    if (customerTypes) {
+      and.push({ lead: { customerType: { customerTypeKey: { in: customerTypes } } } });
+    }
+
     const emailText = query.email?.trim();
     if (emailText) {
       and.push({
@@ -866,62 +1254,61 @@ export class LosApplicationService {
 
     const cibilText = query.cibil?.trim();
     if (cibilText) {
-      const cibilScore = Number(cibilText);
-      if (!Number.isFinite(cibilScore)) {
-        throw new BadRequestException('cibil must be a number.');
-      }
-      and.push({ lead: { leadDetail: { bureauReport: { cibilScore } } } });
+      const cibilRange = parseExportNumberRange(cibilText, 'cibil')!;
+      and.push({ lead: { leadDetail: { bureauReport: { cibilScore: exportNumberRangeBounds(cibilRange) } } } });
     }
 
-    const grade = query.grade?.trim().toUpperCase();
-    if (grade) {
-      if (!CIBIL_GRADE_SET.has(grade as CibilGrade)) {
-        throw new BadRequestException('grade must be one of A-H.');
+    const grades = parseExportMultiSelect(query.grade).map((value) => value.toUpperCase());
+    if (grades.length > 0) {
+      if (grades.some((grade) => !CIBIL_GRADE_SET.has(grade as CibilGrade))) {
+        throw new BadRequestException('grade must be one or more of A-H.');
       }
       and.push({
-        lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: grade } } } },
+        lead: { leadDetail: { bureauReport: { cibilCreditAssessment: { category: { in: grades } } } } },
       });
     }
 
     const loanText = query.loan?.trim();
     if (loanText) {
-      const loanAmount = Number(loanText);
-      if (!Number.isFinite(loanAmount)) {
-        throw new BadRequestException('loan must be a number.');
+      const loanRange = parseExportNumberRange(loanText, 'loan')!;
+      and.push({ details: { selectedLoanAmount: exportNumberRangeBounds(loanRange) } });
+    }
+
+    const statuses = parseExportMultiSelect(query.status);
+    if (statuses.length > 0) {
+      const names = statuses.filter((status) => status.toUpperCase() !== 'REJECTED');
+      const or: Prisma.ApplicationWhereInput[] = [];
+      if (names.length < statuses.length) {
+        or.push(
+          { lead: { leadStatus: { name: { contains: 'REJECT' } } } },
+          { applicationStatus: { name: { contains: 'REJECT' } } },
+        );
       }
-      and.push({ details: { selectedLoanAmount: loanAmount } });
+      if (names.length > 0) or.push({ applicationStatus: { name: { in: names } } });
+      and.push({ OR: or });
     }
 
-    const statusText = query.status?.trim();
-    if (statusText) {
-      and.push(
-        statusText.toUpperCase() === 'REJECTED'
-          ? {
-              OR: [
-                { lead: { leadStatus: { name: { contains: 'REJECT' } } } },
-                { applicationStatus: { name: { contains: 'REJECT' } } },
-              ],
-            }
-          : { applicationStatus: { name: statusText } },
-      );
-    }
-
-    const createdRange = parseExportIstDayRange(query.created, 'created');
+    const createdRange = parseExportDatetimeRange(query.created, 'created');
     if (createdRange) {
-      and.push({ createdAt: { gte: createdRange.start, lt: createdRange.end } });
+      and.push({ createdAt: { gte: createdRange.start, lte: createdRange.end } });
     }
 
-    const modifiedRange = parseExportIstDayRange(query.modified, 'modified');
+    const modifiedRange = parseExportDatetimeRange(query.modified, 'modified');
     if (modifiedRange) {
-      and.push({ updatedAt: { gte: modifiedRange.start, lt: modifiedRange.end } });
+      and.push({ updatedAt: { gte: modifiedRange.start, lte: modifiedRange.end } });
     }
+
+    const reasonNote = query.reasonNote?.trim();
+    if (reasonNote) and.push({ lead: { leadStatusNote: { contains: reasonNote } } });
 
     return and.length > 0 ? { AND: and } : {};
   }
 
   async getApplicationDetails(applicationUuid: string) {
+    const rejectedNow = await this.losCheckCibil.rejectOpenJourneyIfPostBreFailed(applicationUuid);
+    const db = rejectedNow ? this.prisma.client : this.prisma.read;
     const [application, pennyDropAttemptsAllowed] = await Promise.all([
-      this.prisma.read.application.findUnique({
+      db.application.findUnique({
         where: { uuid: applicationUuid },
         include: {
         customer: {

@@ -39,6 +39,10 @@ import {
   parseTenacioBureauVendorBody,
 } from '../vendor/tenacio-bureau-payload.mapper';
 import { extractCibilReportData } from '../cibil/cibil-report-data.extractor';
+import {
+  applyAverageUnsecuredCap,
+  loadCapAtAvgUnsecuredLoanEnabled,
+} from '../cibil/credit-limit-average-cap';
 import { computeOpenUnsecuredExposureBreakdown } from '../cibil/cibil-tradeline.parser';
 import { CreditLimitTierResolverService } from '../cibil/credit-limit-tier-resolver.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -695,15 +699,26 @@ export class PostBreCheckService {
           this.creditLimitTiers.resolveMaxBulletLoan(exposure.totalUnsecuredExposureInr),
         ]);
         if (tier) {
-          const pre = Math.min(Math.max(tier.maxBulletLoan, bounds.minLoanAmountInr), bounds.maxLoanAmountInr);
-          creditLimit = {
-            preApprovedAmountInr: pre,
+          const assignedInr = Math.min(
+            Math.max(tier.maxBulletLoan, bounds.minLoanAmountInr),
+            bounds.maxLoanAmountInr,
+          );
+          const cap = applyAverageUnsecuredCap({
+            enabled: await loadCapAtAvgUnsecuredLoanEnabled(this.prisma.read),
+            assignedInr,
+            lines: exposure.lines,
             minLoanAmountInr: bounds.minLoanAmountInr,
-            maxLoanAmountInr: bounds.maxLoanAmountInr,
-            totalUnsecuredExposureInr: exposure.totalUnsecuredExposureInr,
-            totalOpenUnsecuredExposureInr: exposure.totalOpenUnsecuredExposureInr,
-            maxOpenUnsecuredExposureInr: exposure.maxOpenUnsecuredExposureInr,
-          };
+          });
+          if (cap.kind === 'offer') {
+            creditLimit = {
+              preApprovedAmountInr: cap.amountInr,
+              minLoanAmountInr: bounds.minLoanAmountInr,
+              maxLoanAmountInr: bounds.maxLoanAmountInr,
+              totalUnsecuredExposureInr: exposure.totalUnsecuredExposureInr,
+              totalOpenUnsecuredExposureInr: exposure.totalOpenUnsecuredExposureInr,
+              maxOpenUnsecuredExposureInr: exposure.maxOpenUnsecuredExposureInr,
+            };
+          }
         }
       } catch {
         // non-blocking — continue without credit limit if bounds/tier lookup fails

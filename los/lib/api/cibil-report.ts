@@ -101,6 +101,8 @@ export type CibilAssessmentInsights = {
   totalEnq: number;
   settledLoansCounts: number;
   totalOverdueAmounts: number;
+  unsecuredLoansAmountInr?: number;
+  avgUnsecuredLoanAmountInr?: number | null;
   defaultLoans: string[];
   writeoffLoan: string[];
   settledLoan: string[];

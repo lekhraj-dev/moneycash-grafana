@@ -11,6 +11,8 @@ export type LosLead = {
   occupation: string | null;
   city: string | null;
   cibilScore: number | null;
+  customerType: string;
+  customerTypeLabel: string;
   panVerified: number;
   panVerifiedLabel: string;
   rejectionReason: { code: string; label: string } | null;
@@ -40,7 +42,7 @@ export type LosApplication = {
   /** Rule-based CIBIL credit-assessment category (A best .. H worst); null if not yet computed. */
   cibilCreditAssessmentCategory: string | null;
   /** 'NEW' (no prior repaid loan) or 'RECURRING' (has a fully repaid loan under a different lead). */
-  customerType: 'NEW' | 'RECURRING';
+  customerType: string;
   customerTypeLabel: string;
   eligibleLoanAmount: string | null;
   selectedLoanAmount: string | null;
@@ -76,6 +78,26 @@ export type LosApplication = {
   bureauFetched: number;
   createdAt: string;
   updatedAt: string;
+  /** Journey stage computed once on the server for this list row. */
+  stage?: string;
+};
+
+export type LosApplicationListResult = {
+  items: LosApplication[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  piles: { needs: number; documents: number; ready: number };
+};
+
+export type ApplicationListQuery = {
+  page?: number;
+  pageSize?: number;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  pile?: 'needs' | 'documents' | 'ready';
+  [filter: string]: string | number | undefined;
 };
 
 export type LosLeadDetails = {
@@ -503,8 +525,40 @@ export type LosApplicationDetails = {
   };
 };
 
-export async function getNewLeads(token: string): Promise<LosLead[]> {
-  return cachedAuthorizedLosGet<LosLead[]>(token, '/leads/new', 'Failed to fetch new leads');
+export type LosLeadListResult = {
+  leads: LosLead[];
+  /** Rows matching the current column filters. */
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Open leads in the queue, ignoring column filters. */
+  queueTotal: number;
+  createdToday: number;
+  panVerified: number;
+  highCibil: number;
+};
+
+export type LeadListQuery = {
+  page?: number;
+  pageSize?: number;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  [filter: string]: string | number | undefined;
+};
+
+export async function getNewLeads(token: string, query: LeadListQuery = {}): Promise<LosLeadListResult> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value == null || value === '') continue;
+    params.set(key, String(value));
+  }
+  const qs = params.toString();
+  return authorizedLosRequest<LosLeadListResult>(
+    token,
+    `/leads/new${qs ? `?${qs}` : ''}`,
+    { method: 'GET', cache: 'no-store' },
+    'Failed to fetch new leads',
+  );
 }
 
 /**
@@ -525,8 +579,22 @@ export async function downloadLeadsExport(
   });
 }
 
-export async function getApplications(token: string): Promise<LosApplication[]> {
-  return cachedAuthorizedLosGet<LosApplication[]>(token, '/applications', 'Failed to fetch applications');
+export async function getApplications(
+  token: string,
+  query: ApplicationListQuery = {},
+): Promise<LosApplicationListResult> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value == null || value === '') continue;
+    params.set(key, String(value));
+  }
+  const qs = params.toString();
+  return authorizedLosRequest<LosApplicationListResult>(
+    token,
+    `/applications${qs ? `?${qs}` : ''}`,
+    { method: 'GET', cache: 'no-store' },
+    'Failed to fetch applications',
+  );
 }
 
 /**

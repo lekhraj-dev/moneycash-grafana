@@ -1,3 +1,5 @@
+import { LEAD_STATUS } from './lead.constants';
+
 export const APPLICATION_STATUS = {
   DRAFT: 'DRAFT',
   IN_REVIEW: 'IN_REVIEW',
@@ -18,6 +20,34 @@ export const APPLICATION_STATUS = {
 } as const;
 
 export type ApplicationStatus = (typeof APPLICATION_STATUS)[keyof typeof APPLICATION_STATUS];
+
+/**
+ * Customer-journey statuses where a failed post-BRE still rejects the application.
+ * Sanctioned and disbursed files are left for credit to decide.
+ */
+export const POST_BRE_ENFORCEABLE_APPLICATION_STATUSES = new Set<string>([
+  APPLICATION_STATUS.DRAFT,
+  APPLICATION_STATUS.IN_REVIEW,
+  APPLICATION_STATUS.UNDER_REVIEW,
+  APPLICATION_STATUS.PENNYDROP_FAILED,
+  APPLICATION_STATUS.INTERNAL_ERROR,
+]);
+
+export function isPostBreRejectionEnforceable(params: {
+  applicationStatusName: string | null;
+  hasLoanAccount: boolean;
+  leadStatusName: string;
+}): boolean {
+  if (params.hasLoanAccount) return false;
+  if (
+    params.leadStatusName === LEAD_STATUS.REJECTED ||
+    params.leadStatusName === LEAD_STATUS.BLACKLISTED
+  ) {
+    return false;
+  }
+  if (params.applicationStatusName == null) return true;
+  return POST_BRE_ENFORCEABLE_APPLICATION_STATUSES.has(params.applicationStatusName);
+}
 
 /** `application.kyc_status` (SmallInt). */
 export const APPLICATION_KYC_STATUS = {

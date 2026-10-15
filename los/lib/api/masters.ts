@@ -63,7 +63,7 @@ export type LosRepaymentDueDateMaster = {
 };
 
 export type LosCustomerTypeMaster = {
-  value: 'NEW' | 'RECURRING';
+  value: string;
   label: string;
 };
 

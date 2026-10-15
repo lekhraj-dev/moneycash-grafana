@@ -5,20 +5,32 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { loadLoanAmountBounds } from '../../../common/bre/bre-settings.loader';
 import { PostBreCheckService } from '../../../common/bre/post-bre-check.service';
+import {
+  applyAverageUnsecuredCap,
+  loadCapAtAvgUnsecuredLoanEnabled,
+} from '../../../common/cibil/credit-limit-average-cap';
 import { BureauReportPdfService } from '../../../common/cibil/bureau-report-pdf.service';
 import { CibilCreditAssessmentService } from '../../../common/cibil/cibil-credit-assessment.service';
 import { computeOpenUnsecuredExposureBreakdown } from '../../../common/cibil/cibil-tradeline.parser';
 import { CreditLimitTierResolverService } from '../../../common/cibil/credit-limit-tier-resolver.service';
-import { APPLICATION_STATUS } from '../../../common/constants/application.constants';
+import {
+  APPLICATION_STATUS,
+  isPostBreRejectionEnforceable,
+} from '../../../common/constants/application.constants';
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
 import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
 import { generateLeadNumber } from '../../../common/loan/application-number.util';
 import { isCustomerJourneyComplete } from '../../../common/loan/customer-journey-complete.util';
 import { SmsService } from '../../../common/sms/sms.service';
-import { BureauFetchService } from '../../../common/vendor/bureau-fetch.service';
-import { mapCibilVendorName } from '../../../common/vendor/cibil-vendor.util';
+import { BureauFetchService, type BureauRecheckVendor } from '../../../common/vendor/bureau-fetch.service';
+import { mapCibilVendorName, type CibilVendorKind } from '../../../common/vendor/cibil-vendor.util';
+import {
+  extractPanNsdlSnapshot,
+  panNsdlVendorServiceNames,
+} from '../../../common/vendor/pan-nsdl-snapshot.util';
 import { mapCibil07SoftPullToTenacioEnvelope } from '../../../common/vendor/cibil07/cibil07-cibil-to-tenacio.mapper';
 import { mapSurepassCibilToTenacioEnvelope } from '../../../common/vendor/surepass/surepass-cibil-to-tenacio.mapper';
 import { unwrapVendorApiLogPayload } from '../../../common/vendor/vendor-api-log-payload.util';
@@ -33,6 +45,11 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { BureauReportRepository } from '../../auth/infrastructure/repositories/bureau-report.repository';
 
 const INDIAN_MOBILE = /^[6-9]\d{9}$/;
+const PAN_PATTERN = /^[A-Z]{5}\d{4}[A-Z]$/;
+
+function normalizeStoredPan(value: string | null | undefined): string {
+  return value?.trim().toUpperCase() ?? '';
+}
 
 const CONVERTIBLE_LEAD_STATUSES = new Set<string>([LEAD_STATUS.NEW, LEAD_STATUS.IN_PROGRESS]);
 
@@ -115,6 +132,42 @@ function hitOutcomeFromHttpStatus(httpStatus: number | null): 'success' | 'failu
   return httpStatus >= 200 && httpStatus < 300 ? 'success' : 'failure';
 }
 
+/** A bureau snapshot is written just after the vendor call returns. */
+const BUREAU_REPORT_MATCH_WINDOW_MS = 10 * 60 * 1000;
+const BUREAU_REPORT_MATCH_SKEW_MS = 5_000;
+
+/**
+ * Pair each successful bureau pull with the stored `bureau_report` created for that pull.
+ * Hits are matched oldest-first to the earliest unused snapshot in a short window after the call.
+ */
+export function parseCibilHitId(hitId: string): { kind: LosCibilHitKind; uuid: string } | null {
+  const match = /^(vendor|report):([0-9a-f-]{8,})$/i.exec(hitId.trim());
+  if (!match?.[1] || !match[2]) return null;
+  return { kind: match[1].toLowerCase() as LosCibilHitKind, uuid: match[2] };
+}
+
+export function matchBureauReportUuids(
+  hits: Array<{ key: string; at: Date; outcome: 'success' | 'failure' }>,
+  reports: Array<{ uuid: string; createdAt: Date }>,
+): Map<string, string> {
+  const unused = [...reports].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const assigned = new Map<string, string>();
+  const ordered = [...hits].sort((a, b) => a.at.getTime() - b.at.getTime());
+  for (const hit of ordered) {
+    if (hit.outcome !== 'success') continue;
+    const start = hit.at.getTime() - BUREAU_REPORT_MATCH_SKEW_MS;
+    const end = hit.at.getTime() + BUREAU_REPORT_MATCH_WINDOW_MS;
+    const index = unused.findIndex((report) => {
+      const at = report.createdAt.getTime();
+      return at >= start && at <= end;
+    });
+    if (index < 0) continue;
+    const report = unused.splice(index, 1)[0];
+    if (report) assigned.set(hit.key, report.uuid);
+  }
+  return assigned;
+}
+
 /** Convert a stored vendor CIBIL body into a Tenacio-shaped bureau response JSON. */
 export function wrapCibilHitJson(params: {
   providerName: string | null;
@@ -154,16 +207,24 @@ export class LosCheckCibilService {
     private readonly sms: SmsService,
   ) {}
 
-  async checkForLead(leadUuid: string): Promise<LosCheckCibilResult> {
+  async checkForLead(leadUuid: string, vendor?: BureauRecheckVendor): Promise<LosCheckCibilResult> {
     const lead = await this.loadLead(leadUuid);
     this.assertLeadCanBeChecked(lead);
 
     const name = lead.leadDetail.fullName?.trim() ?? '';
-    const pan = lead.leadDetail.panNumber?.trim().toUpperCase() ?? '';
+    const pan = await this.resolvePanForCibilCheck(lead.id, lead.leadDetail.panNumber);
     const mobile = lead.customer.mobileNumber.trim();
 
-    if (!name || pan.length !== 10) {
-      throw new BadRequestException('Full name and a 10-character PAN are required on the lead before checking CIBIL.');
+    if (!name && !PAN_PATTERN.test(pan)) {
+      throw new BadRequestException(
+        'Full name and a 10-character PAN are required on the lead before checking CIBIL.',
+      );
+    }
+    if (!name) {
+      throw new BadRequestException('Full name is required on the lead before checking CIBIL.');
+    }
+    if (!PAN_PATTERN.test(pan)) {
+      throw new BadRequestException('A 10-character PAN is required on the lead before checking CIBIL.');
     }
     if (!INDIAN_MOBILE.test(mobile)) {
       throw new BadRequestException('Customer mobile must be a 10-digit Indian number before checking CIBIL.');
@@ -172,6 +233,7 @@ export class LosCheckCibilService {
     const out = await this.bureauFetch.fetchBureauFromTenacio(
       { input: { mobileNumber: mobile, name, panNumber: pan, consent: true } },
       lead.id,
+      vendor,
     );
 
     if (!out.configured) {
@@ -196,7 +258,7 @@ export class LosCheckCibilService {
     if (out.isNewToCredit) {
       await this.markBureauFetched(lead.id, BUREAU_FETCHED.FAILED, now, `NTC: ${out.serviceErrorMessage ?? 'no matching credit record'}`);
       if (out.vendorBody != null) {
-        await this.persistSnapshot(lead, out.vendorBody, out.httpStatus, out.dummyPayload);
+        await this.persistSnapshot(lead, out.vendorBody, out.httpStatus, out.dummyPayload, out.vendorKind);
       }
       await this.rejectLeadAndApplication({
         leadId: lead.id,
@@ -224,7 +286,7 @@ export class LosCheckCibilService {
 
     if (bureauSucceeded) {
       await this.markBureauFetched(lead.id, BUREAU_FETCHED.SUCCESS, now, null);
-      await this.persistSnapshot(lead, out.vendorBody, out.httpStatus, out.dummyPayload);
+      await this.persistSnapshot(lead, out.vendorBody, out.httpStatus, out.dummyPayload, out.vendorKind);
       return this.runPostBreAndSettle(lead);
     }
 
@@ -276,8 +338,67 @@ export class LosCheckCibilService {
     });
   }
 
-  async checkForApplication(applicationUuid: string): Promise<LosCheckCibilResult> {
-    return this.checkForLead(await this.resolveLeadUuidForApplication(applicationUuid));
+  async checkForApplication(
+    applicationUuid: string,
+    vendor?: BureauRecheckVendor,
+  ): Promise<LosCheckCibilResult> {
+    return this.checkForLead(await this.resolveLeadUuidForApplication(applicationUuid), vendor);
+  }
+
+  /**
+   * In-journey applications whose stored bureau file now fails post-BRE are rejected
+   * here, including when the original offer was saved before the failing rules ran.
+   * Returns true when the lead and application were just rejected.
+   */
+  async rejectOpenJourneyIfPostBreFailed(applicationUuid: string): Promise<boolean> {
+    const application = await this.prisma.client.application.findUnique({
+      where: { uuid: applicationUuid },
+      select: {
+        leadId: true,
+        customerId: true,
+        loanAccount: { select: { id: true } },
+        applicationStatus: { select: { name: true } },
+        lead: {
+          select: {
+            leadStatus: { select: { name: true } },
+            leadDetail: { select: { bureauFetched: true } },
+          },
+        },
+      },
+    });
+    if (!application) return false;
+    if ((application.lead.leadDetail?.bureauFetched ?? 0) !== BUREAU_FETCHED.SUCCESS) return false;
+    if (
+      !isPostBreRejectionEnforceable({
+        applicationStatusName: application.applicationStatus.name,
+        hasLoanAccount: application.loanAccount != null,
+        leadStatusName: application.lead.leadStatus.name,
+      })
+    ) {
+      return false;
+    }
+
+    try {
+      const postBre = await this.postBreCheck.run({
+        leadId: application.leadId,
+        customerId: application.customerId,
+      });
+      if (postBre.passed) return false;
+
+      await this.rejectLeadAndApplication({
+        leadId: application.leadId,
+        customerId: application.customerId,
+        note: postBre.rejectReason ?? 'Post-BRE check failed',
+        rejectionReasonCode: postBre.rejectionReasonCode,
+        ineligibleReason: postBre.rejectReason,
+      });
+      return true;
+    } catch (err) {
+      this.logger.error(
+        `Post-BRE re-check failed (applicationUuid=${applicationUuid}): ${err instanceof Error ? err.stack : String(err)}`,
+      );
+      return false;
+    }
   }
 
   async listHitsForLeadUuid(leadUuid: string): Promise<LosCibilHitsPayload> {
@@ -293,6 +414,15 @@ export class LosCheckCibilService {
 
   async listHitsForApplication(applicationUuid: string): Promise<LosCibilHitsPayload> {
     return this.listHitsForLeadUuid(await this.resolveLeadUuidForApplication(applicationUuid));
+  }
+
+  async pdfForLeadHit(leadUuid: string, hitId: string): Promise<Buffer> {
+    const lead = await this.loadHitPdfLead(leadUuid);
+    return this.pdfForHit(lead, hitId);
+  }
+
+  async pdfForApplicationHit(applicationUuid: string, hitId: string): Promise<Buffer> {
+    return this.pdfForLeadHit(await this.resolveLeadUuidForApplication(applicationUuid), hitId);
   }
 
   async listHitsForLead(
@@ -324,17 +454,19 @@ export class LosCheckCibilService {
       .filter((row) => isCibilVendorServiceName(row.serviceName))
       .map((row) => {
         const originalJson = unwrapVendorApiLogPayload(row.responsePayload ?? null);
+        const outcome = hitOutcomeFromHttpStatus(row.httpStatus);
         return {
           id: `vendor:${row.uuid}`,
           kind: 'vendor' as const,
           at: row.requestedAt.toISOString(),
+          requestedAt: row.requestedAt,
           providerName: row.providerName,
           serviceName: row.serviceName,
           httpStatus: row.httpStatus,
-          outcome: hitOutcomeFromHttpStatus(row.httpStatus),
+          outcome,
           dummyFetched: false,
           vendorLogUuid: row.uuid,
-          bureauReportUuid: null,
+          bureauReportUuid: null as string | null,
           originalJson,
           wrappedJson: wrapCibilHitJson({
             providerName: row.providerName,
@@ -346,7 +478,20 @@ export class LosCheckCibilService {
       });
 
     if (vendorHits.length > 0) {
-      return { hitCount: vendorHits.length, hits: vendorHits };
+      const reports = await this.prisma.read.bureauReport.findMany({
+        where: { customerId, createdAt: { gte: new Date(leadCreatedAt.getTime() - BUREAU_REPORT_MATCH_SKEW_MS) } },
+        orderBy: { createdAt: 'asc' },
+        select: { uuid: true, createdAt: true },
+      });
+      const assigned = matchBureauReportUuids(
+        vendorHits.map((hit) => ({ key: hit.id, at: hit.requestedAt, outcome: hit.outcome })),
+        reports,
+      );
+      const hits = vendorHits.map(({ requestedAt: _requestedAt, ...hit }) => ({
+        ...hit,
+        bureauReportUuid: assigned.get(hit.id) ?? null,
+      }));
+      return { hitCount: hits.length, hits };
     }
 
     const reports = await this.prisma.read.bureauReport.findMany({
@@ -561,14 +706,8 @@ export class LosCheckCibilService {
     }
 
     const rawPayload = await this.bureauReports.findLatestRawPayloadForLead(lead.id);
-    let approved: Prisma.Decimal | null = null;
-    if (rawPayload != null) {
-      const { totalUnsecuredExposureInr } = computeOpenUnsecuredExposureBreakdown(rawPayload);
-      const tier = await this.creditLimitTiers.resolveMaxBulletLoan(totalUnsecuredExposureInr);
-      if (tier) {
-        approved = new Prisma.Decimal(tier.maxBulletLoan);
-      }
-    }
+    const approved =
+      rawPayload != null ? await this.resolveCappedPreApprovedAmount(rawPayload) : null;
 
     const appStatusId =
       journeyComplete || progressedPastOffer ? inReviewAppStatus.id : draftAppStatus.id;
@@ -605,6 +744,27 @@ export class LosCheckCibilService {
     return { journeyComplete };
   }
 
+  /** Same ceiling as customer eligibility: tier clamp, then the average-unsecured cap when that setting is active. */
+  private async resolveCappedPreApprovedAmount(rawPayload: unknown): Promise<Prisma.Decimal | null> {
+    const exposure = computeOpenUnsecuredExposureBreakdown(rawPayload);
+    const tier = await this.creditLimitTiers.resolveMaxBulletLoan(exposure.totalUnsecuredExposureInr);
+    if (!tier) return null;
+
+    const bounds = await loadLoanAmountBounds({ client: this.prisma.client });
+    const assignedInr = Math.min(
+      bounds.maxLoanAmountInr,
+      Math.max(bounds.minLoanAmountInr, Math.floor(tier.maxBulletLoan)),
+    );
+    const cap = applyAverageUnsecuredCap({
+      enabled: await loadCapAtAvgUnsecuredLoanEnabled(this.prisma.client),
+      assignedInr,
+      lines: exposure.lines,
+      minLoanAmountInr: bounds.minLoanAmountInr,
+    });
+    if (cap.kind !== 'offer') return null;
+    return new Prisma.Decimal(cap.amountInr);
+  }
+
   private async convertLeadWithOffer(leadId: bigint, customerId: bigint): Promise<void> {
     const convertedLeadStatus = await this.prisma.client.leadStatus.findFirst({
       where: { name: LEAD_STATUS.CONVERTED, isActive: true },
@@ -616,14 +776,8 @@ export class LosCheckCibilService {
     }
 
     const rawPayload = await this.bureauReports.findLatestRawPayloadForLead(leadId);
-    let approved: Prisma.Decimal | null = null;
-    if (rawPayload != null) {
-      const { totalUnsecuredExposureInr } = computeOpenUnsecuredExposureBreakdown(rawPayload);
-      const tier = await this.creditLimitTiers.resolveMaxBulletLoan(totalUnsecuredExposureInr);
-      if (tier) {
-        approved = new Prisma.Decimal(tier.maxBulletLoan);
-      }
-    }
+    const approved =
+      rawPayload != null ? await this.resolveCappedPreApprovedAmount(rawPayload) : null;
 
     await this.prisma.client.$transaction(async (tx) => {
       const application = await this.ensureDraftApplication(tx, leadId, customerId);
@@ -687,6 +841,7 @@ export class LosCheckCibilService {
             applicationStatusId: rejectedAppStatus.id,
             preApprovedLoanAmount: null,
             applicationStatusNote: (params.ineligibleReason ?? params.note).slice(0, 256),
+            ...(rejectionReason ? { rejectionReasonId: rejectionReason.id } : {}),
           },
         });
       }
@@ -751,6 +906,7 @@ export class LosCheckCibilService {
     vendorBody: unknown,
     httpStatus: number | null,
     dummyFetched: boolean,
+    vendorKind: CibilVendorKind | null,
   ): Promise<void> {
     try {
       const parsed = parseTenacioBureauVendorBody(vendorBody);
@@ -761,6 +917,7 @@ export class LosCheckCibilService {
         parsed,
         httpStatus,
         dummyFetched,
+        vendorKind,
       });
       await this.bureauReportPdf.generateAndAttachForReport({
         bureauReportId: created.id,
@@ -820,6 +977,44 @@ export class LosCheckCibilService {
     };
   }
 
+  /**
+   * Recheck must use the PAN that NSDL actually verified. `lead_detail.pan_number`
+   * can be a short placeholder (`a3`) while the pan-nsdl vendor log still has the
+   * 10-character PAN from that check.
+   */
+  private async resolvePanForCibilCheck(leadId: bigint, storedPan: string | null): Promise<string> {
+    const stored = normalizeStoredPan(storedPan);
+    if (PAN_PATTERN.test(stored)) return stored;
+
+    const log = await this.prisma.client.vendorApiLog.findFirst({
+      where: {
+        leadId,
+        serviceName: { in: panNsdlVendorServiceNames() },
+      },
+      orderBy: [{ respondedAt: 'desc' }, { id: 'desc' }],
+      select: { requestPayload: true, responsePayload: true },
+    });
+    const recovered = normalizeStoredPan(
+      extractPanNsdlSnapshot({
+        requestPayload: log?.requestPayload,
+        responsePayload: log?.responsePayload,
+      })?.panNumber,
+    );
+    if (!PAN_PATTERN.test(recovered)) return stored;
+
+    try {
+      await this.prisma.client.leadDetail.update({
+        where: { leadId },
+        data: { panNumber: recovered },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Could not store recovered PAN on lead ${leadId.toString()}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return recovered;
+  }
+
   private async loadLead(leadUuid: string) {
     const lead = await this.prisma.client.lead.findUnique({
       where: { uuid: leadUuid },
@@ -855,6 +1050,155 @@ export class LosCheckCibilService {
     if (lead.leadStatus.name === LEAD_STATUS.BLACKLISTED) {
       throw new BadRequestException('CIBIL cannot be checked for a blacklisted lead.');
     }
+  }
+
+  private async loadHitPdfLead(leadUuid: string) {
+    const lead = await this.prisma.read.lead.findUnique({
+      where: { uuid: leadUuid },
+      select: {
+        id: true,
+        customerId: true,
+        createdAt: true,
+        customer: { select: { uuid: true } },
+      },
+    });
+    if (!lead) {
+      throw new NotFoundException('Lead not found');
+    }
+    return lead;
+  }
+
+  private async pdfForHit(
+    lead: {
+      id: bigint;
+      customerId: bigint;
+      createdAt: Date;
+      customer: { uuid: string };
+    },
+    hitId: string,
+  ): Promise<Buffer> {
+    const parsed = parseCibilHitId(hitId);
+    if (!parsed) {
+      throw new NotFoundException('CIBIL hit not found');
+    }
+
+    if (parsed.kind === 'report') {
+      const report = await this.findLeadBureauReport(lead, parsed.uuid);
+      if (!report) {
+        throw new NotFoundException('CIBIL report not found for this pull');
+      }
+      return this.pdfBytesForBureauReport(lead.customer.uuid, report);
+    }
+
+    const log = await this.prisma.read.vendorApiLog.findFirst({
+      where: { uuid: parsed.uuid, leadId: lead.id },
+      select: {
+        uuid: true,
+        providerName: true,
+        serviceName: true,
+        httpStatus: true,
+        requestedAt: true,
+        responsePayload: true,
+      },
+    });
+    if (!log || !isCibilVendorServiceName(log.serviceName)) {
+      throw new NotFoundException('CIBIL hit not found');
+    }
+
+    const originalJson = unwrapVendorApiLogPayload(log.responsePayload ?? null);
+    const wrappedJson = wrapCibilHitJson({
+      providerName: log.providerName,
+      serviceName: log.serviceName,
+      httpStatus: log.httpStatus,
+      originalJson,
+    });
+    const outcome = hitOutcomeFromHttpStatus(log.httpStatus);
+    if (outcome !== 'success') {
+      throw new NotFoundException('CIBIL report PDF is only available for a successful pull.');
+    }
+
+    const report = await this.matchedBureauReportForVendorLog(lead, log.uuid);
+    if (report?.rawPayload != null) {
+      return this.pdfBytesForBureauReport(lead.customer.uuid, report);
+    }
+
+    const vendorBody = wrappedJson ?? originalJson;
+    if (vendorBody == null) {
+      throw new NotFoundException('CIBIL report PDF is not available for this pull.');
+    }
+    try {
+      const pdf = await this.bureauReportPdf.generateEphemeralPdf(vendorBody);
+      return Buffer.from(pdf);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'CIBIL report PDF generation failed.';
+      throw new BadRequestException(message);
+    }
+  }
+
+  /** Same pairing as the hit list, so a later pull does not open the previous report's PDF. */
+  private async matchedBureauReportForVendorLog(
+    lead: { id: bigint; customerId: bigint; createdAt: Date },
+    vendorLogUuid: string,
+  ) {
+    const logs = await this.prisma.read.vendorApiLog.findMany({
+      where: {
+        leadId: lead.id,
+        OR: CIBIL_HIT_SERVICE_NAME_FILTERS.map((token) => ({
+          serviceName: { contains: token },
+        })),
+      },
+      orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }],
+      take: 50,
+      select: { uuid: true, serviceName: true, httpStatus: true, requestedAt: true },
+    });
+    const hits = logs
+      .filter((row) => isCibilVendorServiceName(row.serviceName))
+      .map((row) => ({
+        key: row.uuid,
+        at: row.requestedAt,
+        outcome: hitOutcomeFromHttpStatus(row.httpStatus),
+      }));
+    const reports = await this.prisma.read.bureauReport.findMany({
+      where: {
+        customerId: lead.customerId,
+        createdAt: { gte: new Date(lead.createdAt.getTime() - BUREAU_REPORT_MATCH_SKEW_MS) },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, uuid: true, createdAt: true, rawPayload: true },
+    });
+    const assigned = matchBureauReportUuids(hits, reports);
+    const reportUuid = assigned.get(vendorLogUuid);
+    return reportUuid ? reports.find((row) => row.uuid === reportUuid) : undefined;
+  }
+
+  private async findLeadBureauReport(
+    lead: { customerId: bigint; createdAt: Date },
+    bureauReportUuid: string,
+  ) {
+    return this.prisma.read.bureauReport.findFirst({
+      where: {
+        uuid: bureauReportUuid,
+        customerId: lead.customerId,
+        createdAt: { gte: new Date(lead.createdAt.getTime() - BUREAU_REPORT_MATCH_SKEW_MS) },
+      },
+      select: { id: true, uuid: true, rawPayload: true },
+    });
+  }
+
+  private async pdfBytesForBureauReport(
+    customerUuid: string,
+    report: { id: bigint; uuid: string; rawPayload: unknown },
+  ): Promise<Buffer> {
+    const ensured = await this.bureauReportPdf.ensurePdfForReport({
+      bureauReportId: report.id,
+      customerUuid,
+      bureauReportUuid: report.uuid,
+      vendorBody: report.rawPayload ?? undefined,
+    });
+    if (!ensured?.relativePath) {
+      throw new NotFoundException('CIBIL report PDF is not available for this pull.');
+    }
+    return this.bureauReportPdf.readStoredPdf(ensured.relativePath);
   }
 
   private async resolveLeadUuidForApplication(applicationUuid: string): Promise<string> {

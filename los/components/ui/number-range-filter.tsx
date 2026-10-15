@@ -144,6 +144,7 @@ export function NumberRangeFilter({
       ref={panelRef}
       role="dialog"
       aria-labelledby={labelId}
+      data-los-filter-layer=""
       className="fixed z-[90] w-[280px] rounded-[16px] border border-[rgba(23,44,113,0.14)] bg-white p-3 shadow-[0_18px_50px_rgba(23,44,113,0.22)]"
       style={{ top: pos.top, left: pos.left }}
     >

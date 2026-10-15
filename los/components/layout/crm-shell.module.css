@@ -98,8 +98,8 @@
 .navSection {
   margin: 0 0 4px 8px;
   font-size: 0.62rem;
-  font-weight: 800;
-  letter-spacing: 0.18em;
+  font-weight: 650;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: rgba(148, 163, 210, 0.5);
 }
@@ -197,7 +197,7 @@
   border-radius: 9px;
   background: linear-gradient(135deg, #1496f3, #3b5fd4);
   color: #fff;
-  font-weight: 800;
+  font-weight: 650;
   font-size: 0.78rem;
 }
 
@@ -210,7 +210,7 @@
 
 .userText strong {
   font-size: 0.82rem;
-  font-weight: 700;
+  font-weight: 620;
   color: #d8e6ff;
   white-space: nowrap;
   overflow: hidden;
@@ -219,7 +219,7 @@
 }
 
 .userText span {
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   color: rgba(148, 163, 210, 0.6);
   white-space: nowrap;
   overflow: hidden;
@@ -229,19 +229,19 @@
 
 /* ── Unused legacy classes kept for compile safety ─────────────────────────── */
 .brandCopy { display: grid; gap: 6px; }
-.brandEyebrow { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase; color: #1496f3; }
-.brandTitle { font-size: 1.1rem; font-weight: 800; line-height: 1.2; }
+.brandEyebrow { font-size: 0.72rem; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: #1496f3; }
+.brandTitle { font-size: 1.1rem; font-weight: 650; line-height: 1.2; }
 .brandText { margin: 0; color: var(--muted); line-height: 1.5; }
 .menuSection { display: grid; gap: 12px; padding: 16px; border-radius: 24px; border: 1px solid rgba(23,44,113,0.1); background: rgba(255,255,255,0.88); }
 .menuSectionToggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .menuSectionHead { display: flex; align-items: center; justify-content: space-between; flex: 1; gap: 10px; }
-.menuSectionTitle { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: #1496f3; }
-.menuSectionCount { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; padding: 4px 8px; border-radius: 999px; background: rgba(20,150,243,0.08); color: #172c71; font-size: 0.76rem; font-weight: 800; }
+.menuSectionTitle { font-size: 0.72rem; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: #1496f3; }
+.menuSectionCount { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; padding: 4px 8px; border-radius: 999px; background: rgba(20,150,243,0.08); color: #172c71; font-size: 0.76rem; font-weight: 650; }
 .menuChevron { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 12px; background: rgba(255,197,25,0.14); color: #172c71; }
 .menuList { display: grid; gap: 10px; }
 .menuItem { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 20px; border: 1px solid rgba(23,44,113,0.08); background: linear-gradient(180deg,rgba(246,250,255,0.96),rgba(255,255,255,0.92)); }
 .menuItemText { display: grid; gap: 3px; min-width: 0; }
-.menuBadge { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; padding: 6px 10px; border-radius: 999px; background: rgba(20,150,243,0.08); color: #172c71; font-size: 0.78rem; font-weight: 800; }
+.menuBadge { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; padding: 6px 10px; border-radius: 999px; background: rgba(20,150,243,0.08); color: #172c71; font-size: 0.78rem; font-weight: 650; }
 
 /* ── Main content wrap ─────────────────────────────────────────────────────── */
 .mainWrap {
@@ -311,9 +311,9 @@
 .breadcrumb { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .breadcrumbLink { font-size: 0.84rem; font-weight: 600; color: rgba(94,103,130,0.8); }
 .breadcrumbSep { color: rgba(94,103,130,0.4); font-size: 0.84rem; }
-.breadcrumbCurrent { font-size: 0.84rem; font-weight: 700; color: #12244f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.breadcrumbCurrent { font-size: 0.84rem; font-weight: 620; color: #12244f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.workspaceChip { display: inline-flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(255,197,25,0.18); color: #172c71; font-size: 0.86rem; font-weight: 800; }
+.workspaceChip { display: inline-flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(255,197,25,0.18); color: #172c71; font-size: 0.86rem; font-weight: 650; }
 .workspaceChipDot { width: 8px; height: 8px; border-radius: 999px; background: #f59e0b; box-shadow: 0 0 0 4px rgba(255,197,25,0.2); }
 
 .notificationWrap { position: relative; }
@@ -350,7 +350,7 @@
   background: #1496f3;
   color: white;
   font-size: 0.62rem;
-  font-weight: 900;
+  font-weight: 620;
 }
 
 .notificationPanel {
@@ -369,9 +369,9 @@
 }
 
 .notificationPanelHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.notificationEyebrow { display: block; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #1496f3; }
-.notificationTitle { display: block; margin-top: 4px; font-size: 0.96rem; font-weight: 700; }
-.notificationCount { display: inline-flex; align-items: center; justify-content: center; padding: 5px 10px; border-radius: 999px; background: #1496f3; color: white; font-size: 0.7rem; font-weight: 800; }
+.notificationEyebrow { display: block; font-size: 0.75rem; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: #1496f3; }
+.notificationTitle { display: block; margin-top: 4px; font-size: 0.96rem; font-weight: 620; }
+.notificationCount { display: inline-flex; align-items: center; justify-content: center; padding: 5px 10px; border-radius: 999px; background: #1496f3; color: white; font-size: 0.7rem; font-weight: 650; }
 .notificationList { display: grid; gap: 8px; }
 
 .notificationItem {
@@ -391,7 +391,7 @@
 .notificationToneDisbursal { background: #1d9d70; }
 .notificationTonePayment { background: #ffc519; }
 .notificationToneRisk { background: #172c71; }
-.notificationTime { font-size: 0.72rem; font-weight: 700; color: rgba(94,103,130,0.7); }
+.notificationTime { font-size: 0.72rem; font-weight: 620; color: rgba(94,103,130,0.7); }
 
 /* ── Top bar user menu ─────────────────────────────────────────────────────── */
 .userMenuWrap { position: relative; }
@@ -417,11 +417,11 @@
   background: linear-gradient(145deg, #1496f3, #172c71);
   color: white;
   font-size: 0.72rem;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .userMenuText { display: flex; flex-direction: column; min-width: 0; text-align: left; }
-.userMenuText strong { font-size: 0.84rem; font-weight: 700; color: #12244f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.userMenuText strong { font-size: 0.84rem; font-weight: 620; color: #12244f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 .userMenuText span { font-size: 0.7rem; color: rgba(94,103,130,0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 
 .userMenuPanel {
@@ -454,9 +454,9 @@
 .userMenuAction:hover { background: rgba(20,150,243,0.07); }
 
 .themeSection { margin-top: 6px; padding-top: 8px; border-top: 1px solid rgba(23,44,113,0.08); padding-inline: 2px; }
-.themeLabel { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(94,103,130,0.7); margin: 0 0 6px 2px; }
+.themeLabel { font-size: 0.75rem; font-weight: 650; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(94,103,130,0.7); margin: 0 0 6px 2px; }
 .themeButtons { display: flex; gap: 6px; }
-.themeBtn { flex: 1; min-height: 28px; border-radius: 999px; border: 1px solid rgba(23,44,113,0.12); background: white; font-size: 0.78rem; font-weight: 700; cursor: pointer; color: rgba(94,103,130,0.8); }
+.themeBtn { flex: 1; min-height: 28px; border-radius: 999px; border: 1px solid rgba(23,44,113,0.12); background: white; font-size: 0.78rem; font-weight: 620; cursor: pointer; color: rgba(94,103,130,0.8); }
 .themeBtnActive { border-color: #1496f3; color: #1496f3; background: rgba(20,150,243,0.07); }
 
 /* ── Logout button ─────────────────────────────────────────────────────────── */
@@ -470,7 +470,7 @@
   border-radius: 10px;
   background: linear-gradient(135deg, #1c347d, #12244f 72%);
   color: #fff8df;
-  font-weight: 700;
+  font-weight: 620;
   font-size: 0.84rem;
   cursor: pointer;
   box-shadow: 0 4px 14px rgba(23,44,113,0.2);
@@ -491,8 +491,8 @@
   box-shadow: 0 2px 10px rgba(23,44,113,0.05);
 }
 
-.pageEyebrow { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: #1496f3; line-height: 1; margin-bottom: 4px; }
-.pageTitle { margin: 0; font-size: 1.4rem; line-height: 1.2; letter-spacing: -0.03em; font-weight: 800; }
+.pageEyebrow { font-size: 0.75rem; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: #1496f3; line-height: 1; margin-bottom: 4px; }
+.pageTitle { margin: 0; font-size: 1.4rem; line-height: 1.2; letter-spacing: -0.03em; font-weight: 650; }
 .pageSubtitle { margin: 4px 0 0; max-width: 72ch; color: rgba(94,103,130,0.9); line-height: 1.45; font-size: 0.84rem; }
 
 .main { padding-top: 12px; }
@@ -515,7 +515,7 @@
 /* ── Password modal ─────────────────────────────────────────────────────────── */
 .modalOverlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(10,28,66,0.42); padding: 16px; backdrop-filter: blur(4px); }
 .modalCard { width: 100%; max-width: 440px; border-radius: 16px; border: 1px solid rgba(23,44,113,0.12); background: white; padding: 20px; box-shadow: 0 20px 56px rgba(23,44,113,0.22); }
-.modalTitle { margin: 0; font-size: 1.05rem; font-weight: 800; color: #12244f; }
+.modalTitle { margin: 0; font-size: 1.05rem; font-weight: 650; color: #12244f; }
 .modalSub { margin: 4px 0 12px; font-size: 0.82rem; color: rgba(94,103,130,0.9); }
 .modalForm { display: grid; gap: 8px; }
 .modalActions { display: flex; gap: 8px; margin-top: 4px; }

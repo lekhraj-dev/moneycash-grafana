@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { Response } from 'express';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -7,91 +7,281 @@ import {
   buildCibilAssessmentExportRow,
   CIBIL_ASSESSMENT_EXPORT_HEADERS,
 } from '../../../common/cibil/cibil-assessment-export';
-import { CUSTOMER_TYPE_LABEL } from '../../../common/constants/customer-type.constants';
-import {
-  loadClosedLoanLeadIdsByCustomer,
-  resolveCustomerType,
-  type ClosedLoanLeadIdsByCustomer,
-} from '../../../common/loan/customer-recurring-status.util';
+import { CUSTOMER_TYPE_KEY } from '../../../common/constants/customer-type.constants';
+import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
-  matchesExportMultiSelectFilter,
+  exportNumberRangeBounds,
   parseExportDatetimeRange,
   parseExportNumberRange,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
-import type { ExportBureauReportsQueryDto } from '../los-data.controller';
+import { highestDpdDaysFromBureauPayload } from '../../../common/cibil/cibil-bureau-rules.parser';
+import {
+  backfilledHighestDpdByUuid,
+  startHighestDpdBackfill,
+} from '../../../common/cibil/highest-dpd';
+import type { ExportBureauReportsQueryDto, ListBureauReportsQueryDto } from '../los-data.controller';
 
-const EXPORT_BATCH_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 100;
+const MAX_PAGE_SIZE = 100;
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
-@Injectable()
-export class LosBureauReportService {
-  private readonly logger = new Logger(LosBureauReportService.name);
+const RELATION_SORT_KEYS = new Set(['lead', 'customer', 'pan', 'customerType']);
 
-  constructor(private readonly prisma: PrismaService) {}
+/** Midnight at the start of today in India, as a UTC instant. */
+function startOfTodayIst(now = new Date()): Date {
+  const shifted = new Date(now.getTime() + IST_OFFSET_MS);
+  return new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()) - IST_OFFSET_MS);
+}
 
-  async listBureauReports() {
-    const [reports, closedLoanLeadIds] = await Promise.all([
-      this.prisma.read.bureauReport.findMany({
-        orderBy: { createdAt: 'desc' },
-        // Uncapped listing: select only list columns (never `include` the parent row —
-        // Prisma would pull `raw_payload` / full CIBIL JSON and stall this endpoint).
+function compareNullableText(left: string | null, right: string | null, dir: 'asc' | 'desc'): number {
+  const sign = dir === 'asc' ? 1 : -1;
+  if (left == null && right == null) return 0;
+  if (left == null) return sign;
+  if (right == null) return -sign;
+  return left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' }) * sign;
+}
+
+const EXPORT_BATCH_SIZE = 50;
+
+const bureauReportListSelect = {
+  id: true,
+  uuid: true,
+  cibilScore: true,
+  highestDpd: true,
+  dummyFetched: true,
+  createdAt: true,
+  customer: { select: { uuid: true, mobileNumber: true } },
+  leadDetails: {
+    orderBy: { createdAt: 'desc' as const },
+    take: 1,
+    select: {
+      fullName: true,
+      panNumber: true,
+      lead: {
         select: {
           uuid: true,
-          customerId: true,
-          cibilScore: true,
-          dummyFetched: true,
-          createdAt: true,
-          customer: { select: { uuid: true, mobileNumber: true } },
-          leadDetails: {
-            orderBy: { createdAt: 'desc' },
+          leadNumber: true,
+          customerType: { select: { customerTypeKey: true, displayName: true } },
+          applications: {
+            orderBy: { createdAt: 'desc' as const },
             take: 1,
-            select: {
-              fullName: true,
-              panNumber: true,
-              lead: {
-                select: {
-                  id: true,
-                  uuid: true,
-                  leadNumber: true,
-                  applications: {
-                    orderBy: { createdAt: 'desc' },
-                    take: 1,
-                    select: { uuid: true, applicationNumber: true },
-                  },
-                },
+            select: { uuid: true, applicationNumber: true },
+          },
+        },
+      },
+    },
+  },
+  cibilCreditAssessment: { select: { category: true } },
+} satisfies Prisma.BureauReportSelect;
+
+@Injectable()
+export class LosBureauReportService implements OnModuleInit {
+  private readonly logger = new Logger(LosBureauReportService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly customerTypeService: CustomerTypeService,
+  ) {}
+
+  /**
+   * One pass for reports pulled before `highest_dpd` existed. Not called from list
+   * or export handlers — after it finishes, later requests do not start it again.
+   */
+  onModuleInit(): void {
+    void startHighestDpdBackfill(this.prisma.client);
+  }
+
+  async listBureauReports(query: ListBureauReportsQueryDto) {
+    const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, query.pageSize ?? DEFAULT_PAGE_SIZE));
+    const requestedPage = Math.max(1, query.page ?? 1);
+    const sortDir = query.sortDir === 'asc' ? 'asc' : 'desc';
+    const sortBy = query.sortBy?.trim() || 'fetched';
+    const where = await this.buildExportWhere(query);
+    const filled = backfilledHighestDpdByUuid();
+
+    const [filteredTotal, summary] = await Promise.all([
+      this.prisma.read.bureauReport.count({ where }),
+      this.bureauReportSummary(),
+    ]);
+    const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
+    const page = Math.min(requestedPage, totalPages);
+    const skip = (page - 1) * pageSize;
+
+    const reports = RELATION_SORT_KEYS.has(sortBy)
+      ? await this.pageByRelationSort(where, sortBy, sortDir, skip, pageSize)
+      : await this.pageByColumnSort(where, sortBy, sortDir, skip, pageSize);
+
+    return {
+      items: reports.map((row) => this.toListItem(row, filled)),
+      page,
+      pageSize,
+      total: filteredTotal,
+      totalPages,
+      summary,
+    };
+  }
+
+  /** Unfiltered counts for the summary cards. Not affected by the table filters. */
+  private async bureauReportSummary(): Promise<{ total: number; fetchedToday: number; dummy: number }> {
+    const todayStart = startOfTodayIst();
+    const [total, fetchedToday, dummy] = await Promise.all([
+      this.prisma.read.bureauReport.count(),
+      this.prisma.read.bureauReport.count({ where: { createdAt: { gte: todayStart } } }),
+      this.prisma.read.bureauReport.count({ where: { dummyFetched: true } }),
+    ]);
+    return { total, fetchedToday, dummy };
+  }
+
+  /**
+   * Page the bureau rows first, then load lead and application links for that page only.
+   * Joining those relations before `LIMIT` makes the list scan the whole book.
+   */
+  private async pageByColumnSort(
+    where: Prisma.BureauReportWhereInput,
+    sortBy: string,
+    sortDir: 'asc' | 'desc',
+    skip: number,
+    take: number,
+  ) {
+    const idRows = await this.prisma.read.bureauReport.findMany({
+      where,
+      orderBy: this.columnOrderBy(sortBy, sortDir),
+      skip,
+      take,
+      select: { id: true },
+    });
+    const pageIds = idRows.map((row) => row.id);
+    if (pageIds.length === 0) return [];
+    const rows = await this.prisma.read.bureauReport.findMany({
+      where: { id: { in: pageIds } },
+      select: bureauReportListSelect,
+    });
+    const byId = new Map(rows.map((row) => [row.id.toString(), row]));
+    return pageIds.flatMap((id) => {
+      const row = byId.get(id.toString());
+      return row ? [row] : [];
+    });
+  }
+
+  /** Columns stored on `bureau_report` or a to-one relation. These use `skip`/`take` in SQL. */
+  private columnOrderBy(
+    sortBy: string,
+    sortDir: 'asc' | 'desc',
+  ): Prisma.BureauReportOrderByWithRelationInput[] {
+    const primary: Prisma.BureauReportOrderByWithRelationInput = (() => {
+      switch (sortBy) {
+        case 'cibil':
+          return { cibilScore: sortDir };
+        case 'highestDpd':
+          return { highestDpd: sortDir };
+        case 'grade':
+          return { cibilCreditAssessment: { category: sortDir } };
+        case 'source':
+          return { dummyFetched: sortDir };
+        case 'mobile':
+          return { customer: { mobileNumber: sortDir } };
+        case 'fetched':
+        default:
+          return { createdAt: sortDir };
+      }
+    })();
+    return [primary, { id: 'desc' }];
+  }
+
+  /**
+   * Lead number, name, PAN, and customer type live on the latest linked lead, which is a
+   * to-many relation Prisma cannot `ORDER BY` with `LIMIT`. Load only those sort keys for the
+   * filtered set, then hydrate the page. The default fetched-date sort does not use this path.
+   */
+  private async pageByRelationSort(
+    where: Prisma.BureauReportWhereInput,
+    sortBy: string,
+    sortDir: 'asc' | 'desc',
+    skip: number,
+    take: number,
+  ) {
+    const keys = await this.prisma.read.bureauReport.findMany({
+      where,
+      select: {
+        id: true,
+        leadDetails: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            fullName: true,
+            panNumber: true,
+            lead: {
+              select: {
+                leadNumber: true,
+                customerType: { select: { displayName: true } },
               },
             },
           },
-          cibilCreditAssessment: { select: { category: true } },
         },
-      }),
-      loadClosedLoanLeadIdsByCustomer(this.prisma.read),
-    ]);
-
-    return reports.map((row) => {
-      const attached = row.leadDetails[0] ?? null;
-      const lead = attached?.lead ?? null;
-      const customerType = this.resolveRowCustomerType(closedLoanLeadIds, row.customerId, lead?.id ?? null);
-      return {
-        uuid: row.uuid,
-        leadUuid: lead?.uuid ?? null,
-        leadNumber: lead?.leadNumber ?? null,
-        customerUuid: row.customer.uuid,
-        applicationUuid: lead?.applications[0]?.uuid ?? null,
-        applicationNumber: lead?.applications[0]?.applicationNumber ?? null,
-        fullName: formatLosPersonName(attached?.fullName),
-        mobileNumber: row.customer.mobileNumber,
-        panNumber: attached?.panNumber?.trim().toUpperCase() || null,
-        cibilScore: row.cibilScore,
-        cibilCreditAssessmentCategory: row.cibilCreditAssessment?.category ?? null,
-        customerType,
-        customerTypeLabel: CUSTOMER_TYPE_LABEL[customerType],
-        dummyFetched: Boolean(row.dummyFetched),
-        fetchedAt: row.createdAt.toISOString(),
-      };
+      },
     });
+    const sortValue = (row: (typeof keys)[number]): string | null => {
+      const attached = row.leadDetails[0];
+      const lead = attached?.lead;
+      switch (sortBy) {
+        case 'customer':
+          return attached?.fullName?.trim() || null;
+        case 'pan':
+          return attached?.panNumber?.trim().toUpperCase() || null;
+        case 'customerType':
+          return lead?.customerType?.displayName?.trim() || null;
+        case 'lead':
+        default:
+          return lead?.leadNumber?.trim() || null;
+      }
+    };
+    keys.sort((left, right) => {
+      const compared = compareNullableText(sortValue(left), sortValue(right), sortDir);
+      if (compared !== 0) return compared;
+      return left.id > right.id ? -1 : left.id < right.id ? 1 : 0;
+    });
+    const pageIds = keys.slice(skip, skip + take).map((row) => row.id);
+    if (pageIds.length === 0) return [];
+    const rows = await this.prisma.read.bureauReport.findMany({
+      where: { id: { in: pageIds } },
+      select: bureauReportListSelect,
+    });
+    const byId = new Map(rows.map((row) => [row.id.toString(), row]));
+    return pageIds.flatMap((id) => {
+      const row = byId.get(id.toString());
+      return row ? [row] : [];
+    });
+  }
+
+  private toListItem(
+    row: Prisma.BureauReportGetPayload<{ select: typeof bureauReportListSelect }>,
+    filled: ReadonlyMap<string, number>,
+  ) {
+    const attached = row.leadDetails[0] ?? null;
+    const lead = attached?.lead ?? null;
+    const customerType = lead?.customerType?.customerTypeKey ?? CUSTOMER_TYPE_KEY.NEW;
+    const customerTypeLabel = lead?.customerType?.displayName ?? '';
+    return {
+      uuid: row.uuid,
+      leadUuid: lead?.uuid ?? null,
+      leadNumber: lead?.leadNumber ?? null,
+      customerUuid: row.customer.uuid,
+      applicationUuid: lead?.applications[0]?.uuid ?? null,
+      applicationNumber: lead?.applications[0]?.applicationNumber ?? null,
+      fullName: formatLosPersonName(attached?.fullName),
+      mobileNumber: row.customer.mobileNumber,
+      panNumber: attached?.panNumber?.trim().toUpperCase() || null,
+      cibilScore: row.cibilScore,
+      highestDpd: row.highestDpd ?? filled.get(row.uuid) ?? null,
+      cibilCreditAssessmentCategory: row.cibilCreditAssessment?.category ?? null,
+      customerType,
+      customerTypeLabel,
+      dummyFetched: Boolean(row.dummyFetched),
+      fetchedAt: row.createdAt.toISOString(),
+    };
   }
 
   /**
@@ -107,69 +297,67 @@ export class LosBureauReportService {
       Object.values(query),
       'Apply at least one filter before downloading the bureau report dump.',
     );
-    const where = this.buildExportWhere(query);
+    const where = await this.buildExportWhere(query);
 
     await streamXlsxWorkbook(res, {
       sheetName: 'Sheet1',
-      headers: ['Lead ID', 'Customer type', ...CIBIL_ASSESSMENT_EXPORT_HEADERS],
-      rows: this.streamRowsForExport(where, query.customerType),
+      headers: ['Lead ID', 'Customer type', 'Highest DPD', ...CIBIL_ASSESSMENT_EXPORT_HEADERS],
+      rows: this.streamRowsForExport(where),
     });
-  }
-
-  /**
-   * "Customer type" (New/Recurring) has no SQL equivalent — it's derived by cross-referencing every
-   * *other* lead's closed loans for this customer (see `customer-recurring-status.util.ts`) — so
-   * unlike every other Bureau Report export filter it's applied as a JS pass here instead of a
-   * Prisma `where` condition.
-   */
-  private resolveRowCustomerType(
-    closedLoanLeadIds: ClosedLoanLeadIdsByCustomer,
-    customerId: bigint,
-    leadId: bigint | null,
-  ) {
-    if (leadId == null) {
-      return closedLoanLeadIds.has(customerId) ? 'RECURRING' : ('NEW' as const);
-    }
-    return resolveCustomerType(closedLoanLeadIds, customerId, leadId);
   }
 
   // Batch so we never load every `raw_payload` CIBIL JSON into memory at once
   // (that query stalls, OOMs, and 500s the Next proxy after ~30s).
+  // Sort only the ids. Ordering rows that include `raw_payload` makes MariaDB filesort
+  // the CIBIL JSON and fail with "Out of sort memory" (error 1038).
   private async *streamRowsForExport(
     where: Prisma.BureauReportWhereInput,
-    customerTypeFilter: string | undefined,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
     let index = 0;
-    const closedLoanLeadIds = await loadClosedLoanLeadIdsByCustomer(this.prisma.read);
 
     for (;;) {
-      const batch = await this.prisma.read.bureauReport.findMany({
+      const idRows = await this.prisma.read.bureauReport.findMany({
         take: EXPORT_BATCH_SIZE,
         ...(cursorId != null ? { skip: 1, cursor: { id: cursorId } } : {}),
         where,
         orderBy: { id: 'desc' },
+        select: { id: true },
+      });
+      if (idRows.length === 0) return;
+
+      const ids = idRows.map((row) => row.id);
+      const loaded = await this.prisma.read.bureauReport.findMany({
+        where: { id: { in: ids } },
         select: {
           id: true,
-          customerId: true,
           rawPayload: true,
           cibilScore: true,
+          highestDpd: true,
           customer: { select: { mobileNumber: true } },
           leadDetails: {
             orderBy: { createdAt: 'desc' },
             take: 1,
-            select: { lead: { select: { id: true, leadNumber: true } } },
+            select: { lead: { select: { leadNumber: true, customerType: true } } },
           },
         },
       });
-      if (batch.length === 0) return;
+      const byId = new Map(loaded.map((row) => [row.id.toString(), row]));
+      const batch = ids.flatMap((id) => {
+        const row = byId.get(id.toString());
+        return row ? [row] : [];
+      });
+
+      const missing = batch.filter((report) => report.highestDpd == null);
+      const computed = new Map<string, number>();
+      for (const report of missing) {
+        computed.set(report.id.toString(), highestDpdDaysFromBureauPayload(report.rawPayload));
+      }
 
       for (const report of batch) {
         const lead = report.leadDetails[0]?.lead ?? null;
-        const customerType = this.resolveRowCustomerType(closedLoanLeadIds, report.customerId, lead?.id ?? null);
-        if (customerTypeFilter && !matchesExportMultiSelectFilter(customerType, customerTypeFilter)) {
-          continue;
-        }
+        const customerTypeLabel = lead?.customerType?.displayName ?? '';
+        const highestDpd = report.highestDpd ?? computed.get(report.id.toString()) ?? null;
 
         index += 1;
         let featureCells: SimpleXlsxCell[];
@@ -183,17 +371,22 @@ export class LosBureauReportService {
           );
           featureCells = CIBIL_ASSESSMENT_EXPORT_HEADERS.map(() => null);
         }
-        yield [lead?.leadNumber ?? '', CUSTOMER_TYPE_LABEL[customerType], ...featureCells];
+        yield [lead?.leadNumber ?? '', customerTypeLabel, highestDpd, ...featureCells];
       }
 
-      cursorId = batch[batch.length - 1]!.id;
-      if (batch.length < EXPORT_BATCH_SIZE) return;
+      cursorId = ids[ids.length - 1]!;
+      if (idRows.length < EXPORT_BATCH_SIZE) return;
     }
   }
 
-  /** Builds the export's Prisma `where` from the LOS Bureau Report table's own filters. Throws when none are set. */
-  private buildExportWhere(query: ExportBureauReportsQueryDto): Prisma.BureauReportWhereInput {
+  /** Builds the Prisma `where` from the Bureau Report column filters. An empty filter set matches every row. */
+  private async buildExportWhere(query: ExportBureauReportsQueryDto): Promise<Prisma.BureauReportWhereInput> {
     const and: Prisma.BureauReportWhereInput[] = [];
+
+    const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
+    if (customerTypes) {
+      and.push({ leadDetails: { some: { lead: { customerType: { customerTypeKey: { in: customerTypes } } } } } });
+    }
 
     const leadText = query.lead?.trim();
     if (leadText) {
@@ -217,12 +410,12 @@ export class LosBureauReportService {
 
     const cibilRange = parseExportNumberRange(query.cibil, 'cibil');
     if (cibilRange) {
-      and.push({
-        cibilScore: {
-          ...(cibilRange.min != null ? { gte: cibilRange.min } : {}),
-          ...(cibilRange.max != null ? { lte: cibilRange.max } : {}),
-        },
-      });
+      and.push({ cibilScore: exportNumberRangeBounds(cibilRange) });
+    }
+
+    const highestDpdRange = parseExportNumberRange(query.highestDpd, 'highestDpd');
+    if (highestDpdRange) {
+      and.push({ highestDpd: exportNumberRangeBounds(highestDpdRange) });
     }
 
     const gradeText = query.grade?.trim();
@@ -251,6 +444,6 @@ export class LosBureauReportService {
       and.push({ createdAt: { gte: fetchedRange.start, lte: fetchedRange.end } });
     }
 
-    return { AND: and };
+    return and.length > 0 ? { AND: and } : {};
   }
 }
