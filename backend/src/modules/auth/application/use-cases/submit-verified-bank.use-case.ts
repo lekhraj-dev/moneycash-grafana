@@ -9,8 +9,7 @@ import {
 } from '../../../../common/constants/bank.constants';
 import { REJECTION_REASON } from '../../../../common/constants/rejection-reason.constants';
 import { SmsService } from '../../../../common/sms/sms.service';
-import { CredostackPennyDropService } from '../../../../common/vendor/credostack/credostack-penny-drop.service';
-import { isPennyDropBusinessSuccess } from '../../../../common/vendor/credostack/credostack-penny-drop-response.util';
+import { PennyDropVendorService } from '../../../../common/vendor/penny-drop-vendor.service';
 import { pennyDropVendorFailMessage } from '../../../../common/vendor/penny-drop-vendor.util';
 import { compareJourneyNameToPennyDrop, extractPennyDropBankName } from '../../../../common/kyc/penny-drop-name-match.util';
 import { CustomerRepository } from '../../infrastructure/repositories/customer.repository';
@@ -39,7 +38,7 @@ export class SubmitVerifiedBankUseCase {
   constructor(
     private readonly customers: CustomerRepository,
     private readonly leads: LeadRepository,
-    private readonly bankVendor: CredostackPennyDropService,
+    private readonly pennyDropVendors: PennyDropVendorService,
     private readonly prisma: PrismaService,
     private readonly sms: SmsService,
     private readonly settings: SettingsRepository,
@@ -141,7 +140,19 @@ export class SubmitVerifiedBankUseCase {
       };
     }
 
-    const pennyOut = await this.bankVendor.postPennyDrop(
+    // After a prior attempt (including an LOS-granted reattempt), start at the next
+    // priority vendor so the customer is not billed again on the same provider.
+    let startAfterVendorName: string | undefined;
+    if (attemptsUsed > 0) {
+      const lastAttempt = await this.prisma.client.applicationBankAccountDetail.findFirst({
+        where: { applicationId: applicationRow.id },
+        orderBy: { createdAt: 'desc' },
+        select: { vendorName: true },
+      });
+      startAfterVendorName = lastAttempt?.vendorName?.trim() || undefined;
+    }
+
+    const pennyOut = await this.pennyDropVendors.verify(
       {
         input: {
           mobileNumber: mobileDigits,
@@ -152,6 +163,7 @@ export class SubmitVerifiedBankUseCase {
         },
       },
       lead.id,
+      { startAfterVendorName },
     );
 
     if (!pennyOut.configured) {
@@ -168,7 +180,7 @@ export class SubmitVerifiedBankUseCase {
     }
 
     const vendor = pennyOut.vendorBody ?? null;
-    const pennyOk = pennyOut.ok && isPennyDropBusinessSuccess(vendor);
+    const pennyOk = pennyOut.businessOk;
 
     if (!pennyOk) {
       const nextAttemptsUsed = attemptsUsed + 1;
@@ -191,6 +203,7 @@ export class SubmitVerifiedBankUseCase {
           nameMatchScore: null,
           matched: false,
           vendor,
+          vendorName: pennyOut.vendorName,
         });
       });
       const retryLimitReached = nextAttemptsUsed >= attemptsAllowed;
@@ -235,6 +248,7 @@ export class SubmitVerifiedBankUseCase {
         verifiedBankName,
         holderName,
         vendor,
+        vendorName: pennyOut.vendorName,
         nameMatchScore: nameMatch.score,
         bankNameAtVendor: nameMatch.bankName,
         attemptsUsed,
@@ -287,6 +301,7 @@ export class SubmitVerifiedBankUseCase {
         nameMatchScore: nameMatch.score,
         matched: true,
         vendor,
+        vendorName: pennyOut.vendorName,
       });
 
       await tx.application.update({
@@ -321,6 +336,7 @@ export class SubmitVerifiedBankUseCase {
     verifiedBankName: string;
     holderName: string;
     vendor: unknown;
+    vendorName: string;
     nameMatchScore: number | null;
     bankNameAtVendor: string | null;
     attemptsUsed: number;
@@ -361,6 +377,7 @@ export class SubmitVerifiedBankUseCase {
         nameMatchScore: params.nameMatchScore,
         matched: false,
         vendor: params.vendor,
+        vendorName: params.vendorName,
       });
 
       await tx.application.update({
@@ -480,6 +497,7 @@ export class SubmitVerifiedBankUseCase {
       nameMatchScore: number | null;
       matched: boolean;
       vendor: unknown;
+      vendorName: string;
     },
   ): Promise<void> {
     const bankName = params.bankName.trim().slice(0, 100);
@@ -496,6 +514,7 @@ export class SubmitVerifiedBankUseCase {
         nameAtBank: nameAtBank.length > 0 ? nameAtBank : null,
         nameMatchScore: params.nameMatchScore,
         status: params.matched,
+        vendorName: params.vendorName.trim().slice(0, 80) || null,
         pennyDropVendorJson:
           params.vendor === null ? Prisma.JsonNull : (params.vendor as Prisma.InputJsonValue),
       },

@@ -26,3 +26,16 @@ export function pennyDropVendorFailMessage(vendor: unknown): string | undefined 
   const msg = collectPennyDropVendorMessage(vendor);
   return msg.length > 0 ? msg : undefined;
 }
+
+/** One-line LOS summary of a stored penny-drop vendor response, e.g. `422 · Account not found`. */
+export function summarizePennyDropResponse(vendor: unknown): string | null {
+  if (!isRecord(vendor)) return null;
+  const status = typeof vendor.status === 'string' ? vendor.status.trim().toLowerCase() : null;
+  if (status === 'success' || vendor.success === true) return 'Verified';
+
+  const rawCode = vendor.serviceStatusCode;
+  const code = typeof rawCode === 'number' || typeof rawCode === 'string' ? String(rawCode).trim() : '';
+  const message = pennyDropVendorFailMessage(vendor);
+  if (code && message) return `${code} · ${message}`;
+  return message ?? (code ? `Failed (${code})` : 'Failed');
+}

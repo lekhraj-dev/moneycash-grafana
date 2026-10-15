@@ -6,6 +6,8 @@ export type GrantPennyDropAttemptResult = {
   attemptsUsed: number;
   attemptsAllowed: number;
   attemptsRemaining: number;
+  /** Next priority vendor the customer journey will start on after this grant. */
+  nextVendorName?: string | null;
 };
 
 /** Give the customer one more penny-drop (bank verification) attempt. */
