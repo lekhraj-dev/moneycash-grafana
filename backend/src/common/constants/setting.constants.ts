@@ -89,7 +89,7 @@ export const SettingKey = {
         default: 'true',
         seedActive: true,
         description:
-            'When active, if the assigned credit limit is above the average unsecured tradeline exposure (open and closed, including credit cards), cap the offer at that average rounded down to the nearest 500. If the average, or that rounded amount, is below MIN_LOAN_AMOUNT, do not offer a loan.',
+            'When active, cap the credit limit at the average unsecured tradeline exposure (open and closed, incl. credit cards), rounded down to the nearest 500. If the average or rounded amount is below MIN_LOAN_AMOUNT, do not offer a loan.',
     },
     BUREAU_FETCH_ENABLED: {
         key: 'BUREAU_FETCH_ENABLED',
