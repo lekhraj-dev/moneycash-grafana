@@ -8,12 +8,14 @@ import {
   PENNY_DROP_FAILED_NOTE,
 } from '../../../common/constants/bank.constants';
 import { SettingKey } from '../../../common/constants/setting.constants';
-import { isPennyDropBusinessSuccess } from '../../../common/vendor/credostack/credostack-penny-drop-response.util';
 import {
   compareJourneyNameToPennyDrop,
   extractPennyDropBankName,
 } from '../../../common/kyc/penny-drop-name-match.util';
-import { CredostackPennyDropService } from '../../../common/vendor/credostack/credostack-penny-drop.service';
+import {
+  PennyDropVendorService,
+  type PennyDropVendorOption,
+} from '../../../common/vendor/penny-drop-vendor.service';
 import { pennyDropVendorFailMessage } from '../../../common/vendor/penny-drop-vendor.util';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { canRecheckPennyDrop } from '../penny-drop-grant-retry.util';
@@ -25,6 +27,7 @@ export type RecheckPennyDropResult = {
   nameMatchScore: number | null;
   nameMatchPendingReview: boolean;
   applicationStatus: string;
+  vendorName: string;
   message: string;
 };
 
@@ -34,13 +37,18 @@ export class LosPennyDropRecheckService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly bankVendor: CredostackPennyDropService,
+    private readonly pennyDropVendors: PennyDropVendorService,
   ) {}
+
+  /** ACTIVE `penny_drop` vendors from vendor API config, primary first. */
+  async listVendors(): Promise<{ vendors: PennyDropVendorOption[] }> {
+    return { vendors: await this.pennyDropVendors.listVendors() };
+  }
 
   /**
    * Re-run penny drop on the last submitted account. Does not consume a customer attempt.
    */
-  async recheck(applicationUuid: string): Promise<RecheckPennyDropResult> {
+  async recheck(applicationUuid: string, requestedVendor?: string): Promise<RecheckPennyDropResult> {
     const application = await this.prisma.client.application.findUnique({
       where: { uuid: applicationUuid },
       select: {
@@ -115,7 +123,7 @@ export class LosPennyDropRecheckService {
       throw new BadRequestException('A valid 10-digit mobile number is required for bank verification.');
     }
 
-    const pennyOut = await this.bankVendor.postPennyDrop(
+    const pennyOut = await this.pennyDropVendors.verify(
       {
         input: {
           mobileNumber: mobileDigits,
@@ -126,13 +134,15 @@ export class LosPennyDropRecheckService {
         },
       },
       application.lead.id,
+      { vendorName: requestedVendor },
     );
     if (!pennyOut.configured) {
       throw new BadRequestException(pennyOut.skipReason ?? 'Bank verification is not configured.');
     }
+    const vendorName = pennyOut.vendorName;
 
     const vendor = pennyOut.vendorBody ?? null;
-    const pennyOk = pennyOut.ok && isPennyDropBusinessSuccess(vendor);
+    const pennyOk = pennyOut.businessOk;
     const currentStatus = application.applicationStatus.name;
 
     if (!pennyOk) {
@@ -146,6 +156,7 @@ export class LosPennyDropRecheckService {
         nameMatchScore: null,
         matched: false,
         vendor,
+        vendorName,
       });
       return {
         success: true,
@@ -154,9 +165,10 @@ export class LosPennyDropRecheckService {
         nameMatchScore: null,
         nameMatchPendingReview,
         applicationStatus: currentStatus,
+        vendorName,
         message:
           pennyDropVendorFailMessage(vendor) ??
-          'Penny drop failed again. The previous application status is unchanged.',
+          `Penny drop via ${vendorName} failed again. The previous application status is unchanged.`,
       };
     }
 
@@ -175,6 +187,7 @@ export class LosPennyDropRecheckService {
         bankName,
         holderName,
         vendor,
+        vendorName,
         nameMatchScore: nameMatch.score,
         bankNameAtVendor: nameMatch.bankName,
       });
@@ -185,7 +198,8 @@ export class LosPennyDropRecheckService {
         nameMatchScore: nameMatch.score,
         nameMatchPendingReview: true,
         applicationStatus: statusAfter,
-        message: `Penny drop succeeded. Name match is ${nameMatch.score ?? 'n/a'}% and stays in credit review.`,
+        vendorName,
+        message: `Penny drop via ${vendorName} succeeded. Name match is ${nameMatch.score ?? 'n/a'}% and stays in credit review.`,
       };
     }
 
@@ -199,6 +213,7 @@ export class LosPennyDropRecheckService {
       bankName,
       holderName,
       vendor,
+      vendorName,
       nameMatchScore: nameMatch.score,
       bankNameAtVendor: nameMatch.bankName,
     });
@@ -210,7 +225,8 @@ export class LosPennyDropRecheckService {
       nameMatchScore: nameMatch.score,
       nameMatchPendingReview: false,
       applicationStatus: statusAfter,
-      message: `Penny drop passed. Name match is ${nameMatch.score ?? 'n/a'}%.`,
+      vendorName,
+      message: `Penny drop via ${vendorName} passed. Name match is ${nameMatch.score ?? 'n/a'}%.`,
     };
   }
 
@@ -233,6 +249,7 @@ export class LosPennyDropRecheckService {
     bankName: string;
     holderName: string;
     vendor: unknown;
+    vendorName: string;
     nameMatchScore: number | null;
     bankNameAtVendor: string | null;
   }): Promise<string> {
@@ -262,6 +279,7 @@ export class LosPennyDropRecheckService {
         nameMatchScore: params.nameMatchScore,
         matched: true,
         vendor: params.vendor,
+        vendorName: params.vendorName,
       });
       if (moveToReview && inReview) {
         await tx.application.update({
@@ -293,6 +311,7 @@ export class LosPennyDropRecheckService {
     bankName: string;
     holderName: string;
     vendor: unknown;
+    vendorName: string;
     nameMatchScore: number | null;
     bankNameAtVendor: string | null;
   }): Promise<string> {
@@ -323,6 +342,7 @@ export class LosPennyDropRecheckService {
         nameMatchScore: params.nameMatchScore,
         matched: false,
         vendor: params.vendor,
+        vendorName: params.vendorName,
       });
       await tx.application.update({
         where: { id: params.applicationId },
@@ -351,6 +371,7 @@ export class LosPennyDropRecheckService {
     nameMatchScore: number | null;
     matched: boolean;
     vendor: unknown;
+    vendorName: string;
   }): Promise<void> {
     await this.prisma.client.$transaction(async (tx) => {
       await this.insertAttempt(tx, params);
@@ -369,6 +390,7 @@ export class LosPennyDropRecheckService {
       nameMatchScore: number | null;
       matched: boolean;
       vendor: unknown;
+      vendorName: string;
     },
   ): Promise<void> {
     const bankName = params.bankName.trim().slice(0, 100);
@@ -385,6 +407,7 @@ export class LosPennyDropRecheckService {
         nameAtBank: nameAtBank.length > 0 ? nameAtBank : null,
         nameMatchScore: params.nameMatchScore,
         status: params.matched,
+        vendorName: params.vendorName.trim().slice(0, 80) || null,
         pennyDropVendorJson:
           params.vendor === null ? Prisma.JsonNull : (params.vendor as Prisma.InputJsonValue),
       },

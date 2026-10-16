@@ -1,12 +1,50 @@
 'use client';
 
 import { MaskedSecret, ReviewSectionLabel } from '@/components/applications/review/application-review-ui';
+import { JsonViewButton } from '@/components/ui/json-view-button';
 import { formatReviewDateTime, maskAccount } from '@/lib/application-review-format';
 import type { LosApplicationDetails } from '@/lib/api';
 
 type PennyDropAttemptRow = NonNullable<LosApplicationDetails['bankAccountAttempts']>[number];
 
-const COLUMNS = ['#', 'Status', 'When', 'Account', 'IFSC', 'Bank', 'Name on application', 'Name at bank', 'Name match'] as const;
+const COLUMNS = [
+  '#',
+  'Status',
+  'Vendor',
+  'Response',
+  'When',
+  'Account',
+  'IFSC',
+  'Bank',
+  'Name on application',
+  'Name at bank',
+  'Name match',
+] as const;
+
+function VendorResponseCell({ attempt }: { attempt: PennyDropAttemptRow }) {
+  const message = attempt.vendorMessage?.trim() || null;
+  const verified = message === 'Verified';
+  return (
+    <div className="flex min-w-[200px] max-w-[300px] items-center gap-2">
+      <span
+        className={`line-clamp-2 min-w-0 flex-1 text-[0.8rem] font-semibold leading-[1.35] ${
+          message == null ? 'text-brand-muted' : verified ? 'text-emerald-700' : 'text-rose-700'
+        }`}
+        title={message ?? undefined}
+      >
+        {message ?? '—'}
+      </span>
+      {attempt.vendorResponse != null ? (
+        <span className="shrink-0">
+          <JsonViewButton
+            label={`Penny-drop response${attempt.vendorName ? ` · ${attempt.vendorName}` : ''}`}
+            value={attempt.vendorResponse}
+          />
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 function AttemptStatusCell({ passed, underReview }: { passed: boolean; underReview: boolean }) {
   if (passed) {
@@ -51,7 +89,7 @@ function NameMatchScoreCell({ score }: { score: number | null }) {
 function AttemptHistoryTable({ attempts }: { attempts: PennyDropAttemptRow[] }) {
   return (
     <div className="overflow-x-auto rounded-[10px] border border-[rgba(23,44,113,0.1)]">
-      <table className="w-full min-w-[760px] border-collapse text-[0.84rem]">
+      <table className="w-full min-w-[1080px] border-collapse text-[0.84rem]">
         <thead>
           <tr className="bg-[rgba(23,44,113,0.05)]">
             {COLUMNS.map((label) => (
@@ -78,6 +116,12 @@ function AttemptHistoryTable({ attempts }: { attempts: PennyDropAttemptRow[] }) 
                 </td>
                 <td className="border-b border-[rgba(23,44,113,0.06)] px-3 py-2.5 whitespace-nowrap">
                   <AttemptStatusCell passed={passed} underReview={underReview} />
+                </td>
+                <td className="border-b border-[rgba(23,44,113,0.06)] px-3 py-2.5 font-bold text-brand-navy whitespace-nowrap">
+                  {attempt.vendorName || <span className="font-semibold text-brand-muted">—</span>}
+                </td>
+                <td className="border-b border-[rgba(23,44,113,0.06)] px-3 py-2.5">
+                  <VendorResponseCell attempt={attempt} />
                 </td>
                 <td className="border-b border-[rgba(23,44,113,0.06)] px-3 py-2.5 font-semibold text-brand-text whitespace-nowrap">
                   {formatReviewDateTime(attempt.createdAt)}
