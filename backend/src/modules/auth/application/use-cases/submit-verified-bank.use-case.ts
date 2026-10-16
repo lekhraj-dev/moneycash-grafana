@@ -13,6 +13,7 @@ import { CredostackPennyDropService } from '../../../../common/vendor/credostack
 import { isPennyDropBusinessSuccess } from '../../../../common/vendor/credostack/credostack-penny-drop-response.util';
 import { pennyDropVendorFailMessage } from '../../../../common/vendor/penny-drop-vendor.util';
 import { compareJourneyNameToPennyDrop, extractPennyDropBankName } from '../../../../common/kyc/penny-drop-name-match.util';
+import { BankRepository } from '../../infrastructure/repositories/bank.repository';
 import { CustomerRepository } from '../../infrastructure/repositories/customer.repository';
 import { LeadRepository } from '../../infrastructure/repositories/lead.repository';
 import { SettingsRepository } from '../../infrastructure/repositories/settings.repository';
@@ -43,6 +44,7 @@ export class SubmitVerifiedBankUseCase {
     private readonly prisma: PrismaService,
     private readonly sms: SmsService,
     private readonly settings: SettingsRepository,
+    private readonly banks: BankRepository,
   ) {}
 
   async execute(req: Request, dto: SubmitVerifiedBankDto): Promise<SubmitVerifiedBankResult> {
@@ -86,6 +88,14 @@ export class SubmitVerifiedBankUseCase {
     }
     const ifsc = dto.ifscCode.trim().toUpperCase();
     const verifiedBankName = dto.verifiedBankName?.trim() ?? '';
+
+    // Reject impossible account numbers before spending a vendor call or a penny-drop attempt.
+    const accountLimit = await this.banks.findMaxAccountLengthByIfsc(ifsc);
+    if (accountLimit && accountNumber.length > accountLimit.maxLength) {
+      throw new BadRequestException(
+        `Account number is too long for ${accountLimit.bankName}. It can have at most ${accountLimit.maxLength} digits.`,
+      );
+    }
 
     const attemptsAllowed = await this.settings.loadPennyDropRetryCount();
     const nameMatchMinScore = await this.settings.loadPennyDropNameMatchMinScore();

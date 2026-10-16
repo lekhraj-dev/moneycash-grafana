@@ -241,6 +241,8 @@ export type IfscLookupResponse = {
   httpStatus: number | null;
   details: Record<string, unknown> | null;
   vendor: unknown | null;
+  /** Longest valid account number for this bank; null/absent when unknown. */
+  maxAccountLength?: number | null;
 };
 
 export async function lookupBankIfsc(ifscNumber: string): Promise<IfscLookupResponse | null> {

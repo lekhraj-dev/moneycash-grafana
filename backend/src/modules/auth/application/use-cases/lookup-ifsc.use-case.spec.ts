@@ -35,6 +35,7 @@ function makeUseCase(vendorBody: unknown, ok = true) {
       },
     } as never,
     { findActiveSummaryForCustomer: async () => null } as never,
+    { findMaxAccountLengthByIfsc: async () => null } as never,
   );
   return { useCase, upserts };
 }
