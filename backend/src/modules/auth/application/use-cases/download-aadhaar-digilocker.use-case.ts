@@ -25,6 +25,10 @@ import { KycCompletionService } from '../../../../common/kyc/kyc-completion.serv
 import { APPLICATION_KYC_STATUS } from '../../../../common/constants/application.constants';
 import { assertApplicationKycNotCompleted } from '../../../../common/kyc/application-kyc-guard.util';
 import { assertActiveApplicationLoanDocumentsAccepted } from '../../../../common/loan-documents/application-loan-documents-guard.util';
+import {
+  credostackDigilockerToVendorEnvelope,
+  mapCredostackDigilockerDetailsToFormEnvelope,
+} from '../../../../common/vendor/credostack/credostack-digilocker-response.util';
 import { VendorInternalErrorService } from '../../../../common/vendor/vendor-internal-error.service';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { CustomerRepository } from '../../infrastructure/repositories/customer.repository';
@@ -36,7 +40,11 @@ const PEER_DOWNLOAD_WAIT_MS = 50_000;
 const PEER_DOWNLOAD_POLL_MS = 400;
 const SESSION_NOT_READY_RETRY_DELAY_MS = 2_500;
 
-const AADHAAR_DOWNLOAD_SERVICE_NAMES = ['aadhaar-download', 'digilocker-download-aadhaar'] as const;
+const AADHAAR_DOWNLOAD_SERVICE_NAMES = [
+  'aadhaar-download',
+  'digilocker-download-aadhaar',
+  'credostack-digilocker-details',
+] as const;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -366,13 +374,20 @@ export class DownloadAadhaarDigilockerUseCase {
     });
 
     for (const row of rows) {
-      const vendor = unwrapVendorAuditPayload(row.responsePayload);
-      if (!isTenacioVendorBusinessSuccess(vendor)) continue;
       const provider = (row.providerName ?? '').trim().toLowerCase();
+      const isCredostack = provider.includes('credostack');
+      const unwrapped = unwrapVendorAuditPayload(row.responsePayload);
+      // The audit row holds Credostack's raw body; reshape it like the live download path does.
+      const vendor = isCredostack
+        ? mapCredostackDigilockerDetailsToFormEnvelope(
+            credostackDigilockerToVendorEnvelope(row.httpStatus ?? 200, unwrapped),
+          )
+        : unwrapped;
+      if (!isTenacioVendorBusinessSuccess(vendor)) continue;
       return {
         vendor,
         httpStatus: row.httpStatus ?? 200,
-        vendorKind: provider.includes('surepass') ? 'surepass' : 'tenacio',
+        vendorKind: isCredostack ? 'credostack' : provider.includes('surepass') ? 'surepass' : 'tenacio',
       };
     }
     return null;

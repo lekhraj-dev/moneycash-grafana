@@ -23,6 +23,17 @@ function isDigilockerVendorKind(v: unknown): v is DigilockerVendorKind {
 export type DigilockerStoredSession = {
   token: string;
   vendor: DigilockerVendorKind | null;
+  /** Login URL issued with `token`; lets init reuse a live session instead of buying another. */
+  loginUrl?: string | null;
+  /** Redirect URL the session was created with — a reused login URL must match it. */
+  redirectUrl?: string | null;
+  /** Epoch ms the session was issued. */
+  createdAt?: number | null;
+};
+
+export type DigilockerSessionExtras = {
+  loginUrl?: string | null;
+  redirectUrl?: string | null;
 };
 
 @Injectable()
@@ -88,13 +99,20 @@ export class DigilockerSessionStore {
     applicationUuid: string,
     sessionToken: string,
     vendor?: DigilockerVendorKind | null,
+    extras?: DigilockerSessionExtras,
   ): Promise<void> {
     const token = sessionToken.trim();
     const uuid = applicationUuid.trim();
     if (!token || !uuid) return;
     const payload =
       isDigilockerVendorKind(vendor)
-        ? JSON.stringify({ token, vendor } satisfies DigilockerStoredSession)
+        ? JSON.stringify({
+            token,
+            vendor,
+            loginUrl: extras?.loginUrl?.trim() || null,
+            redirectUrl: extras?.redirectUrl?.trim() || null,
+            createdAt: Date.now(),
+          } satisfies DigilockerStoredSession)
         : token;
     try {
       await this.redis.client.set(this.key(uuid), payload, 'EX', TTL_SECONDS);
@@ -120,7 +138,13 @@ export class DigilockerSessionStore {
           const parsed = JSON.parse(value) as Partial<DigilockerStoredSession>;
           if (typeof parsed.token === 'string' && parsed.token.trim()) {
             const vendor = isDigilockerVendorKind(parsed.vendor) ? parsed.vendor : null;
-            return { token: parsed.token.trim(), vendor };
+            return {
+              token: parsed.token.trim(),
+              vendor,
+              loginUrl: typeof parsed.loginUrl === 'string' ? parsed.loginUrl : null,
+              redirectUrl: typeof parsed.redirectUrl === 'string' ? parsed.redirectUrl : null,
+              createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : null,
+            };
           }
         } catch {
           /* fall through to plain token */

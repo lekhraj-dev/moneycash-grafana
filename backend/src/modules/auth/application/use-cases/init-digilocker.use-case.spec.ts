@@ -2,8 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { InitDigilockerUseCase } from './init-digilocker.use-case';
 
-function makeUseCase(opts: { eligible?: boolean; storedToken?: string | null }) {
+function makeUseCase(opts: {
+  eligible?: boolean;
+  storedToken?: string | null;
+  storedSession?: Record<string, unknown> | null;
+}) {
   const initializeCalls: unknown[] = [];
+  const saveCalls: unknown[][] = [];
   const useCase = new InitDigilockerUseCase(
     { findByUuid: async () => ({ id: 1n, uuid: 'cust', mobileNumber: '9999999999' }) } as never,
     { findActiveByCustomerId: async () => ({ id: 2n }) } as never,
@@ -23,8 +28,11 @@ function makeUseCase(opts: { eligible?: boolean; storedToken?: string | null }) 
       },
     } as never,
     {
-      readSession: async () => (opts.storedToken ? { token: opts.storedToken, vendor: 'tenacio' } : null),
-      save: async () => undefined,
+      readSession: async () =>
+        opts.storedSession ?? (opts.storedToken ? { token: opts.storedToken, vendor: 'tenacio' } : null),
+      save: async (...args: unknown[]) => {
+        saveCalls.push(args);
+      },
     } as never,
     {
       isDigilockerFallbackEligible: async () => opts.eligible ?? false,
@@ -39,7 +47,19 @@ function makeUseCase(opts: { eligible?: boolean; storedToken?: string | null }) 
       },
     } as never,
   );
-  return { useCase, initializeCalls };
+  return { useCase, initializeCalls, saveCalls };
+}
+
+const REDIRECT = 'https://customer.example/kyc/digilocker-callback';
+function liveSession(over: Record<string, unknown> = {}) {
+  return {
+    token: '48213',
+    vendor: 'credostack',
+    loginUrl: 'https://smler.in/DIGTAP/x',
+    redirectUrl: REDIRECT,
+    createdAt: Date.now() - 60_000,
+    ...over,
+  };
 }
 
 const req = { customerSession: { sub: 'cust' } } as never;
@@ -61,5 +81,36 @@ describe('InitDigilockerUseCase', () => {
     assert.equal(out.ok, true);
     assert.equal(out.sessionToken, 'sess');
     assert.equal(initializeCalls.length, 1);
+  });
+
+  it('reuses a live session instead of calling the vendor again', async () => {
+    process.env.CUSTOMER_PORTAL_BASE_URL = 'https://customer.example';
+    const { useCase, initializeCalls } = makeUseCase({ eligible: true, storedSession: liveSession() });
+    const out = await useCase.execute(req, { redirectUrl: REDIRECT });
+    assert.equal(initializeCalls.length, 0);
+    assert.equal(out.reused, true);
+    assert.equal(out.sessionToken, '48213');
+    assert.equal(out.digilockerLoginUrl, 'https://smler.in/DIGTAP/x');
+    assert.equal(out.vendorName, 'Credostack');
+  });
+
+  it('issues a new session when forceNew, redirect changed, expired or login url missing', async () => {
+    process.env.CUSTOMER_PORTAL_BASE_URL = 'https://customer.example';
+    const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      [liveSession(), { forceNew: true }],
+      [liveSession({ redirectUrl: 'https://customer.example/other' }), {}],
+      [liveSession({ createdAt: Date.now() - 11 * 60_000 }), {}],
+      [liveSession({ loginUrl: null }), {}],
+    ];
+    for (const [storedSession, extra] of cases) {
+      const { useCase, initializeCalls, saveCalls } = makeUseCase({ eligible: true, storedSession });
+      const out = await useCase.execute(req, { redirectUrl: REDIRECT, ...extra });
+      assert.equal(initializeCalls.length, 1);
+      assert.equal(out.reused, undefined);
+      assert.deepEqual(saveCalls[0][3], {
+        loginUrl: 'https://digilocker.example/login',
+        redirectUrl: REDIRECT,
+      });
+    }
   });
 });

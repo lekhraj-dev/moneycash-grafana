@@ -5,7 +5,11 @@ import {
   extractDigilockerLoginUrl,
   extractDigilockerSessionToken,
 } from '../../../../common/vendor/digilocker-response.util';
-import { DigilockerSessionStore } from '../../../../common/kyc/digilocker-session.store';
+import {
+  DigilockerSessionStore,
+  type DigilockerStoredSession,
+  type DigilockerVendorKind,
+} from '../../../../common/kyc/digilocker-session.store';
 import { DigilockerFetchService } from '../../../../common/vendor/digilocker-fetch.service';
 import { KycDigilockerDownloadFailureService } from '../../../../common/kyc/kyc-digilocker-download-failure.service';
 import { assertApplicationKycNotCompleted } from '../../../../common/kyc/application-kyc-guard.util';
@@ -28,7 +32,24 @@ export type InitDigilockerResult = {
   sessionToken: string | null;
   /** Active DigiLocker vendor (`Surepass` | `Tenacio`) from `vendor_api_config`. */
   vendorName?: string | null;
+  /** True when a still-live session was returned and no vendor call (or charge) was made. */
+  reused?: boolean;
 };
+
+/** Vendor sessions are short-lived; stay under Digitap's default URL expiry. */
+export const DIGILOCKER_SESSION_REUSE_MAX_AGE_MS = 10 * 60 * 1000;
+
+function vendorDisplayName(kind: DigilockerVendorKind | null | undefined): string | null {
+  if (!kind) return null;
+  return kind === 'surepass' ? 'Surepass' : kind === 'credostack' ? 'Credostack' : 'Tenacio';
+}
+
+function isReusableSession(session: DigilockerStoredSession, redirectUrl: string): boolean {
+  if (!session.token || !session.loginUrl || !session.vendor) return false;
+  if (session.redirectUrl !== redirectUrl) return false;
+  if (typeof session.createdAt !== 'number') return false;
+  return Date.now() - session.createdAt <= DIGILOCKER_SESSION_REUSE_MAX_AGE_MS;
+}
 
 @Injectable()
 export class InitDigilockerUseCase {
@@ -82,6 +103,21 @@ export class InitDigilockerUseCase {
 
     const redirectUrl = resolveDigilockerRedirectUrl(dto.redirectUrl);
 
+    // A live session for this application already holds a paid vendor transaction: hand it
+    // back instead of buying another one on every retry / double tap.
+    if (!dto.forceNew && storedSession && isReusableSession(storedSession, redirectUrl)) {
+      return {
+        configured: true,
+        ok: true,
+        httpStatus: 200,
+        vendor: null,
+        digilockerLoginUrl: storedSession.loginUrl ?? null,
+        sessionToken: storedSession.token,
+        vendorName: vendorDisplayName(storedSession.vendor),
+        reused: true,
+      };
+    }
+
     const out = await this.digilockerFetch.initialize(redirectUrl, lead.id);
 
     const vendor = out.vendorBody ?? null;
@@ -89,7 +125,10 @@ export class InitDigilockerUseCase {
       out.sessionToken ?? extractDigilockerSessionToken(vendor);
     const digilockerLoginUrl = out.digilockerLoginUrl ?? extractDigilockerLoginUrl(vendor);
     if (out.ok && sessionToken) {
-      await this.digilockerSession.save(application.uuid, sessionToken, out.vendorKind);
+      await this.digilockerSession.save(application.uuid, sessionToken, out.vendorKind, {
+        loginUrl: digilockerLoginUrl,
+        redirectUrl,
+      });
     }
 
     return {
@@ -100,13 +139,7 @@ export class InitDigilockerUseCase {
       vendor,
       digilockerLoginUrl,
       sessionToken,
-      vendorName: out.vendorKind
-        ? out.vendorKind === 'surepass'
-          ? 'Surepass'
-          : out.vendorKind === 'credostack'
-            ? 'Credostack'
-            : 'Tenacio'
-        : null,
+      vendorName: vendorDisplayName(out.vendorKind),
     };
   }
 }
