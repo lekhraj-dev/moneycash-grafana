@@ -103,7 +103,9 @@ export class InitDigilockerUseCase {
       vendorName: out.vendorKind
         ? out.vendorKind === 'surepass'
           ? 'Surepass'
-          : 'Tenacio'
+          : out.vendorKind === 'credostack'
+            ? 'Credostack'
+            : 'Tenacio'
         : null,
     };
   }

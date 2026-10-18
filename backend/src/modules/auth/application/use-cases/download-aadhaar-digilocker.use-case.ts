@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { Request } from 'express';
-import { DigilockerSessionStore } from '../../../../common/kyc/digilocker-session.store';
+import { DigilockerSessionStore, type DigilockerVendorKind } from '../../../../common/kyc/digilocker-session.store';
 import { DigilockerFetchService } from '../../../../common/vendor/digilocker-fetch.service';
 import {
   buildDigilockerAadhaarFormJson,
@@ -197,7 +197,7 @@ export class DownloadAadhaarDigilockerUseCase {
 
   private async runExclusiveDownload(params: {
     sessionToken: string;
-    vendorKind: 'surepass' | 'tenacio' | null | undefined;
+    vendorKind: DigilockerVendorKind | null | undefined;
     leadId: bigint;
     customerId: bigint;
     customerUuid: string;
@@ -289,7 +289,7 @@ export class DownloadAadhaarDigilockerUseCase {
 
   private async waitForPeerDownload(params: {
     sessionToken: string;
-    vendorKind: 'surepass' | 'tenacio' | null | undefined;
+    vendorKind: DigilockerVendorKind | null | undefined;
     leadId: bigint;
     customerId: bigint;
     customerUuid: string;
@@ -352,7 +352,7 @@ export class DownloadAadhaarDigilockerUseCase {
   private async findSuccessfulAadhaarDownload(leadId: bigint): Promise<{
     vendor: unknown;
     httpStatus: number;
-    vendorKind: 'surepass' | 'tenacio' | null;
+    vendorKind: DigilockerVendorKind | null;
   } | null> {
     const rows = await this.prisma.client.vendorApiLog.findMany({
       where: {
@@ -380,7 +380,7 @@ export class DownloadAadhaarDigilockerUseCase {
 
   private async downloadFromVendor(params: {
     sessionToken: string;
-    vendorKind: 'surepass' | 'tenacio' | null | undefined;
+    vendorKind: DigilockerVendorKind | null | undefined;
     leadId: bigint;
     customerId: bigint;
     customerUuid: string;
@@ -454,7 +454,7 @@ export class DownloadAadhaarDigilockerUseCase {
 
   async completeFromVendorPayload(params: {
     sessionToken: string;
-    vendorKind: 'surepass' | 'tenacio' | null | undefined;
+    vendorKind: DigilockerVendorKind | null | undefined;
     leadId: bigint;
     customerId: bigint;
     customerUuid: string;

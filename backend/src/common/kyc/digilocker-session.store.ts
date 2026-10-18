@@ -14,7 +14,11 @@ const RELEASE_LOCK_SCRIPT = `
   return 0
 `;
 
-export type DigilockerVendorKind = 'surepass' | 'tenacio';
+export type DigilockerVendorKind = 'surepass' | 'tenacio' | 'credostack';
+
+function isDigilockerVendorKind(v: unknown): v is DigilockerVendorKind {
+  return v === 'surepass' || v === 'tenacio' || v === 'credostack';
+}
 
 export type DigilockerStoredSession = {
   token: string;
@@ -89,7 +93,7 @@ export class DigilockerSessionStore {
     const uuid = applicationUuid.trim();
     if (!token || !uuid) return;
     const payload =
-      vendor === 'surepass' || vendor === 'tenacio'
+      isDigilockerVendorKind(vendor)
         ? JSON.stringify({ token, vendor } satisfies DigilockerStoredSession)
         : token;
     try {
@@ -115,8 +119,7 @@ export class DigilockerSessionStore {
         try {
           const parsed = JSON.parse(value) as Partial<DigilockerStoredSession>;
           if (typeof parsed.token === 'string' && parsed.token.trim()) {
-            const vendor =
-              parsed.vendor === 'surepass' || parsed.vendor === 'tenacio' ? parsed.vendor : null;
+            const vendor = isDigilockerVendorKind(parsed.vendor) ? parsed.vendor : null;
             return { token: parsed.token.trim(), vendor };
           }
         } catch {
