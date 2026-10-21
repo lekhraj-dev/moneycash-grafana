@@ -3,6 +3,7 @@ import type { Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { BureauReportPdfService } from '../../../common/cibil/bureau-report-pdf.service';
 import { CibilCreditAssessmentService } from '../../../common/cibil/cibil-credit-assessment.service';
+import { attributionOwnerSourceLabel } from '../../../common/lead/lead-attribution.util';
 import {
   extractAadhaarNameMismatchReview,
   extractDigilockerIdentityMismatch,
@@ -1356,6 +1357,16 @@ export class LosApplicationService {
                 },
               },
             },
+            attributionUtm: {
+              select: {
+                utmSource: true,
+                utmMedium: true,
+                utmCampaign: true,
+                utmTerm: true,
+                utmContent: true,
+                createdAt: true,
+              },
+            },
             leadUtms: { orderBy: { createdAt: 'desc' } },
           },
         },
@@ -1714,6 +1725,27 @@ export class LosApplicationService {
         rejectionReason: mapLeadRejectionReason(lead.rejectionReason, application.applicationStatus.name),
         sourceName: lead.source?.name ?? null,
         sourceType: lead.source?.type ?? null,
+        attributionChannel: lead.attributionChannel,
+        ownerSource: attributionOwnerSourceLabel(
+          lead.attributionChannel,
+          lead.attributionUtm?.utmSource,
+          lead.source?.name,
+        ),
+        latestSource: lead.latestSource,
+        latestMedium: lead.latestMedium,
+        latestCampaign: lead.latestCampaign,
+        latestUtmAt: lead.latestUtmAt?.toISOString() ?? null,
+        previousOwnerSource: lead.previousOwnerSource,
+        ownerChangedAt: lead.ownerChangedAt?.toISOString() ?? null,
+        utm: lead.attributionUtm
+          ? {
+              source: lead.attributionUtm.utmSource,
+              medium: lead.attributionUtm.utmMedium,
+              campaign: lead.attributionUtm.utmCampaign,
+              term: lead.attributionUtm.utmTerm,
+              content: lead.attributionUtm.utmContent,
+            }
+          : null,
         utms: lead.leadUtms.map((utm) => ({
           capturedAt: utm.createdAt.toISOString(),
           source: utm.utmSource,

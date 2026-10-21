@@ -501,11 +501,18 @@ export class ExportLeadReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(200) leadStatus?: string;
   @IsOptional() @IsString() @MaxLength(120) reason?: string;
   @IsOptional() @IsString() @MaxLength(200) reasonNote?: string;
+  /** Comma-separated `MARKETING`/`ORGANIC`/`REPEAT`. */
+  @IsOptional() @IsString() @MaxLength(80) attributionChannel?: string;
+  @IsOptional() @IsString() @MaxLength(100) ownerSource?: string;
   @IsOptional() @IsString() @MaxLength(100) utmSource?: string;
   @IsOptional() @IsString() @MaxLength(100) utmMedium?: string;
   @IsOptional() @IsString() @MaxLength(100) utmCampaign?: string;
   @IsOptional() @IsString() @MaxLength(100) utmTerm?: string;
   @IsOptional() @IsString() @MaxLength(100) utmContent?: string;
+  @IsOptional() @IsString() @MaxLength(100) latestSource?: string;
+  @IsOptional() @IsString() @MaxLength(100) previousOwnerSource?: string;
+  /** `YYYY-MM-DDTHH:mm|YYYY-MM-DDTHH:mm` (IST wall-clock). */
+  @IsOptional() @IsString() @MaxLength(40) ownerChangedAt?: string;
   @IsOptional() @IsString() @MaxLength(200) applicationStatus?: string;
   @IsOptional() @IsString() @MaxLength(200) loanStatus?: string;
   @IsOptional() @IsString() @MaxLength(200) repaymentStatus?: string;

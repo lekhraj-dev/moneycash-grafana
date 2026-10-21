@@ -21,9 +21,17 @@ export type LosLead = {
   statusLabel: string;
   sourceName: string | null;
   sourceType: string | null;
+  attributionChannel: 'MARKETING' | 'ORGANIC' | 'REPEAT';
+  ownerSource: string | null;
   utmSource: string | null;
   utmMedium: string | null;
   utmCampaign: string | null;
+  latestSource: string | null;
+  latestMedium: string | null;
+  latestCampaign: string | null;
+  latestUtmAt: string | null;
+  previousOwnerSource: string | null;
+  ownerChangedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -122,6 +130,14 @@ export type LosLeadDetails = {
   rejectionReason: { code: string; label: string } | null;
   sourceName: string | null;
   sourceType: string | null;
+  attributionChannel: 'MARKETING' | 'ORGANIC' | 'REPEAT';
+  ownerSource: string | null;
+  latestSource: string | null;
+  latestMedium: string | null;
+  latestCampaign: string | null;
+  latestUtmAt: string | null;
+  previousOwnerSource: string | null;
+  ownerChangedAt: string | null;
   utm: {
     source: string | null;
     medium: string | null;
@@ -382,6 +398,21 @@ export type LosApplicationDetails = {
     rejectionReason: { code: string; label: string } | null;
     sourceName: string | null;
     sourceType: string | null;
+    attributionChannel: 'MARKETING' | 'ORGANIC' | 'REPEAT';
+    ownerSource: string | null;
+    latestSource: string | null;
+    latestMedium: string | null;
+    latestCampaign: string | null;
+    latestUtmAt: string | null;
+    previousOwnerSource: string | null;
+    ownerChangedAt: string | null;
+    utm: {
+      source: string | null;
+      medium: string | null;
+      campaign: string | null;
+      term: string | null;
+      content: string | null;
+    } | null;
     utms: Array<{
       capturedAt: string;
       source: string | null;

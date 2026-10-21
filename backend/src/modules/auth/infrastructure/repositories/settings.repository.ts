@@ -78,6 +78,11 @@ export interface CustomerLeadPolicySettings {
   blacklistDurationDays: number;
 }
 
+export interface UtmAttributionSettings {
+  lockDays: number;
+  repeatReopenDays: number;
+}
+
 /**
  * In-process TTL for cached auth/OTP settings. Override via env when running
  * pods that should pick up admin setting changes faster (e.g. set to 5_000 in
@@ -236,6 +241,28 @@ export class SettingsRepository implements OnModuleInit {
       });
 
     return this.leadPolicyInflight;
+  }
+
+
+  /** Read on every OTP login (no cache) so LOS setting edits apply immediately. */
+  async loadUtmAttributionSettings(): Promise<UtmAttributionSettings> {
+    const metas = [
+      SettingKey.UTM_ATTRIBUTION_LOCK_DAYS,
+      SettingKey.UTM_ATTRIBUTION_REPEAT_REOPEN_DAYS,
+    ] as const;
+    const rows = await this.prisma.client.setting.findMany({
+      where: { key: { in: metas.map((m) => m.key) }, isActive: true },
+      select: { key: true, value: true },
+    });
+    const map = new Map(rows.map((r) => [r.key, r.value]));
+    const pickDays = (meta: { key: string; default: string }) => {
+      const n = Number.parseInt(map.get(meta.key)?.trim() ?? '', 10);
+      return Number.isFinite(n) && n > 0 ? n : Number.parseInt(meta.default, 10);
+    };
+    return {
+      lockDays: pickDays(SettingKey.UTM_ATTRIBUTION_LOCK_DAYS),
+      repeatReopenDays: pickDays(SettingKey.UTM_ATTRIBUTION_REPEAT_REOPEN_DAYS),
+    };
   }
 
   async getReapplyAfterRejectedDays(): Promise<number> {

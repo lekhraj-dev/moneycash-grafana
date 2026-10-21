@@ -510,6 +510,71 @@ export function LeadReportsPanel() {
       ),
     },
     {
+      key: 'attributionChannel',
+      label: 'Channel',
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => emptyAwareValue(row.attributionChannel),
+      getSortValue: (row) => (row.attributionChannel ?? '').toLowerCase(),
+      filter: {
+        type: 'multi-select',
+        placeholder: 'Channels',
+        options: [
+          { value: 'MARKETING', label: 'Marketing' },
+          { value: 'ORGANIC', label: 'Organic' },
+          { value: 'REPEAT', label: 'Repeat' },
+        ],
+      },
+      cellClassName: 'text-brand-muted text-[0.82rem] whitespace-nowrap',
+      render: (row) =>
+        row.attributionChannel === 'REPEAT'
+          ? 'Repeat'
+          : row.attributionChannel === 'ORGANIC'
+            ? 'Organic'
+            : row.attributionChannel === 'MARKETING'
+              ? 'Marketing'
+              : '—',
+    },
+    {
+      key: 'ownerSource',
+      label: 'Owner source',
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.ownerSource ?? '',
+      getSortValue: (row) => (row.ownerSource ?? '').toLowerCase(),
+      filter: { type: 'text', placeholder: 'Search owner…' },
+      cellClassName: 'text-brand-muted text-[0.82rem] whitespace-nowrap',
+      render: (row) => row.ownerSource ?? '—',
+    },
+    {
+      key: 'latestSource',
+      label: 'Latest source',
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.latestSource ?? '',
+      getSortValue: (row) => (row.latestSource ?? '').toLowerCase(),
+      filter: { type: 'text', placeholder: 'Search latest…' },
+      cellClassName: 'text-brand-muted text-[0.82rem] whitespace-nowrap',
+      render: (row) => row.latestSource ?? '—',
+    },
+    {
+      key: 'previousOwnerSource',
+      label: 'Previous owner source',
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.previousOwnerSource ?? '',
+      getSortValue: (row) => (row.previousOwnerSource ?? '').toLowerCase(),
+      filter: { type: 'text', placeholder: 'Search previous…' },
+      cellClassName: 'text-brand-muted text-[0.82rem] whitespace-nowrap',
+      render: (row) => row.previousOwnerSource ?? '—',
+    },
+    {
+      key: 'ownerChangedAt',
+      label: 'Owner changed at',
+      headerClassName: 'min-w-[188px] whitespace-nowrap',
+      getFilterValue: (row) => row.ownerChangedAt ?? '',
+      getSortValue: (row) => isoDateTimestamp(row.ownerChangedAt),
+      filter: { type: 'datetime-range', placeholder: 'Date & time range' },
+      cellClassName: 'text-brand-muted text-[0.78rem] whitespace-nowrap',
+      render: (row) => (row.ownerChangedAt ? formatDateTime(row.ownerChangedAt) : '—'),
+    },
+    {
       key: 'utmSource',
       label: 'UTM source',
       headerClassName: 'whitespace-nowrap',

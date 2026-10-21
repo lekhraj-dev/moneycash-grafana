@@ -968,6 +968,16 @@ function KycDetailPanel({
   );
 }
 
+function ownerSourceLabel(
+  channel: LosApplicationDetails['lead']['attributionChannel'] | null | undefined,
+  attributionUtmSource: string | null | undefined,
+  sourceName: string | null | undefined,
+): string | null {
+  if (channel === 'REPEAT') return 'Repeat';
+  if (channel === 'ORGANIC') return 'Organic';
+  return attributionUtmSource ?? sourceName ?? null;
+}
+
 function leadSourceSummary(sourceName: string | null | undefined, sourceType: string | null | undefined): string {
   if (!sourceName) return 'Unattributed';
   return sourceType ? `${sourceName} · ${sourceType}` : sourceName;
@@ -982,21 +992,39 @@ function formatLeadSourceType(type: string | null | undefined) {
     .join(' ');
 }
 
+function channelLabel(channel: LosApplicationDetails['lead']['attributionChannel'] | null | undefined): string {
+  if (channel === 'REPEAT') return 'Repeat';
+  if (channel === 'ORGANIC') return 'Organic';
+  if (channel === 'MARKETING') return 'Marketing';
+  return '—';
+}
+
 function SourcesUtmPanel({ row }: { row: LosApplicationDetails }) {
   const utms = row.lead.utms ?? [];
+  const owner =
+    row.lead.ownerSource ??
+    ownerSourceLabel(row.lead.attributionChannel, row.lead.utm?.source, row.lead.sourceName);
 
   return (
     <div className="grid gap-4">
       <div className="overflow-hidden rounded-[10px] border border-[rgba(23,44,113,0.08)] bg-[rgba(248,250,255,0.65)]">
         <div className="border-b border-[rgba(23,44,113,0.07)] bg-[rgba(248,250,255,0.9)] px-3 py-2">
-          <span className="text-[0.82rem] font-extrabold text-brand-navy">Lead source</span>
+          <span className="text-[0.82rem] font-extrabold text-brand-navy">Attribution</span>
         </div>
         <div className="px-3 py-2.5">
           <DetailGrid
             rows={[
+              { label: 'Channel', value: channelLabel(row.lead.attributionChannel) },
+              { label: 'Owner source', value: owner ?? '—' },
+              { label: 'Latest source', value: row.lead.latestSource ?? '—' },
+              { label: 'Latest medium', value: row.lead.latestMedium ?? '—' },
+              { label: 'Latest campaign', value: row.lead.latestCampaign ?? '—' },
+              { label: 'Latest UTM at', value: formatDateTime(row.lead.latestUtmAt) },
+              { label: 'Previous owner', value: row.lead.previousOwnerSource ?? '—' },
+              { label: 'Owner changed', value: formatDateTime(row.lead.ownerChangedAt) },
               { label: 'Source name', value: row.lead.sourceName ?? 'Unattributed' },
               { label: 'Source type', value: formatLeadSourceType(row.lead.sourceType) },
-              { label: 'Attribution', value: leadSourceSummary(row.lead.sourceName, row.lead.sourceType) },
+              { label: 'Master source', value: leadSourceSummary(row.lead.sourceName, row.lead.sourceType) },
             ]}
           />
         </div>

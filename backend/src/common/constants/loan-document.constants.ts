@@ -14,20 +14,19 @@ export const RECOVERY_AGENT_NAME = 'MoneyCash';
 export const PAYABLE_TO = 'Aasra Fincorp Pvt. Ltd.';
 
 /** Grievance / nodal contacts shown on KFS (LSP = NBFC/MoneyCash, RE = Lender). */
-export const LSP_GRO_NAME = 'Mohammad Uvaid';
-export const LSP_GRO_PHONE = '+91-8826370278';
-export const LSP_GRO_EMAIL = 'uvaid@moneycash.in';
+export const LSP_GRO_NAME = 'Shyam Sundar Singh';
+export const LSP_GRO_PHONE = '+91-7835959448';
+export const LSP_GRO_EMAIL = 'Shyam.singh@credsolve.in';
 export const LSP_NODAL_NAME = 'Mohammad Uvaid';
 export const LSP_NODAL_PHONE = '+91-8826370278';
-export const LSP_NODAL_EMAIL = 'uvaid@moneycash.in';
+export const LSP_NODAL_EMAIL = 'uvaid@credsolve.in';
 export const LENDER_GRO_NAME = 'Subash Patel';
 export const LENDER_GRO_PHONE = '+91-7318066022';
-export const LENDER_GRO_EMAIL = 'grievance.nodal@aasrafincorp.com';
+export const LENDER_GRO_EMAIL = 'grievance@aasrafincorp.com';
 export const LENDER_NODAL_NAME = 'Subash Patel';
 export const LENDER_NODAL_PHONE = '+91-7318066022';
-export const LENDER_NODAL_EMAIL = 'grievance.nodal@aasrafincorp.com';
-export const LENDER_REGISTERED_OFFICE =
-  '16/3/8B A N Jha Marg George Town Prayagraj-211002 U.P';
+export const LENDER_NODAL_EMAIL = 'grievance@aasrafincorp.com';
+export const LENDER_REGISTERED_OFFICE = '16/3/8B A N Jha Marg George Town Prayagraj-211002 U.P';
 
 /** PKCS#7 / Adobe signature panel metadata for the NBFC (RE) digital signature. */
 export const LENDER_SIGNING_NAME = LENDER_NAME;

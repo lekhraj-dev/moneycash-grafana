@@ -1,10 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import type { Response } from 'express';
-import { LeadSourceType, Prisma, type PrismaClient } from '@prisma/client';
+import { LeadAttributionChannel, LeadSourceType, Prisma, type PrismaClient } from '@prisma/client';
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
 import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
+import { attributionOwnerSourceLabel } from '../../../common/lead/lead-attribution.util';
 import { generateLeadNumber } from '../../../common/loan/application-number.util';
 import { customerHasOpenLoan } from '../../../common/loan/customer-open-loan.util';
 import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
@@ -107,11 +108,13 @@ function toExcelNumber(value: string | number | null | undefined): number | null
 }
 
 function leadSourceLabel(lead: {
+  ownerSource: string | null;
   sourceName: string | null;
   sourceType: string | null;
   utmSource: string | null;
   utmMedium: string | null;
 }): string | null {
+  if (lead.ownerSource) return lead.ownerSource;
   if (lead.sourceName) {
     return lead.sourceType ? `${lead.sourceName} · ${lead.sourceType}` : lead.sourceName;
   }
@@ -143,12 +146,18 @@ function cityContainsFilter(text: string): Prisma.LeadWhereInput {
 const LEAD_SOURCE_TYPES = Object.values(LeadSourceType);
 
 function sourceFieldContains(text: string): Prisma.LeadWhereInput {
-  const types = LEAD_SOURCE_TYPES.filter((value) => value.toLowerCase().includes(text.toLowerCase()));
+  const lower = text.toLowerCase();
+  const types = LEAD_SOURCE_TYPES.filter((value) => value.toLowerCase().includes(lower));
   const or: Prisma.LeadWhereInput[] = [
     { source: { name: { contains: text } } },
-    { leadUtms: { some: { utmSource: { contains: text } } } },
-    { leadUtms: { some: { utmMedium: { contains: text } } } },
+    { attributionUtm: { utmSource: { contains: text } } },
+    { attributionUtm: { utmMedium: { contains: text } } },
+    { latestSource: { contains: text } },
+    { previousOwnerSource: { contains: text } },
   ];
+  if ('repeat'.includes(lower)) or.push({ attributionChannel: LeadAttributionChannel.REPEAT });
+  if ('organic'.includes(lower)) or.push({ attributionChannel: LeadAttributionChannel.ORGANIC });
+  if ('marketing'.includes(lower)) or.push({ attributionChannel: LeadAttributionChannel.MARKETING });
   if (types.length > 0) or.push({ source: { type: { in: types } } });
   return { OR: or };
 }
@@ -162,7 +171,8 @@ function sourceContainsFilter(text: string): Prisma.LeadWhereInput {
   if ('unattributed'.includes(text.toLowerCase())) {
     clauses.push({
       sourceId: null,
-      NOT: { leadUtms: { some: { utmSource: { not: null } } } },
+      attributionUtmId: null,
+      attributionChannel: LeadAttributionChannel.MARKETING,
     });
   }
   if (clauses.length === 0) return {};
@@ -215,9 +225,17 @@ const LEAD_DUMP_HEADERS = [
   'Rejection note',
   'Source',
   'Source type',
+  'Channel',
+  'Owner source',
   'UTM source',
   'UTM medium',
   'UTM campaign',
+  'Latest source',
+  'Latest medium',
+  'Latest campaign',
+  'Latest UTM at',
+  'Previous owner source',
+  'Owner changed at',
   'Created',
   'Last modified',
   'Lead UUID',
@@ -244,6 +262,7 @@ export class LosLeadService {
     leadStatus: { select: { name: true, displayName: true } },
     rejectionReason: { select: { name: true } },
     source: { select: { name: true, type: true } },
+    attributionUtm: { select: { utmSource: true, utmMedium: true, utmCampaign: true } },
     leadDetail: {
       select: {
         fullName: true,
@@ -255,7 +274,6 @@ export class LosLeadService {
         bureauReport: { select: { cibilScore: true } },
       },
     },
-    leadUtms: { select: { utmSource: true, utmMedium: true, utmCampaign: true }, orderBy: { createdAt: 'desc' as const }, take: 1 },
     applications: {
       orderBy: { createdAt: 'desc' as const },
       take: 1,
@@ -267,7 +285,7 @@ export class LosLeadService {
   } satisfies Prisma.LeadInclude;
 
   private toLeadListItem(lead: Prisma.LeadGetPayload<{ include: LosLeadService['leadListInclude'] }>) {
-    const latestUtm = lead.leadUtms[0];
+    const ownerUtm = lead.attributionUtm;
     const detail = lead.leadDetail;
     const cityName = detail?.city?.name ?? null;
     const stateCode = detail?.city?.state?.code ?? null;
@@ -275,6 +293,11 @@ export class LosLeadService {
     const cibilScore = detail?.bureauReport?.cibilScore ?? null;
     const customerType = lead.customerType.customerTypeKey;
     const customerTypeLabel = lead.customerType.displayName;
+    const ownerSource = attributionOwnerSourceLabel(
+      lead.attributionChannel,
+      ownerUtm?.utmSource,
+      lead.source?.name,
+    );
 
     return {
       id: Number(lead.id),
@@ -299,9 +322,17 @@ export class LosLeadService {
       statusLabel: displayName(lead.leadStatus.name, lead.leadStatus.displayName),
       sourceName: lead.source?.name ?? null,
       sourceType: lead.source?.type ?? null,
-      utmSource: latestUtm?.utmSource ?? null,
-      utmMedium: latestUtm?.utmMedium ?? null,
-      utmCampaign: latestUtm?.utmCampaign ?? null,
+      attributionChannel: lead.attributionChannel,
+      ownerSource,
+      utmSource: ownerUtm?.utmSource ?? null,
+      utmMedium: ownerUtm?.utmMedium ?? null,
+      utmCampaign: ownerUtm?.utmCampaign ?? null,
+      latestSource: lead.latestSource,
+      latestMedium: lead.latestMedium,
+      latestCampaign: lead.latestCampaign,
+      latestUtmAt: lead.latestUtmAt?.toISOString() ?? null,
+      previousOwnerSource: lead.previousOwnerSource,
+      ownerChangedAt: lead.ownerChangedAt?.toISOString() ?? null,
       createdAt: lead.createdAt.toISOString(),
       updatedAt: lead.updatedAt.toISOString(),
     };
@@ -438,9 +469,17 @@ export class LosLeadService {
           lead.leadStatusNote,
           leadSourceLabel(lead),
           lead.sourceType,
+          lead.attributionChannel,
+          lead.ownerSource,
           lead.utmSource,
           lead.utmMedium,
           lead.utmCampaign,
+          lead.latestSource,
+          lead.latestMedium,
+          lead.latestCampaign,
+          toExcelDate(lead.latestUtmAt),
+          lead.previousOwnerSource,
+          toExcelDate(lead.ownerChangedAt),
           toExcelDate(lead.createdAt),
           toExcelDate(lead.updatedAt),
           lead.uuid,
@@ -545,7 +584,9 @@ export class LosLeadService {
             },
           },
         },
-        leadUtms: { orderBy: { createdAt: 'desc' }, take: 1 },
+        attributionUtm: {
+          select: { utmSource: true, utmMedium: true, utmCampaign: true, utmTerm: true, utmContent: true },
+        },
         rejectionReason: { select: { name: true } },
         applications: {
           include: {
@@ -567,11 +608,16 @@ export class LosLeadService {
       throw new NotFoundException('Lead not found');
     }
 
-    const latestUtm = lead.leadUtms[0];
+    const ownerUtm = lead.attributionUtm;
     const detail = lead.leadDetail;
     const noteTrimmed = lead.leadStatusNote?.trim() ?? null;
     const bureauNoteTrimmed = detail?.bureauFetchedNote?.trim() ?? null;
     const currentBureau = detail?.bureauReport ?? null;
+    const ownerSource = attributionOwnerSourceLabel(
+      lead.attributionChannel,
+      ownerUtm?.utmSource,
+      lead.source?.name,
+    );
 
     return {
       uuid: lead.uuid,
@@ -591,13 +637,21 @@ export class LosLeadService {
       rejectionReason: toRejectionReasonDto(lead.rejectionReason),
       sourceName: lead.source?.name ?? null,
       sourceType: lead.source?.type ?? null,
-      utm: latestUtm
+      attributionChannel: lead.attributionChannel,
+      ownerSource,
+      latestSource: lead.latestSource,
+      latestMedium: lead.latestMedium,
+      latestCampaign: lead.latestCampaign,
+      latestUtmAt: lead.latestUtmAt?.toISOString() ?? null,
+      previousOwnerSource: lead.previousOwnerSource,
+      ownerChangedAt: lead.ownerChangedAt?.toISOString() ?? null,
+      utm: ownerUtm
         ? {
-            source: latestUtm.utmSource,
-            medium: latestUtm.utmMedium,
-            campaign: latestUtm.utmCampaign,
-            term: latestUtm.utmTerm,
-            content: latestUtm.utmContent,
+            source: ownerUtm.utmSource,
+            medium: ownerUtm.utmMedium,
+            campaign: ownerUtm.utmCampaign,
+            term: ownerUtm.utmTerm,
+            content: ownerUtm.utmContent,
           }
         : null,
       createdAt: lead.createdAt.toISOString(),
@@ -833,6 +887,9 @@ export class LosLeadService {
         rejectionReason: { select: { name: true } },
         leadDetail: true,
         leadUtms: { orderBy: { createdAt: 'desc' }, take: 1 },
+        attributionUtm: {
+          select: { utmSource: true, utmMedium: true, utmCampaign: true, utmTerm: true, utmContent: true },
+        },
       },
     });
     if (!source) {
@@ -889,6 +946,14 @@ export class LosLeadService {
         isInternalTesting: source.isInternalTesting,
         previousCustomerTypeId: source.customerTypeId,
         leadStatusNote: `Reapplied by LOS admin from rejected lead ${source.leadNumber}.`,
+        attributionUtmId: source.attributionUtmId,
+        attributionChannel: source.attributionChannel,
+        latestSource: source.latestSource,
+        latestMedium: source.latestMedium,
+        latestCampaign: source.latestCampaign,
+        latestUtmAt: source.latestUtmAt,
+        previousOwnerSource: source.previousOwnerSource,
+        ownerChangedAt: source.ownerChangedAt,
       });
 
       const copiedFields: string[] = [];
@@ -930,7 +995,16 @@ export class LosLeadService {
         if (detail.cibilConsentAt) copiedFields.push('bureau consent');
       }
 
-      const utm = source.leadUtms[0];
+      if (
+        source.attributionUtmId != null ||
+        source.attributionChannel !== LeadAttributionChannel.ORGANIC ||
+        source.latestSource ||
+        source.previousOwnerSource
+      ) {
+        copiedFields.push('attribution');
+      }
+
+      const utm = source.leadUtms[0] ?? source.attributionUtm;
       if (utm) {
         await tx.leadUtm.create({
           data: {
@@ -1050,6 +1124,14 @@ export class LosLeadService {
       isInternalTesting: boolean;
       leadStatusNote: string;
       previousCustomerTypeId?: number | null;
+      attributionUtmId?: bigint | null;
+      attributionChannel?: LeadAttributionChannel;
+      latestSource?: string | null;
+      latestMedium?: string | null;
+      latestCampaign?: string | null;
+      latestUtmAt?: Date | null;
+      previousOwnerSource?: string | null;
+      ownerChangedAt?: Date | null;
     },
   ) {
     // Reapply keeps the old lead's customer type; otherwise derive it from loan history.
@@ -1069,6 +1151,16 @@ export class LosLeadService {
             isInternalTesting: data.isInternalTesting,
             leadStatusNote: data.leadStatusNote,
             isActive: true,
+            ...(data.attributionChannel != null ? { attributionChannel: data.attributionChannel } : {}),
+            ...(data.attributionUtmId !== undefined ? { attributionUtmId: data.attributionUtmId } : {}),
+            ...(data.latestSource !== undefined ? { latestSource: data.latestSource } : {}),
+            ...(data.latestMedium !== undefined ? { latestMedium: data.latestMedium } : {}),
+            ...(data.latestCampaign !== undefined ? { latestCampaign: data.latestCampaign } : {}),
+            ...(data.latestUtmAt !== undefined ? { latestUtmAt: data.latestUtmAt } : {}),
+            ...(data.previousOwnerSource !== undefined
+              ? { previousOwnerSource: data.previousOwnerSource }
+              : {}),
+            ...(data.ownerChangedAt !== undefined ? { ownerChangedAt: data.ownerChangedAt } : {}),
           },
         });
       } catch (err) {

@@ -12,6 +12,15 @@ model Lead {
   customerTypeId                    Int       @default(1) @map("customer_type_id") @db.SmallInt
   isActive                          Boolean   @default(true) @map("is_active")
   isInternalTesting                Boolean   @default(false) @map("is_internal_testing")
+  /// Credited UTM for this lead (snapshot from customer owner). Frozen once the lead has a loan.
+  attributionUtmId                  BigInt?                 @map("attribution_utm_id") @db.UnsignedBigInt
+  attributionChannel                LeadAttributionChannel  @default(ORGANIC) @map("attribution_channel")
+  latestSource                      String?                 @map("latest_source") @db.VarChar(255)
+  latestMedium                      String?                 @map("latest_medium") @db.VarChar(255)
+  latestCampaign                    String?                 @map("latest_campaign") @db.VarChar(255)
+  latestUtmAt                       DateTime?               @map("latest_utm_at")
+  previousOwnerSource               String?                 @map("previous_owner_source") @db.VarChar(255)
+  ownerChangedAt                    DateTime?               @map("owner_changed_at")
   expiredAt                         DateTime? @map("expired_at")
   createdAt                         DateTime  @default(now()) @map("created_at")
   updatedAt                         DateTime  @updatedAt @map("updated_at")
@@ -21,16 +30,22 @@ model Lead {
   rejectionReason RejectionReason? @relation(fields: [rejectionReasonId], references: [id])
   source          LeadSource?      @relation(fields: [sourceId], references: [id])
   customerType    CustomerType     @relation(fields: [customerTypeId], references: [id])
+  attributionUtm  LeadUtm?         @relation("LeadAttributionUtm", fields: [attributionUtmId], references: [id], onDelete: SetNull)
   leadDetail      LeadDetail?
   leadUtms        LeadUtm[]
   applications    Application[]
   vendorApiLogs   VendorApiLog[]
+  attributionOwnerOf Customer[]    @relation("CustomerAttributionLead")
 
   @@index([customerId, createdAt])
   @@index([leadStatusId])
   @@index([rejectionReasonId])
   @@index([sourceId])
   @@index([customerTypeId])
+  @@index([attributionUtmId])
+  @@index([attributionChannel, createdAt])
+  @@index([latestSource])
+  @@index([previousOwnerSource])
   @@index([expiredAt])
   @@index([createdAt])
   @@index([isInternalTesting])
@@ -128,7 +143,9 @@ model LeadUtm {
   utmContent  String?  @map("utm_content") @db.VarChar(100)
   createdAt   DateTime @default(now()) @map("created_at")
 
-  lead Lead @relation(fields: [leadId], references: [id])
+  lead              Lead       @relation(fields: [leadId], references: [id])
+  attributedLeads   Lead[]     @relation("LeadAttributionUtm")
+  attributedOwners  Customer[] @relation("CustomerAttributionUtm")
 
   @@index([leadId, createdAt])
   @@map("lead_utm")
