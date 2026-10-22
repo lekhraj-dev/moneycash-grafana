@@ -164,8 +164,6 @@ describe('syncExpectedRepaymentDateUntilDisbursed', () => {
         keyFactPdfRelativePath: null,
         loanAgreementPdfRelativePath: null,
         keyFactEsigned: false,
-        loanDocumentsReviewedAt: null,
-        loanDocumentsReviewedIp: null,
       },
     });
   });

@@ -69,6 +69,17 @@ export class SmsService {
     });
   }
 
+  /**
+   * Promotional SMS with the link to apply or resume an existing application.
+   * Throws when the template or gateway rejects the send.
+   */
+  async sendResumeApplicationSms(mobile: string, leadId?: bigint | null): Promise<SmsSendResult> {
+    return this.sendProductSms(mobile, SMS_PRODUCT.PROMOTIONAL, leadId, undefined, {
+      templateId: SMS_TEMPLATE_ID.RESUME_APPLICATION,
+      throwOnFailure: true,
+    });
+  }
+
   private async sendProductSms(
     mobile: string,
     product: SmsProduct,

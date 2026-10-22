@@ -452,13 +452,21 @@ export class LosLeadReportService {
     const sortBy = query.sortBy?.trim() || 'created';
     const where = await this.listWhere(query);
 
-    const [filteredTotal, summary, liveRepayDate] = await Promise.all([
-      this.prisma.read.lead.count({ where }),
-      this.leadReportSummary(),
-      resolveRepaymentDueDateUtc(this.prisma.client),
-    ]);
+    const startedAt = Date.now();
+    const countStartedAt = Date.now();
+    const [filteredTotal, summary, liveRepayDate, summaryMs] = await (async () => {
+      const summaryStartedAt = Date.now();
+      const [total, cards, repayDate] = await Promise.all([
+        this.prisma.read.lead.count({ where }),
+        this.leadReportSummary(),
+        resolveRepaymentDueDateUtc(this.prisma.client),
+      ]);
+      return [total, cards, repayDate, Date.now() - summaryStartedAt] as const;
+    })();
+    const countMs = Date.now() - countStartedAt;
     const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
     const page = Math.min(requestedPage, totalPages);
+    const findStartedAt = Date.now();
     const leads = await this.prisma.read.lead.findMany({
       where,
       orderBy: this.leadOrderBy(sortBy, sortDir),
@@ -466,9 +474,16 @@ export class LosLeadReportService {
       take: pageSize,
       include: leadReportInclude,
     });
+    const findMs = Date.now() - findStartedAt;
+    const mapStartedAt = Date.now();
     const filled = backfilledHighestDpdByUuid();
+    const items = leads.map((lead) => mapLeadReport(lead, liveRepayDate, filled));
+    const mapMs = Date.now() - mapStartedAt;
+    // #region agent log
+    fetch('http://127.0.0.1:7874/ingest/5773de29-5e55-4542-84d3-46fc93d4f34b',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0c68ca'},body:JSON.stringify({sessionId:'0c68ca',hypothesisId:'A',location:'los-lead-report.service.ts:listLeadReports',message:'Lead report list timings',data:{page,pageSize,sortBy,filteredTotal,rowCount:leads.length,countAndSummaryMs:countMs,summaryWallMs:summaryMs,findManyMs:findMs,mapMs,totalMs:Date.now()-startedAt,vendorPayloadRows:leads.filter((lead)=>lead.vendorApiLogs.length>0).length},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
     return {
-      items: leads.map((lead) => mapLeadReport(lead, liveRepayDate, filled)),
+      items,
       page,
       pageSize,
       total: filteredTotal,
@@ -479,6 +494,7 @@ export class LosLeadReportService {
 
   /** Unfiltered book totals for the summary cards. Not affected by the table filters. */
   private async leadReportSummary() {
+    const summaryStartedAt = Date.now();
     const base: Prisma.LeadWhereInput = { isInternalTesting: false };
     const today = istCalendarDateUtc();
     const [total, withApplication, disbursed, overdue, paid] = await Promise.all([
@@ -515,7 +531,10 @@ export class LosLeadReportService {
         },
       }),
     ]);
-    return { total, withApplication, disbursed, overdue, paid };
+    // #region agent log
+    fetch('http://127.0.0.1:7874/ingest/5773de29-5e55-4542-84d3-46fc93d4f34b',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0c68ca'},body:JSON.stringify({sessionId:'0c68ca',hypothesisId:'B',location:'los-lead-report.service.ts:leadReportSummary',message:'Lead report summary counts finished',data:{total,withApplication,disbursed,overdue,paid,summaryMs:Date.now()-summaryStartedAt},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
+    return { total, withApplication, disbursed, paid };
   }
 
   private async listWhere(query: ListLeadReportsQueryDto): Promise<Prisma.LeadWhereInput> {
@@ -1070,9 +1089,16 @@ export class LosLeadReportService {
     query: ExportLeadReportsQueryDto,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
+    const exportStartedAt = Date.now();
+    let batches = 0;
+    let scanned = 0;
+    let yielded = 0;
+    let findMs = 0;
+    let dpdMs = 0;
     const liveRepayDate = await resolveRepaymentDueDateUtc(this.prisma.client);
 
     for (;;) {
+      const findStartedAt = Date.now();
       const batch = await this.prisma.read.lead.findMany({
         take: EXPORT_BATCH_SIZE,
         ...(cursorId != null ? { skip: 1, cursor: { id: cursorId } } : {}),
@@ -1080,18 +1106,27 @@ export class LosLeadReportService {
         orderBy: { id: 'desc' },
         include: leadReportInclude,
       });
-      if (batch.length === 0) return;
+      findMs += Date.now() - findStartedAt;
+      if (batch.length === 0) break;
 
+      const dpdStartedAt = Date.now();
       await this.fillMissingHighestDpd(batch);
+      dpdMs += Date.now() - dpdStartedAt;
+      batches += 1;
+      scanned += batch.length;
 
       for (const record of batch) {
         const row = mapLeadReport(record, liveRepayDate);
         if (!this.matchesExportFilters(row, query)) continue;
+        yielded += 1;
         yield this.leadReportRowCells(row);
       }
 
       cursorId = batch[batch.length - 1]!.id;
-      if (batch.length < EXPORT_BATCH_SIZE) return;
+      if (batch.length < EXPORT_BATCH_SIZE) break;
     }
+    // #region agent log
+    fetch('http://127.0.0.1:7874/ingest/5773de29-5e55-4542-84d3-46fc93d4f34b',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0c68ca'},body:JSON.stringify({sessionId:'0c68ca',hypothesisId:'C',location:'los-lead-report.service.ts:streamLeadReportsForExport',message:'Lead report export timings',data:{batches,scanned,yielded,findMs,dpdMs,totalMs:Date.now()-exportStartedAt,sqlFilterCount:Object.keys(where).length},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
   }
 }

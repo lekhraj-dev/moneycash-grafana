@@ -316,9 +316,6 @@ export class GetCustomerSessionUseCase {
       });
       expectedRepaymentDate = synced.expectedRepaymentDate;
       expectedRepaymentDays = synced.expectedRepaymentDays;
-      if (synced.changed && !docsAccepted) {
-        loanDocumentsReviewedAt = null;
-      }
     }
 
     const profileFieldsComplete = Boolean(

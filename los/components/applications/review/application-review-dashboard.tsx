@@ -15,6 +15,7 @@ import {
 } from '@/components/applications/review/application-review-panels';
 import { ApplicationReviewHero } from '@/components/applications/review/application-review-hero';
 import { ApplicationReviewToolbar } from '@/components/applications/review/application-review-ui';
+import { SendCustomerMessageButton } from '@/components/applications/send-customer-message-button';
 import { RestartRejectedJourneyButton } from '@/components/shared/restart-rejected-journey-button';
 import { canRejectApplicationStatus, RejectRecordModal } from '@/components/shared/reject-record-modal';
 import { canDecideLosApplication } from '@/lib/access';
@@ -349,6 +350,11 @@ export function ApplicationReviewDashboard({
         </nav>
 
         <div className="ar-toolbar flex flex-wrap items-center justify-end gap-2">
+          <SendCustomerMessageButton
+            token={authToken}
+            applicationUuid={applicationUuid}
+            mobileNumber={row.mobileNumber}
+          />
           <RestartRejectedJourneyButton
             token={authToken}
             applicationUuid={applicationUuid}

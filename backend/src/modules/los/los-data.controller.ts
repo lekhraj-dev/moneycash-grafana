@@ -924,6 +924,15 @@ export class LosDataController {
     return this.losApplication.markInternalTesting(applicationUuid);
   }
 
+  @Post('applications/:applicationUuid/send-customer-message')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Send the promotional resume-application SMS to this application’s customer',
+  })
+  sendApplicationCustomerMessage(@Param('applicationUuid') applicationUuid: string) {
+    return this.losApplication.sendCustomerMessage(applicationUuid);
+  }
+
   @Post('applications/:applicationUuid/bank/approve-name-match')
   @UseGuards(LosDenyAgentGuard)
   @ApiOperation({
