@@ -5,6 +5,7 @@ import { AcceptInvitationDto } from './dto/accept-invitation.dto';
 import { LosLoginDto } from './dto/login.dto';
 import { LosAuthService } from './los-auth.service';
 import { LosAuthGuard } from './los-auth.guard';
+import type { LosSessionPayload } from './los-session.service';
 import { UpdatePasswordDto } from './dto/update-password.dto';
 
 @ApiTags('LOS Auth')
@@ -36,6 +37,13 @@ export class LosAuthController {
   @ApiResponse({ status: 410, description: 'Invitation link has expired' })
   acceptInvitation(@Param('token') token: string, @Body() dto: AcceptInvitationDto) {
     return this.losAuthService.acceptInvitation(token, dto);
+  }
+
+  @Get('me')
+  @UseGuards(LosAuthGuard)
+  @ApiOperation({ summary: 'Signed-in LOS user and the current permissions of their role' })
+  me(@Req() req: Request & { losUser?: LosSessionPayload }) {
+    return this.losAuthService.me(req.losUser!);
   }
 
   @Patch('password')

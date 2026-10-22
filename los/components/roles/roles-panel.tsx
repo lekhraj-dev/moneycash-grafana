@@ -9,6 +9,8 @@ import {
 } from '@/components/ui/data-table';
 import { createRole, getRoles, toggleRoleStatus, updateRole, type LosRole } from '@/lib/api';
 import { LOS_STORAGE_KEY } from '@/lib/auth';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
+import { RolePermissionsModal } from './role-permissions-modal';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 function getToken(): string | null {
@@ -125,6 +127,7 @@ function RoleModal({
               required
               minLength={2}
               maxLength={50}
+              disabled={initial?.isSystem === true}
             />
           </div>
 
@@ -177,6 +180,8 @@ export function RolesPanel() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [modal, setModal] = useState<{ role?: LosRole } | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
+  const [permissionsFor, setPermissionsFor] = useState<LosRole | null>(null);
+  const canManagePermissions = useLosPermission(LOS_PERMISSIONS.ROLES_MANAGE_PERMISSIONS);
 
   const loadRoles = useCallback(async () => {
     setLoading(true);
@@ -207,11 +212,14 @@ export function RolesPanel() {
   }
 
   function handleSaved(saved: LosRole) {
+    const isNew = !roles.some((r) => r.id === saved.id);
     setRoles((prev) => {
       const idx = prev.findIndex((r) => r.id === saved.id);
       return idx >= 0 ? prev.map((r) => (r.id === saved.id ? saved : r)) : [...prev, saved];
     });
     setModal(null);
+    // New roles start with no permissions — go straight to granting them.
+    if (isNew && canManagePermissions) setPermissionsFor(saved);
   }
 
   const totalActive = roles.filter((r) => r.isActive).length;
@@ -265,6 +273,21 @@ export function RolesPanel() {
       filter: false,
       render: (role) => (
         <div className="flex items-center gap-1.5">
+          {canManagePermissions ? (
+            <button
+              type="button"
+              onClick={() => setPermissionsFor(role)}
+              title={role.isSystem ? 'View permissions (system role has all)' : 'Manage permissions'}
+              className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] border border-[rgba(23,44,113,0.12)] bg-[rgba(255,255,255,0.9)] text-brand-navy cursor-pointer hover:border-[rgba(20,150,243,0.24)] transition-colors"
+            >
+              <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <polyline points="9 12 11 14 15 10" />
+              </svg>
+              <span className="sr-only">Permissions</span>
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={() => setModal({ role })}
@@ -281,8 +304,8 @@ export function RolesPanel() {
           <button
             type="button"
             onClick={() => void handleToggle(role)}
-            disabled={togglingId === role.id}
-            title={role.isActive ? 'Deactivate role' : 'Activate role'}
+            disabled={togglingId === role.id || role.isSystem === true}
+            title={role.isSystem ? 'The system ADMIN role cannot be deactivated' : role.isActive ? 'Deactivate role' : 'Activate role'}
             className={`inline-flex items-center justify-center w-7 h-7 rounded-[6px] border cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-wait ${
               role.isActive
                 ? 'border-[rgba(239,68,68,0.2)] bg-[rgba(255,241,241,0.9)] text-[#991b1b] hover:border-[rgba(239,68,68,0.36)]'
@@ -303,7 +326,7 @@ export function RolesPanel() {
         </div>
       ),
     },
-  ], [togglingId]);
+  ], [togglingId, canManagePermissions]);
 
   return (
     <>
@@ -363,6 +386,14 @@ export function RolesPanel() {
           initial={modal.role}
           onClose={() => setModal(null)}
           onSave={handleSaved}
+        />
+      ) : null}
+
+      {permissionsFor !== null ? (
+        <RolePermissionsModal
+          role={permissionsFor}
+          roles={roles}
+          onClose={() => setPermissionsFor(null)}
         />
       ) : null}
     </>

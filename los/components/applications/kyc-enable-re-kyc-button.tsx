@@ -1,8 +1,7 @@
 'use client';
 
 import { enableReKyc, type LosApplicationDetails } from '@/lib/api';
-import { canRetryLosApplicationSteps } from '@/lib/access';
-import { getLosStoredUser } from '@/lib/auth';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { canEnableReKycFromRow, isLivenessFinishedForReKyc } from '@/lib/kyc-grant-retry-eligibility';
 import { useState } from 'react';
 
@@ -33,10 +32,7 @@ export function KycEnableReKycButton({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [allowed] = useState(() => {
-    const user = getLosStoredUser();
-    return canRetryLosApplicationSteps(user?.roleName ?? user?.role, user?.hierarchyLevel);
-  });
+  const allowed = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_RETRY_STEPS);
 
   const eligible =
     allowed &&

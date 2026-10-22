@@ -1,21 +1,12 @@
 'use client';
 
-import { canSendLoanNoc } from '@/lib/access';
-import { getLosStoredUser } from '@/lib/auth';
-import { useEffect, useState } from 'react';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 
 const BUTTON_CLASS =
   'h-[28px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(16,185,129,0.4)] bg-[rgba(16,185,129,0.12)] px-2 text-[0.72rem] font-bold text-[#047857] transition-colors hover:bg-[rgba(16,185,129,0.2)] disabled:cursor-not-allowed disabled:opacity-50';
 
 export function useCanSendLoanNoc() {
-  const [allowed, setAllowed] = useState(false);
-
-  useEffect(() => {
-    const user = getLosStoredUser();
-    setAllowed(canSendLoanNoc(user?.roleName ?? user?.role, user?.hierarchyLevel));
-  }, []);
-
-  return allowed;
+  return useLosPermission(LOS_PERMISSIONS.LOANS_SEND_NOC);
 }
 
 /** Fully repaid and still waiting for a manual NOC. */

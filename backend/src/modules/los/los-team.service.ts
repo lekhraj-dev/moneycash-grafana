@@ -132,16 +132,21 @@ export class LosTeamService {
     }
   }
 
+  private toRoleResponse(row: { id: number; name: string; hierarchyLevel: number; isActive: boolean; isSystem: boolean }) {
+    return {
+      id: row.id,
+      name: row.name,
+      hierarchyLevel: row.hierarchyLevel,
+      isActive: Boolean(row.isActive),
+      isSystem: row.isSystem,
+    };
+  }
+
   async listRoles() {
     const rows = await this.prisma.read.userRole.findMany({
       orderBy: [{ hierarchyLevel: 'asc' }, { id: 'asc' }],
     });
-    return rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      hierarchyLevel: r.hierarchyLevel,
-      isActive: Boolean(r.isActive),
-    }));
+    return rows.map((r) => this.toRoleResponse(r));
   }
 
   async createRole(dto: CreateLosRoleDto) {
@@ -153,7 +158,7 @@ export class LosTeamService {
           isActive: true,
         },
       });
-      return { id: row.id, name: row.name, hierarchyLevel: row.hierarchyLevel, isActive: Boolean(row.isActive) };
+      return this.toRoleResponse(row);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new ConflictException('A role with this name already exists.');
@@ -172,12 +177,15 @@ export class LosTeamService {
     if (!existing) {
       throw new NotFoundException('Role not found');
     }
+    if (existing.isSystem && hasName && dto.name!.trim() !== existing.name) {
+      throw new BadRequestException('The system ADMIN role cannot be renamed.');
+    }
     const data: { name?: string; hierarchyLevel?: number } = {};
     if (hasName) data.name = dto.name!.trim();
     if (hasLevel) data.hierarchyLevel = dto.hierarchyLevel;
     try {
       const row = await this.prisma.client.userRole.update({ where: { id }, data });
-      return { id: row.id, name: row.name, hierarchyLevel: row.hierarchyLevel, isActive: Boolean(row.isActive) };
+      return this.toRoleResponse(row);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new ConflictException('A role with this name already exists.');
@@ -191,11 +199,14 @@ export class LosTeamService {
     if (!existing) {
       throw new NotFoundException('Role not found');
     }
+    if (existing.isSystem) {
+      throw new BadRequestException('The system ADMIN role cannot be deactivated.');
+    }
     const row = await this.prisma.client.userRole.update({
       where: { id },
       data: { isActive: !existing.isActive },
     });
-    return { id: row.id, name: row.name, hierarchyLevel: row.hierarchyLevel, isActive: Boolean(row.isActive) };
+    return this.toRoleResponse(row);
   }
 
   async listUsers() {

@@ -7,8 +7,7 @@ import {
   type LosApplicationDetails,
   type PennyDropRecheckVendor,
 } from '@/lib/api';
-import { canRetryLosApplicationSteps } from '@/lib/access';
-import { getLosStoredUser } from '@/lib/auth';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import {
   canGrantPennyDropAttemptFromRow,
   canRecheckPennyDropFromRow,
@@ -32,13 +31,11 @@ type Feedback = { tone: 'ok' | 'bad'; text: string };
 
 /** Which penny-drop actions the signed-in LOS user can take on this application. */
 export function usePennyDropActionEligibility(row: PennyDropActionsRow) {
-  const [allowed] = useState(() => {
-    const user = getLosStoredUser();
-    return canRetryLosApplicationSteps(user?.roleName ?? user?.role, user?.hierarchyLevel);
-  });
+  const canGrantRetry = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_RETRY_STEPS);
+  const canRecheckBank = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_RECHECK_BANK);
   return {
-    canGrant: allowed && (row.canGrantPennyDropAttempt || canGrantPennyDropAttemptFromRow(row)),
-    canRecheck: allowed && (row.canRecheckPennyDrop || canRecheckPennyDropFromRow(row)),
+    canGrant: canGrantRetry && (row.canGrantPennyDropAttempt || canGrantPennyDropAttemptFromRow(row)),
+    canRecheck: canRecheckBank && (row.canRecheckPennyDrop || canRecheckPennyDropFromRow(row)),
   };
 }
 

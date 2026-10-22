@@ -18,6 +18,7 @@ import {
   type LosBureauReportListItem,
   type LosBureauReportListResult,
 } from '@/lib/api';
+import { LOS_PERMISSIONS } from '@/lib/permissions';
 import { getLosToken } from '@/lib/auth';
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
 import { formatPersonName } from '@/lib/format-person-name';
@@ -401,6 +402,7 @@ export function BureauReportsPanel() {
               filtersActive={filtersActive}
               loading={loading || filters !== debouncedFilters}
               resultCount={total}
+              permission={LOS_PERMISSIONS.REPORTS_EXPORT}
               onDownload={(token) => downloadBureauReportsExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}

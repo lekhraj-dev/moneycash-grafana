@@ -13,6 +13,7 @@ import {
 import { CIBIL_SCORE_RANGE_FILTER } from '@/lib/constants/cibil-score-filter';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { getNewLeads, downloadLeadsExport, getMasters, markLeadInternalTesting, type LosLead } from '@/lib/api';
+import { LOS_PERMISSIONS } from '@/lib/permissions';
 import { formatCibilScoreLabel, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
 import { getLosToken as getToken } from '@/lib/auth';
 import { formatPersonName } from '@/lib/format-person-name';
@@ -506,6 +507,7 @@ export function LeadsPanel() {
               filtersActive={filtersActive}
               loading={loading || filters !== debouncedFilters}
               resultCount={total}
+              permission={LOS_PERMISSIONS.LEADS_EXPORT}
               onDownload={(token) => downloadLeadsExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}

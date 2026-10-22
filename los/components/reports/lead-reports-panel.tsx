@@ -14,6 +14,7 @@ import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { losStatusPillStyles } from '@/components/shared/los-status-pill';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
 import { downloadLeadReportsExport, getLeadReports, getMasters, type LosLeadReportListItem, type LosLeadReportListResult } from '@/lib/api';
+import { LOS_PERMISSIONS } from '@/lib/permissions';
 import { formatCibilScoreLabel, formatReviewDateOnly, formatReviewInr, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
 import { getLosToken } from '@/lib/auth';
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
@@ -626,6 +627,7 @@ export function LeadReportsPanel() {
               filtersActive={filtersActive}
               loading={loading}
               resultCount={total}
+              permission={LOS_PERMISSIONS.REPORTS_EXPORT}
               onDownload={(token) => downloadLeadReportsExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}

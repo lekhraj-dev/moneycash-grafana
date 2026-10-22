@@ -19,13 +19,10 @@ import { DEVELOPER_TOOL_LINKS } from '@/components/developer/developer-tools-nav
 import { useNavigationProgress } from '@/components/ui/navigation-progress-provider';
 import { LogoutButton } from '@/components/ui/logout-button';
 import { updateLosPassword } from '@/lib/api';
-import {
-  canAccessLosConfigModules,
-  isLosConfigPath,
-  LOS_AGENT_HIDDEN_NAV_SECTIONS,
-} from '@/lib/access';
+import { canOpenLosPath } from '@/lib/access';
 import { LOS_STORAGE_KEY, LOS_THEME_KEY } from '@/lib/auth';
 import { cx } from '@/lib/cx';
+import { refreshLosPermissions, useLosPermissionList } from '@/lib/permissions';
 
 type SessionUser = {
   user?: {
@@ -34,6 +31,7 @@ type SessionUser = {
     role?: string;
     roleName?: string;
     hierarchyLevel?: number | null;
+    permissions?: string[] | null;
   };
 };
 
@@ -686,23 +684,47 @@ export function CrmShell({
 
   const isIcons  = !isMobileLayout && sidebarMode === 'icons';
   const isHidden = !isMobileLayout && sidebarMode === 'hidden';
-  const roleName = session?.user?.roleName ?? session?.user?.role;
-  const canSeeConfigModules =
-    sessionLoaded && canAccessLosConfigModules(roleName, session?.user?.hierarchyLevel);
+  const permissions = useLosPermissionList();
   const visibleNavGroups = useMemo(
     () =>
-      canSeeConfigModules
-        ? navGroups
-        : navGroups.filter((group) => !LOS_AGENT_HIDDEN_NAV_SECTIONS.has(group.section)),
-    [canSeeConfigModules],
+      navGroups
+        .map((group) => ({
+          ...group,
+          items: group.items
+            .filter((item) => canOpenLosPath(item.href, permissions))
+            .map((item) =>
+              item.children
+                ? { ...item, children: item.children.filter((child) => canOpenLosPath(child.href, permissions)) }
+                : item,
+            ),
+        }))
+        .filter((group) => group.items.length > 0),
+    [permissions],
   );
   const activeGroup = visibleNavGroups.find((g) => g.items.some((i) => isNavActive(pathname, i)));
-  const blockConfigContent = isLosConfigPath(pathname) && !canSeeConfigModules;
+  const blockPageContent = !canOpenLosPath(pathname, permissions);
+  const firstAllowedHref = visibleNavGroups[0]?.items[0]?.href ?? null;
+  const noModuleAccess = sessionLoaded && permissions !== null && firstAllowedHref === null;
+
+  // Pick up permission changes made by the Admin: on mount, and whenever the tab regains focus.
+  useEffect(() => {
+    void refreshLosPermissions({ force: true });
+    const onFocus = () => void refreshLosPermissions();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void refreshLosPermissions();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   useEffect(() => {
-    if (!sessionLoaded || canSeeConfigModules || !isLosConfigPath(pathname)) return;
-    router.replace('/dashboard');
-  }, [sessionLoaded, canSeeConfigModules, pathname, router]);
+    if (!sessionLoaded || permissions === null || !blockPageContent) return;
+    if (firstAllowedHref && firstAllowedHref !== pathname) router.replace(firstAllowedHref);
+  }, [sessionLoaded, permissions, blockPageContent, firstAllowedHref, pathname, router]);
 
   const sidebarWrapClass = cx(
     'transition-all duration-[200ms]',
@@ -1062,7 +1084,7 @@ export function CrmShell({
           </div>
 
           {/* Page head */}
-          {showPageHead && !blockConfigContent && (
+          {showPageHead && !blockPageContent && (
             <div
               className="flex items-center gap-4 px-4 py-3 rounded-[12px] border border-[rgba(23,44,113,0.09)] shadow-[0_2px_8px_rgba(23,44,113,0.05)]"
               style={{ background: 'linear-gradient(180deg, rgba(255,255,255,0.98), rgba(239,247,255,0.96))' }}
@@ -1077,7 +1099,13 @@ export function CrmShell({
           )}
         </header>
 
-        <main className={cx('min-w-0 w-full pt-3', fillViewport && 'flex min-h-0 flex-1 flex-col overflow-hidden')}>{blockConfigContent ? null : children}</main>
+        <main className={cx('min-w-0 w-full pt-3', fillViewport && 'flex min-h-0 flex-1 flex-col overflow-hidden')}>
+          {noModuleAccess ? (
+            <div className="rounded-[12px] border border-[rgba(23,44,113,0.09)] bg-white px-4 py-6 text-center text-brand-muted">
+              Your role does not have access to any LOS module yet. Please contact your administrator.
+            </div>
+          ) : blockPageContent ? null : children}
+        </main>
       </div>
 
       {showPasswordModal && (

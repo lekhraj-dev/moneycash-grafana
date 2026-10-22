@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DashboardDailyCharts } from '@/components/dashboard/dashboard-daily-charts';
 import { getDashboardCrm, type LosCrmDashboardPayload } from '@/lib/api';
-import { canAccessLosConfigModules } from '@/lib/access';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { LOS_STORAGE_KEY } from '@/lib/auth';
 import styles from '@/app/dashboard/dashboard.module.css';
 
@@ -84,10 +84,7 @@ export function CrmDashboardClient() {
 
   const leadTotal = useMemo(() => (data ? tableTotal(data.leadsByStatus) : 0), [data]);
   const appStatusTotal = useMemo(() => (data ? tableTotal(data.applicationsByStatus) : 0), [data]);
-  const canSeeTeamShortcut = useMemo(() => {
-    const user = readSession()?.user;
-    return canAccessLosConfigModules(user?.roleName ?? user?.role, user?.hierarchyLevel);
-  }, []);
+  const canSeeTeamShortcut = useLosPermission(LOS_PERMISSIONS.USERS_MANAGE);
 
   if (loading && !data) {
     return (

@@ -71,6 +71,7 @@ import { KycPipelineSteps } from '@/components/applications/kyc-pipeline-steps';
 import { LosStatusPill } from '@/components/shared/los-status-pill';
 import { formatPersonName } from '@/lib/format-person-name';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 
 function useCibilReport(
   row: LosApplicationDetails,
@@ -194,6 +195,7 @@ export function ReviewLoanPanel({
   onDataChange?: () => void;
 }) {
   const [generatingDocs, setGeneratingDocs] = useState(false);
+  const canGenerateDocs = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_GENERATE_LOAN_DOCUMENTS);
   const [docsActionResult, setDocsActionResult] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [openingDisbursement, setOpeningDisbursement] = useState(false);
@@ -380,7 +382,7 @@ export function ReviewLoanPanel({
           <button
             type="button"
             className="btn-sm"
-            disabled={generatingDocs || !authToken}
+            disabled={generatingDocs || !authToken || !canGenerateDocs}
             onClick={async () => {
               if (!authToken) return;
               setGeneratingDocs(true);

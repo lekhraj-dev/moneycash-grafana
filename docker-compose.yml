@@ -42,6 +42,12 @@ services:
       # docker-compose ${VAR:-} interpolation uses the host shell and would override .env with empty strings.
     ports:
       - "4001:4001"
+    # `backend` is ambiguous on the shared network (credsolve, mymoneybazaar, credostackapi also use
+    # it, and Docker DNS round-robins between them), so los/customer must use this unique alias.
+    networks:
+      shared-net:
+        aliases:
+          - moneycash-backend
     working_dir: /workspace/backend
     volumes:
       - ./backend:/workspace/backend:cached
@@ -58,10 +64,10 @@ services:
     <<: *node-defaults
     env_file: ./los/.env
     # Same pattern as customer: browser uses same-origin `/api/los`; Next rewrites to Nest.
-    # Inside the container, localhost is not the API — rewrite target must be `backend`.
+    # Inside the container, localhost is not the API — rewrite target must be the moneyCash backend.
     environment:
       NEXT_PUBLIC_API_URL: /api/los
-      API_SERVER_URL: http://backend:4001/api/los
+      API_SERVER_URL: http://moneycash-backend:4001/api/los
     depends_on:
       - backend
     ports:
@@ -79,9 +85,9 @@ services:
   customer:
     <<: *node-defaults
     env_file: ./customer/.env
-    # Inside the container, localhost is not the API — Next rewrites must target the `backend` service.
+    # Inside the container, localhost is not the API — Next rewrites must target the moneyCash backend.
     environment:
-      API_SERVER_URL: http://backend:4001/api
+      API_SERVER_URL: http://moneycash-backend:4001/api
     depends_on:
       - backend
     ports:

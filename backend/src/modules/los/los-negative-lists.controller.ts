@@ -2,7 +2,8 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Req, UseGuard
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { LosAuthGuard } from './auth/los-auth.guard';
-import { LosDenyAgentGuard } from './auth/los-deny-agent.guard';
+import { LosPermissionGuard, RequireLosPermission } from './auth/los-permission.guard';
+import { LOS_PERMISSIONS } from './auth/los-permissions.catalog';
 import type { LosSessionPayload } from './auth/los-session.service';
 import { CreateNegativeCityDto } from './dto/create-negative-city.dto';
 import { CreateNegativePincodeDto } from './dto/create-negative-pincode.dto';
@@ -13,7 +14,8 @@ type LosRequest = Request & { losUser: LosSessionPayload };
 
 @ApiTags('LOS Negative Lists')
 @Controller('los/negative-lists')
-@UseGuards(LosAuthGuard, LosDenyAgentGuard)
+@UseGuards(LosAuthGuard, LosPermissionGuard)
+@RequireLosPermission(LOS_PERMISSIONS.BRE_MANAGE)
 export class LosNegativeListsController {
   constructor(private readonly losNegativeList: LosNegativeListService) {}
 

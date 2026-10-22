@@ -1,9 +1,9 @@
 'use client';
 
 import { getLoanDetails, fetchLoanNocPdfBlob, markApplicationInternalTesting, refreshLoanPayment, sendLoanNocLetter, waiveLoanCharges, type LosLoanDetails } from '@/lib/api';
-import { canWaiveLoanCharges } from '@/lib/access';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { useCanSendLoanNoc } from '@/components/loans/send-noc-button';
-import { getLosStoredUser, LOS_STORAGE_KEY } from '@/lib/auth';
+import { LOS_STORAGE_KEY } from '@/lib/auth';
 import { formatPersonName } from '@/lib/format-person-name';
 import { RefreshPaymentButton } from '@/components/loans/refresh-payment-button';
 import { LosStatusPill, losStatusPillStyles } from '@/components/shared/los-status-pill';
@@ -630,7 +630,7 @@ function WaiverCard({
   row: LosLoanDetails;
   onSaved: (next: LosLoanDetails) => void;
 }) {
-  const canWaive = canWaiveLoanCharges(getLosStoredUser()?.roleName ?? getLosStoredUser()?.role, getLosStoredUser()?.hierarchyLevel);
+  const canWaive = useLosPermission(LOS_PERMISSIONS.LOANS_WAIVE_CHARGES);
   const maxWaiver = Math.max(0, Math.round((Number(row.penalAmount) + Number(row.overdueInterestInr)) * 100) / 100);
   const [amount, setAmount] = useState(row.waivedAmountInr ?? '0.00');
   const [busy, setBusy] = useState(false);

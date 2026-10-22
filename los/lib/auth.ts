@@ -12,9 +12,12 @@ export function getLosToken(): string | null {
 }
 
 export type LosStoredUser = {
+  roleId?: number | null;
   role?: string | null;
   roleName?: string | null;
   hierarchyLevel?: number | null;
+  /** Permission keys of the role, from login or `GET /los/auth/me`. Absent on pre-RBAC sessions. */
+  permissions?: string[] | null;
 };
 
 type LosStoredSession = {
