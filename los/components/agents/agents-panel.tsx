@@ -192,9 +192,6 @@ function AgentModal({
         }
       : EMPTY_FORM
   );
-  const [managerInput, setManagerInput] = useState(
-    mode === 'edit' && initial?.manager ? getManagerOptionLabel(initial.manager) : ''
-  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const firstInputRef = useRef<HTMLInputElement>(null);
@@ -212,45 +209,39 @@ function AgentModal({
     .sort((left, right) => (
       left.hierarchyLevel - right.hierarchyLevel || compareText(left.name, right.name)
     ));
+  const roleLevelById = useMemo(
+    () => new Map(roles.map((role) => [role.id, Number(role.hierarchyLevel)])),
+    [roles],
+  );
   const selectedRole = activeRoles.find((role) => role.id === form.roleId) ?? null;
-  const requiresManager = !!selectedRole && selectedRole.hierarchyLevel > 1;
-  const requiredManagerLevel = selectedRole ? selectedRole.hierarchyLevel - 1 : null;
-  const eligibleManagers = [...agents]
-    .filter((agent) => {
-      if (!requiresManager || requiredManagerLevel === null) return false;
-      if (initial && agent.id === initial.id) return false;
-
-      return getAgentStatus(agent) === 'active' && agent.userRole?.hierarchyLevel === requiredManagerLevel;
-    })
-    .sort((left, right) => compareText(left.fullName, right.fullName));
+  const requiresManager = !!selectedRole && Number(selectedRole.hierarchyLevel) > 1;
+  const requiredManagerLevel = selectedRole ? Number(selectedRole.hierarchyLevel) - 1 : null;
+  const eligibleManagers = useMemo(() => {
+    if (!requiresManager || requiredManagerLevel === null) return [];
+    return [...agents]
+      .filter((agent) => {
+        if (initial && agent.id === initial.id) return false;
+        if (getAgentStatus(agent) !== 'active') return false;
+        const level = Number(
+          agent.userRole?.hierarchyLevel ?? roleLevelById.get(agent.roleId) ?? NaN,
+        );
+        return level === requiredManagerLevel;
+      })
+      .sort((left, right) => compareText(left.fullName, right.fullName));
+  }, [agents, initial, requiredManagerLevel, requiresManager, roleLevelById]);
 
   useEffect(() => {
     if (!requiresManager) {
       if (form.managerId !== null) {
         setForm((current) => ({ ...current, managerId: null }));
       }
-      if (managerInput !== '') {
-        setManagerInput('');
-      }
       return;
     }
 
     if (form.managerId && !eligibleManagers.some((manager) => manager.id === form.managerId)) {
       setForm((current) => ({ ...current, managerId: null }));
-      setManagerInput('');
     }
-  }, [eligibleManagers, form.managerId, managerInput, requiresManager]);
-
-  function handleManagerChange(value: string) {
-    setManagerInput(value);
-    const normalizedValue = value.trim().toLowerCase();
-    const exactMatch = eligibleManagers.find((manager) => (
-      getManagerOptionLabel(manager).toLowerCase() === normalizedValue
-      || manager.email.toLowerCase() === normalizedValue
-    ));
-
-    setForm((current) => ({ ...current, managerId: exactMatch?.id ?? null }));
-  }
+  }, [eligibleManagers, form.managerId, requiresManager]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -382,12 +373,18 @@ function AgentModal({
                 id="a-role"
                 className="los-input appearance-none cursor-pointer"
                 value={form.roleId}
-                onChange={(e) => setForm((f) => ({ ...f, roleId: e.target.value ? Number(e.target.value) : '' }))}
+                onChange={(e) => setForm((f) => ({
+                  ...f,
+                  roleId: e.target.value ? Number(e.target.value) : '',
+                  managerId: null,
+                }))}
                 required
               >
                 <option value="">Select a role…</option>
                 {activeRoles.map((r) => (
-                  <option key={r.id} value={r.id}>{r.name}</option>
+                  <option key={r.id} value={r.id}>
+                    {r.name} (Level {r.hierarchyLevel})
+                  </option>
                 ))}
               </select>
             )}
@@ -398,29 +395,37 @@ function AgentModal({
               <label htmlFor="a-manager" className="text-[0.88rem] font-bold">
                 Reporting Manager
               </label>
-              <input
+              <select
                 id="a-manager"
-                type="text"
-                className="los-input"
-                list="eligible-manager-list"
-                value={managerInput}
-                onChange={(e) => handleManagerChange(e.target.value)}
-                placeholder={
-                  eligibleManagers.length > 0
-                    ? 'Search by name or email…'
-                    : `No active level ${requiredManagerLevel} managers available`
-                }
-                required={requiresManager}
-              />
-              <datalist id="eligible-manager-list">
+                className="los-input appearance-none cursor-pointer"
+                value={form.managerId ?? ''}
+                onChange={(e) => setForm((f) => ({
+                  ...f,
+                  managerId: e.target.value.trim() !== '' ? e.target.value : null,
+                }))}
+                required
+                disabled={eligibleManagers.length === 0}
+              >
+                <option value="">
+                  {eligibleManagers.length > 0
+                    ? `Select a Level ${requiredManagerLevel} manager…`
+                    : `No active Level ${requiredManagerLevel} users available`}
+                </option>
                 {eligibleManagers.map((manager) => (
-                  <option key={manager.id} value={getManagerOptionLabel(manager)} />
+                  <option key={manager.id} value={manager.id}>
+                    {getManagerOptionLabel(manager)}
+                  </option>
                 ))}
-              </datalist>
+              </select>
               <p className="m-0 text-[0.8rem] text-brand-muted">
-                Select an active agent from hierarchy level {requiredManagerLevel}.
+                Only active users at hierarchy level {requiredManagerLevel} (one level above{' '}
+                {selectedRole?.name ?? 'this role'}) are listed.
               </p>
             </div>
+          ) : selectedRole ? (
+            <p className="m-0 rounded-[10px] border border-[rgba(23,44,113,0.1)] bg-[rgba(241,247,255,0.8)] px-3.5 py-2.5 text-[0.8rem] text-brand-muted">
+              Level {selectedRole.hierarchyLevel} roles do not require a reporting manager.
+            </p>
           ) : null}
 
           {/* Error */}

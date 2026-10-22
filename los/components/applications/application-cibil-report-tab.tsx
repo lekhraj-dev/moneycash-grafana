@@ -15,7 +15,8 @@ import {
   type PostBreDryRunResult,
 } from '@/lib/api';
 import { LOS_STORAGE_KEY } from '@/lib/auth';
-import { useCallback, useEffect, useState } from 'react';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 type CibilReportView = 'report' | 'bre' | 'hits';
 
@@ -146,12 +147,26 @@ export function ApplicationCibilReportTab({
   mobileNumber,
   onReportCreated,
 }: ApplicationCibilReportTabProps) {
+  const canRunPostBre = useLosPermission(LOS_PERMISSIONS.BRE_POST_BUREAU_CHECK);
   const [payload, setPayload] = useState<LosApplicationCibilReportPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [missingReport, setMissingReport] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<CibilReportView>('report');
   const [checkResult, setCheckResult] = useState<LosCheckCibilResult | null>(null);
+
+  useEffect(() => {
+    if (!canRunPostBre && activeView === 'bre') setActiveView('report');
+  }, [activeView, canRunPostBre]);
+
+  const viewTabs = useMemo(() => {
+    const tabs: Array<{ id: CibilReportView; label: string }> = [
+      { id: 'report', label: 'View CIBIL report' },
+    ];
+    if (canRunPostBre) tabs.push({ id: 'bre', label: 'Post BRE check' });
+    tabs.push({ id: 'hits', label: 'CIBIL hit logs & JSON' });
+    return tabs;
+  }, [canRunPostBre]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -255,12 +270,6 @@ export function ApplicationCibilReportTab({
       getToken() ?? '',
     );
 
-  const viewTabs: Array<{ id: CibilReportView; label: string }> = [
-    { id: 'report', label: 'View CIBIL report' },
-    { id: 'bre', label: 'Post BRE check' },
-    { id: 'hits', label: 'CIBIL hit logs & JSON' },
-  ];
-
   return (
     <div className="grid gap-4">
       <CheckCibilScorePanel
@@ -312,7 +321,7 @@ export function ApplicationCibilReportTab({
       />
 
       {activeView === 'report' ? <CibilReportViewer payload={payload} pdfDownloadUrl={pdfDownloadUrl} /> : null}
-      {activeView === 'bre' ? (
+      {activeView === 'bre' && canRunPostBre ? (
         <PostBreView
           rawPayload={payload.rawPayload}
           applicantMobile={mobileNumber}
