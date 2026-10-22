@@ -4,8 +4,7 @@ import {
   restartRejectedApplicationJourney,
   restartRejectedLeadJourney,
 } from '@/lib/api';
-import { canRestartRejectedJourney } from '@/lib/access';
-import { getLosStoredUser } from '@/lib/auth';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
@@ -25,10 +24,7 @@ export function RestartRejectedJourneyButton({
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [allowed] = useState(() => {
-    const user = getLosStoredUser();
-    return canRestartRejectedJourney(user?.roleName ?? user?.role, user?.hierarchyLevel);
-  });
+  const allowed = useLosPermission(LOS_PERMISSIONS.JOURNEYS_RESTART);
 
   const rejected = statusCode.trim().toUpperCase() === 'REJECTED';
   if (!allowed || !rejected) return null;

@@ -18,7 +18,7 @@ import { ApplicationReviewToolbar } from '@/components/applications/review/appli
 import { SendCustomerMessageButton } from '@/components/applications/send-customer-message-button';
 import { RestartRejectedJourneyButton } from '@/components/shared/restart-rejected-journey-button';
 import { canRejectApplicationStatus, RejectRecordModal } from '@/components/shared/reject-record-modal';
-import { canDecideLosApplication } from '@/lib/access';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { buildReviewFlags, hasAadhaarKycMismatch } from '@/lib/application-review-flags';
 import { formatReviewDateTime } from '@/lib/application-review-format';
 import { isApplicationRecordRejected } from '@/lib/application-workspace-status';
@@ -34,7 +34,6 @@ import {
   getApplicationCibilReport,
   type LosApplicationDetails,
 } from '@/lib/api';
-import { getLosStoredUser } from '@/lib/auth';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 type ReviewTab = 'personal' | 'cibil' | 'loan' | 'kyc' | 'bank' | 'refs' | 'utm' | 'ids' | 'timeline';
@@ -90,10 +89,7 @@ export function ApplicationReviewDashboard({
   const [disburseBusy, setDisburseBusy] = useState(false);
   const [checkDisbursalBusy, setCheckDisbursalBusy] = useState(false);
   const [actionNote, setActionNote] = useState<string | null>(null);
-  const [canDecide] = useState(() => {
-    const user = getLosStoredUser();
-    return canDecideLosApplication(user?.roleName ?? user?.role, user?.hierarchyLevel);
-  });
+  const canDecide = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE);
 
   const profile = row.lead.profile;
   const displayName = formatPersonName(profile?.fullName, 'Applicant (name pending)');

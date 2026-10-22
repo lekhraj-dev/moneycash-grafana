@@ -2,6 +2,7 @@ import {seedGender} from './seeds/gender.seed';
 import {seedOccupation} from './seeds/occupation.seed';
 import {seedOtpType} from './seeds/otp-type.seed';
 import {seedUserRole} from './seeds/user-role.seed';
+import { seedRolePermission } from './seeds/role-permission.seed';
 import {seedUser} from './seeds/user.seed';
 import {createPrismaClient} from './prisma-client';
 import {seedLeadStatus} from "./seeds/lead_status.seed";
@@ -72,6 +73,7 @@ async function main() {
         await seedLeadStatus(prisma);
         await seedState(prisma);
         await seedUserRole(prisma);
+        await seedRolePermission(prisma);
         await seedUser(prisma);
         await seedApplicationStatus(prisma);
         await seedLoanStatus(prisma);

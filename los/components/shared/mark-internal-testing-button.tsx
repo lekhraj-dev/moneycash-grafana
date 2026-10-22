@@ -1,21 +1,12 @@
 'use client';
 
 // Temporarily hidden — restore imports + implementations below to re-enable the button.
-// import { canMarkInternalTesting } from '@/lib/access';
-// import { getLosStoredUser } from '@/lib/auth';
-// import { useEffect, useState } from 'react';
+// import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 
 export function useCanMarkInternalTesting() {
   return false;
   /*
-  const [allowed, setAllowed] = useState(false);
-
-  useEffect(() => {
-    const user = getLosStoredUser();
-    setAllowed(canMarkInternalTesting(user?.roleName ?? user?.role, user?.hierarchyLevel));
-  }, []);
-
-  return allowed;
+  return useLosPermission(LOS_PERMISSIONS.RECORDS_MARK_INTERNAL_TESTING);
   */
 }
 

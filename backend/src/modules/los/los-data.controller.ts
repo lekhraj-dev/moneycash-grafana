@@ -19,8 +19,8 @@ import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import type { Request, Response } from 'express';
 import { LosAuthGuard } from './auth/los-auth.guard';
-import { LosDenyAgentGuard } from './auth/los-deny-agent.guard';
-import { LosAdminGuard } from './auth/los-admin.guard';
+import { LosPermissionGuard, RequireLosPermission } from './auth/los-permission.guard';
+import { LOS_PERMISSIONS } from './auth/los-permissions.catalog';
 import type { LosSessionPayload } from './auth/los-session.service';
 import { CheckCibilDto } from './dto/check-cibil.dto';
 import { RecheckPennyDropDto } from './dto/recheck-penny-drop.dto';
@@ -579,7 +579,7 @@ function describeTransactionReportsExportFilters(query: ExportTransactionReports
 
 @ApiTags('LOS Data')
 @Controller('los')
-@UseGuards(LosAuthGuard)
+@UseGuards(LosAuthGuard, LosPermissionGuard)
 export class LosDataController {
   constructor(
     private readonly losLead: LosLeadService,
@@ -601,13 +601,14 @@ export class LosDataController {
   ) {}
 
   @Get('dashboard/crm')
+  @RequireLosPermission(LOS_PERMISSIONS.DASHBOARD_VIEW)
   @ApiOperation({ summary: 'LOS CRM dashboard aggregates (live counts from the book)' })
   dashboardCrm() {
     return this.losDashboard.getDashboardCrm();
   }
 
   @Get('bureau-reports')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_VIEW)
   @ApiOperation({
     summary: 'List stored CIBIL bureau reports for LOS Reports',
     description:
@@ -618,7 +619,7 @@ export class LosDataController {
   }
 
   @Get('bureau-reports/export')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_EXPORT)
   @ApiOperation({
     summary: 'Download filtered stored CIBIL bureau reports as a Credit Assessment data workbook (.xlsx)',
     description:
@@ -642,7 +643,7 @@ export class LosDataController {
   }
 
   @Get('lead-reports')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_VIEW)
   @ApiOperation({
     summary: 'List leads with application, loan, and repayment status for LOS Reports',
     description:
@@ -653,7 +654,7 @@ export class LosDataController {
   }
 
   @Get('lead-reports/export')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_EXPORT)
   @ApiOperation({
     summary: 'Download the filtered lead report as an Excel workbook (.xlsx)',
     description:
@@ -677,14 +678,14 @@ export class LosDataController {
   }
 
   @Get('lead-reports/:leadUuid')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_VIEW)
   @ApiOperation({ summary: 'Lead report detail: profile, offer, loan, and repayment status' })
   leadReportByUuid(@Param('leadUuid') leadUuid: string) {
     return this.losLeadReport.getLeadReportDetails(leadUuid);
   }
 
   @Get('transaction-reports')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_VIEW)
   @ApiOperation({
     summary: 'List disbursed-loan transactions with fees, repayment, and penal charges for LOS Reports',
   })
@@ -693,7 +694,7 @@ export class LosDataController {
   }
 
   @Get('transaction-reports/export')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_EXPORT)
   @ApiOperation({
     summary: 'Download the filtered transaction report as an Excel workbook (.xlsx)',
     description:
@@ -717,6 +718,7 @@ export class LosDataController {
   }
 
   @Get('leads/new')
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_VIEW)
   @ApiOperation({
     summary: 'List one page of open leads for LOS lead management',
     description:
@@ -727,6 +729,7 @@ export class LosDataController {
   }
 
   @Get('leads/export')
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_EXPORT)
   @ApiOperation({
     summary: 'Download filtered LOS leads as an Excel dump workbook (.xlsx)',
     description:
@@ -744,6 +747,7 @@ export class LosDataController {
   }
 
   @Get('applications')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({
     summary: 'List applications for LOS application management',
     description:
@@ -754,6 +758,7 @@ export class LosDataController {
   }
 
   @Get('applications/export')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_EXPORT)
   @ApiOperation({
     summary: 'Download filtered LOS applications as an Excel dump workbook (.xlsx)',
     description:
@@ -778,7 +783,7 @@ export class LosDataController {
 
   @Post('applications/manual-disbursal-export')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(LosAdminGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_BULK_DISBURSALS)
   @ApiOperation({
     summary: 'Download selected APPROVED / DISBURSAL_FAILED applications as an IDFC FIRST Bank bulk payment (BLKPAY) workbook',
     description:
@@ -793,7 +798,7 @@ export class LosDataController {
 
   @Post('applications/manual-disbursal-upload')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(LosAdminGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_BULK_DISBURSALS)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_MANUAL_DISBURSAL_FILE_BYTES } }))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
@@ -814,6 +819,7 @@ export class LosDataController {
   }
 
   @Get('loans')
+  @RequireLosPermission(LOS_PERMISSIONS.LOANS_VIEW)
   @ApiOperation({
     summary: 'List disbursed loans for LOS loan management',
     description:
@@ -824,6 +830,7 @@ export class LosDataController {
   }
 
   @Get('loans/export')
+  @RequireLosPermission(LOS_PERMISSIONS.LOANS_EXPORT)
   @ApiOperation({
     summary: 'Download filtered LOS loans as an Excel dump workbook (.xlsx)',
     description:
@@ -841,6 +848,7 @@ export class LosDataController {
   }
 
   @Get('loans/:loanUuid')
+  @RequireLosPermission(LOS_PERMISSIONS.LOANS_VIEW)
   @ApiOperation({ summary: 'Get loan details by loan uuid' })
   loanByUuid(@Param('loanUuid') loanUuid: string) {
     return this.losLoan.getLoanDetails(loanUuid);
@@ -848,7 +856,7 @@ export class LosDataController {
 
   @Post('loans/:loanUuid/refresh-payment')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.LOANS_REFRESH_PAYMENT)
   @ApiOperation({
     summary: 'Refresh Easebuzz repayment status for an open loan',
     description:
@@ -859,6 +867,7 @@ export class LosDataController {
   }
 
   @Get('loans/:loanUuid/noc')
+  @RequireLosPermission(LOS_PERMISSIONS.LOANS_VIEW)
   @ApiOperation({ summary: 'Stream the sent NOC / loan-closure PDF for a loan (LOS auth)' })
   async loanNocPdf(@Param('loanUuid') loanUuid: string, @Res() res: Response): Promise<void> {
     await this.losLoan.serveNocPdf(loanUuid, res);
@@ -866,7 +875,7 @@ export class LosDataController {
 
   @Post('loans/:loanUuid/noc/send')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(LosAdminGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.LOANS_SEND_NOC)
   @ApiOperation({
     summary: 'Generate and email the NOC / closure letter for a fully repaid loan',
     description:
@@ -878,7 +887,7 @@ export class LosDataController {
 
   @Post('loans/:loanUuid/waive-charges')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(LosAdminGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.LOANS_WAIVE_CHARGES)
   @ApiOperation({
     summary: 'Waive part or all of penal + overdue-days interest on an open loan',
     description:
@@ -893,20 +902,21 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({ summary: 'Get application details by application uuid' })
   applicationByUuid(@Param('applicationUuid') applicationUuid: string) {
     return this.losApplication.getApplicationDetails(applicationUuid);
   }
 
   @Post('applications/:applicationUuid/reject')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
   @ApiOperation({ summary: 'Reject an application with reason and ops note (LOS auth)' })
   rejectApplication(@Param('applicationUuid') applicationUuid: string, @Body() body: RejectWorkspaceRecordDto) {
     return this.losRejection.rejectApplication(applicationUuid, body);
   }
 
   @Post('applications/:applicationUuid/restart-journey')
-  @UseGuards(LosAdminGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.JOURNEYS_RESTART)
   @ApiOperation({
     summary:
       'Admin: start a new customer journey from a rejected application’s lead, copying profile/PAN where possible',
@@ -916,7 +926,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/mark-internal-testing')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.RECORDS_MARK_INTERNAL_TESTING)
   @ApiOperation({
     summary: 'Hide an application (and its lead) from LOS listings and data dumps as internal testing',
   })
@@ -934,7 +944,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/bank/approve-name-match')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
   @ApiOperation({
     summary:
       'Credit: accept a penny-drop bank account whose name did not auto-pass the fuzzing score. Application stays In Review; the customer can continue to the next step.',
@@ -944,7 +954,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/kyc/approve-aadhaar-name-match')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
   @ApiOperation({
     summary:
       'Credit: accept DigiLocker Aadhaar whose name did not match the application. Customer journey stays open; application can be approved after remaining steps.',
@@ -954,7 +964,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/approve')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
   @ApiOperation({
     summary: 'Approve an application after the customer journey is complete (status → APPROVED)',
   })
@@ -963,7 +973,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/disburse')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
   @ApiOperation({
     summary:
       'Disburse an APPROVED application: one Easebuzz payout in the DISBURSEMENT_PAYMENT_MODE setting (IMPS or NEFT; falls back to EASEBUZZ_WIRE_PAYMENT_MODE). Loan is created and status becomes DISBURSED only when Easebuzz reports Success. Accepted, In Process, Pending, and Unapproved become DISBURSAL_INPROCESS.',
@@ -973,7 +983,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/check-disbursement-status')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
   @ApiOperation({
     summary:
       'Poll Easebuzz GET /transfers/{unique_request_number}/ for an application in any status and update it: Success disburses the loan (or restores DISBURSED when a loan exists), in-flight sets DISBURSAL_INPROCESS, and Reversed, Cancelled, Failure, and Rejected set DISBURSAL_FAILED (an existing loan account is kept for manual cleanup). Returns outcome no_transfer when no payout exists.',
@@ -983,7 +993,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/kyc/enable-re-kyc')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_RETRY_STEPS)
   @ApiOperation({
     summary:
       'Enable re-KYC selfie: reset selfie / liveness so the customer can retake the face step (DigiLocker Aadhaar is kept if already captured)',
@@ -993,7 +1003,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/kyc/enable-aadhaar-reattempt')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_RETRY_STEPS)
   @ApiOperation({
     summary:
       'Reset Aadhaar OTP / DigiLocker attempts so the customer can start Aadhaar OTP KYC again',
@@ -1003,7 +1013,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/bank/grant-penny-drop-attempt')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_RETRY_STEPS)
   @ApiOperation({
     summary:
       'Grant one more penny-drop attempt when the customer has used the configured maximum. Their next try starts on the next priority vendor after the last attempt.',
@@ -1013,7 +1023,7 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid/bank/penny-drop-vendors')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_RECHECK_BANK)
   @ApiOperation({
     summary: 'List ACTIVE penny-drop vendors from vendor API config for the LOS recheck menu',
   })
@@ -1022,7 +1032,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/bank/recheck-penny-drop')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_RECHECK_BANK)
   @ApiOperation({
     summary:
       'Re-run penny drop on the last submitted bank account. Does not use a customer attempt.',
@@ -1035,6 +1045,7 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid/kyc/selfie-photo')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({ summary: 'Stream customer selfie for an application (LOS auth)' })
   async applicationSelfiePhoto(
     @Param('applicationUuid') applicationUuid: string,
@@ -1044,6 +1055,7 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid/kyc/aadhaar-photo')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({ summary: 'Stream DigiLocker Aadhaar photo for an application (LOS auth)' })
   async applicationAadhaarPhoto(
     @Param('applicationUuid') applicationUuid: string,
@@ -1053,6 +1065,7 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid/kyc/liveness-video')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({ summary: 'Stream customer active-liveness short video for an application (LOS auth)' })
   async applicationLivenessVideo(
     @Param('applicationUuid') applicationUuid: string,
@@ -1062,6 +1075,7 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid/cibil-report/pdf')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({ summary: 'Stream CIBIL summary PDF for an application (LOS auth)' })
   async applicationCibilReportPdf(
     @Param('applicationUuid') applicationUuid: string,
@@ -1071,6 +1085,7 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid/cibil-report')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({
     summary: 'Structured CIBIL report view for an application (from latest bureau pull)',
   })
@@ -1079,18 +1094,21 @@ export class LosDataController {
   }
 
   @Get('customers')
+  @RequireLosPermission(LOS_PERMISSIONS.CUSTOMERS_VIEW)
   @ApiOperation({ summary: 'List customers for LOS customer management' })
   customers() {
     return this.losCustomer.listCustomers();
   }
 
   @Get('customers/:customerUuid')
+  @RequireLosPermission(LOS_PERMISSIONS.CUSTOMERS_VIEW)
   @ApiOperation({ summary: 'Get customer details with leads and applications' })
   customerByUuid(@Param('customerUuid') customerUuid: string) {
     return this.losCustomer.getCustomerDetails(customerUuid);
   }
 
   @Get('leads/:leadUuid/cibil-report/pdf')
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_VIEW)
   @ApiOperation({ summary: 'Stream CIBIL summary PDF for a lead (LOS auth)' })
   async leadCibilReportPdf(
     @Param('leadUuid') leadUuid: string,
@@ -1100,12 +1118,14 @@ export class LosDataController {
   }
 
   @Get('leads/:leadUuid/cibil-report')
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_VIEW)
   @ApiOperation({ summary: 'Structured CIBIL report view for a lead (from latest bureau pull)' })
   leadCibilReport(@Param('leadUuid') leadUuid: string) {
     return this.losLead.getLeadCibilReport(leadUuid);
   }
 
   @Get('leads/:leadUuid/cibil-hits/:kind/:sourceUuid/pdf')
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_VIEW)
   @ApiOperation({ summary: 'Stream the CIBIL summary PDF for one bureau pull on a lead' })
   async leadCibilHitPdf(
     @Param('leadUuid') leadUuid: string,
@@ -1121,6 +1141,7 @@ export class LosDataController {
   }
 
   @Get('leads/:leadUuid/cibil-hits')
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_VIEW)
   @ApiOperation({ summary: 'CIBIL / bureau hit log for a lead (vendor pulls and stored reports)' })
   leadCibilHits(@Param('leadUuid') leadUuid: string) {
     return this.losCheckCibil.listHitsForLeadUuid(leadUuid);
@@ -1128,7 +1149,7 @@ export class LosDataController {
 
   @Post('leads/:leadUuid/check-cibil')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.CIBIL_CHECK)
   @ApiOperation({
     summary: 'Pull CIBIL, run post-BRE, and reject the lead when any post-BRE rule fails',
   })
@@ -1137,6 +1158,7 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid/cibil-hits/:kind/:sourceUuid/pdf')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({ summary: 'Stream the CIBIL summary PDF for one bureau pull on an application' })
   async applicationCibilHitPdf(
     @Param('applicationUuid') applicationUuid: string,
@@ -1152,6 +1174,7 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid/cibil-hits')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({ summary: 'CIBIL / bureau hit log for an application lead' })
   applicationCibilHits(@Param('applicationUuid') applicationUuid: string) {
     return this.losCheckCibil.listHitsForApplication(applicationUuid);
@@ -1159,7 +1182,7 @@ export class LosDataController {
 
   @Post('applications/:applicationUuid/check-cibil')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.CIBIL_CHECK)
   @ApiOperation({
     summary: 'Pull CIBIL for the application lead, run post-BRE, and reject when post-BRE fails',
   })
@@ -1171,19 +1194,21 @@ export class LosDataController {
   }
 
   @Get('leads/:leadUuid')
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_VIEW)
   @ApiOperation({ summary: 'Get lead details by lead uuid' })
   leadByUuid(@Param('leadUuid') leadUuid: string) {
     return this.losLead.getLeadDetails(leadUuid);
   }
 
   @Post('leads/:leadUuid/reject')
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_REJECT)
   @ApiOperation({ summary: 'Reject a lead with reason and ops note (LOS auth)' })
   rejectLead(@Param('leadUuid') leadUuid: string, @Body() body: RejectWorkspaceRecordDto) {
     return this.losRejection.rejectLead(leadUuid, body);
   }
 
   @Post('leads/:leadUuid/restart-journey')
-  @UseGuards(LosAdminGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.JOURNEYS_RESTART)
   @ApiOperation({
     summary: 'Admin: start a new customer journey from a rejected lead, copying profile/PAN where possible',
   })
@@ -1192,7 +1217,7 @@ export class LosDataController {
   }
 
   @Post('leads/:leadUuid/mark-internal-testing')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.RECORDS_MARK_INTERNAL_TESTING)
   @ApiOperation({ summary: 'Hide a lead from LOS listings and data dumps as internal testing' })
   markLeadInternalTesting(@Param('leadUuid') leadUuid: string) {
     return this.losLead.markInternalTesting(leadUuid);
@@ -1205,6 +1230,7 @@ export class LosDataController {
   }
 
   @Get('applications/:applicationUuid/loan-documents/:docType')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
   @ApiOperation({ summary: 'Stream a generated loan document PDF (LOS auth)' })
   async applicationLoanDocument(
     @Param('applicationUuid') applicationUuid: string,
@@ -1215,6 +1241,7 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/loan-documents/generate')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_GENERATE_LOAN_DOCUMENTS)
   @ApiOperation({ summary: 'Generate (or regenerate) loan document PDFs for an application (LOS auth)' })
   generateLoanDocuments(@Param('applicationUuid') applicationUuid: string) {
     return this.losApplication.generateLoanDocuments(applicationUuid);

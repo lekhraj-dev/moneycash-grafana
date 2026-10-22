@@ -39,6 +39,7 @@ import { BANK_DETAIL_FAILED_LABEL, canGrantPennyDropAttemptFromRow, isBankDetail
 import { KycPipelineSteps } from '@/components/applications/kyc-pipeline-steps';
 import { KycPhotoGallery } from '@/components/shared/kyc-photo-gallery';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 
 type OverviewTab = 'profile' | 'cibil' | 'loan' | 'kyc' | 'bank' | 'references' | 'sources';
 
@@ -600,6 +601,7 @@ function LoanDetailsPanel({
   onDataChange?: () => void;
 }) {
   const [generatingDocs, setGeneratingDocs] = useState(false);
+  const canGenerateDocs = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_GENERATE_LOAN_DOCUMENTS);
   const [docsActionResult, setDocsActionResult] = useState<string | null>(null);
   const details = row.details;
   const sanctionReviewed = Boolean(row.loanDocuments.reviewedAt ?? row.loanDocuments.acceptedAt);
@@ -661,7 +663,7 @@ function LoanDetailsPanel({
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            disabled={generatingDocs || !authToken}
+            disabled={generatingDocs || !authToken || !canGenerateDocs}
             onClick={async () => {
               if (!authToken) return;
               setGeneratingDocs(true);

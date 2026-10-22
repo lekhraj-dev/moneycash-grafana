@@ -14,6 +14,7 @@ import {
   getTransactionReports,
   type LosTransactionReportListItem,
 } from '@/lib/api';
+import { LOS_PERMISSIONS } from '@/lib/permissions';
 import { getLosToken } from '@/lib/auth';
 import { formatPersonName } from '@/lib/format-person-name';
 import Link from 'next/link';
@@ -323,6 +324,7 @@ export function TransactionReportsPanel() {
               filtersActive={filtersActive}
               loading={loading}
               resultCount={filteredCount}
+              permission={LOS_PERMISSIONS.REPORTS_EXPORT}
               onDownload={(token) => downloadTransactionReportsExport(token, activeColumnFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}

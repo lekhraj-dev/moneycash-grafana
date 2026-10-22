@@ -1,6 +1,7 @@
 'use client';
 
 import { getLosToken } from '@/lib/auth';
+import { type LosPermissionKey, useLosPermissionList } from '@/lib/permissions';
 import { useCallback, useState } from 'react';
 
 const DEFAULT_CLASS =
@@ -23,6 +24,8 @@ export type DownloadDumpButtonProps = {
   /** Shown instead of `label` while an `onDownload` fetch is in flight. */
   busyLabel?: string;
   className?: string;
+  /** Permission the export endpoint requires; the button is hidden for roles without it. */
+  permission?: LosPermissionKey;
 };
 
 /**
@@ -42,7 +45,9 @@ export function DownloadDumpButton({
   label = '⬇ Download dump',
   busyLabel = 'Downloading…',
   className = DEFAULT_CLASS,
+  permission,
 }: DownloadDumpButtonProps) {
+  const permissions = useLosPermissionList();
   const [downloading, setDownloading] = useState(false);
   const canDownload = filtersActive && !loading && resultCount > 0 && !downloading;
 
@@ -61,6 +66,8 @@ export function DownloadDumpButton({
       setDownloading(false);
     }
   }, [onDownload, onSessionExpired, onError]);
+
+  if (permission && !permissions?.includes(permission)) return null;
 
   return (
     <button

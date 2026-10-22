@@ -13,6 +13,7 @@ import { buildWorkspaceAlertText } from '@/lib/workspace-alert';
 import { getLeadDetails, type LosLeadDetails } from '@/lib/api';
 import { LOS_STORAGE_KEY } from '@/lib/auth';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 
 function getToken(): string | null {
   if (typeof window === 'undefined') return null;
@@ -218,6 +219,7 @@ export function LeadDetailsPanel({ leadUuid }: { leadUuid: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
+  const canRejectLead = useLosPermission(LOS_PERMISSIONS.LEADS_REJECT);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -333,7 +335,7 @@ export function LeadDetailsPanel({ leadUuid }: { leadUuid: string }) {
             leadUuid={lead.uuid}
             statusCode={lead.statusCode}
           />
-          {canRejectLeadStatus(lead.statusCode) ? (
+          {canRejectLead && canRejectLeadStatus(lead.statusCode) ? (
             <button
               type="button"
               onClick={() => setRejectOpen(true)}

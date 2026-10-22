@@ -1,6 +1,6 @@
 'use client';
 
-import { canCheckCibilScore } from '@/lib/access';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { formatCibilScoreLabel } from '@/lib/application-review-format';
 import {
   checkApplicationCibilScore,
@@ -13,7 +13,7 @@ import {
   type LosCibilHitsPayload,
   type LosCibilRecheckVendor,
 } from '@/lib/api';
-import { getLosStoredUser, LOS_STORAGE_KEY } from '@/lib/auth';
+import { LOS_STORAGE_KEY } from '@/lib/auth';
 import { JsonViewButton } from '@/components/ui/json-view-button';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -334,10 +334,7 @@ export function CheckCibilScorePanel({
   hideHitLogs = false,
   renderToolbarButton,
 }: CheckCibilScorePanelProps) {
-  const [allowed] = useState(() => {
-    const user = getLosStoredUser();
-    return canCheckCibilScore(user?.roleName ?? user?.role, user?.hierarchyLevel);
-  });
+  const allowed = useLosPermission(LOS_PERMISSIONS.CIBIL_CHECK);
   const [hits, setHits] = useState<LosCibilHitsPayload | null>(
     lastResult ? { hitCount: lastResult.hitCount, hits: lastResult.hits } : null,
   );

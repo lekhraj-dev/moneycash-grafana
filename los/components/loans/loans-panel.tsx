@@ -13,6 +13,7 @@ import {
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
 import { getLoans, downloadLoansExport, getMasters, markApplicationInternalTesting, refreshLoanPayment, type LosLoan, type LosLoanListResult, sendLoanNocLetter } from '@/lib/api';
+import { LOS_PERMISSIONS } from '@/lib/permissions';
 import { getLosToken as getToken } from '@/lib/auth';
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
 import { formatPersonName } from '@/lib/format-person-name';
@@ -636,6 +637,7 @@ export function LoansPanel() {
               filtersActive={hasActiveColumnFilters(debouncedFilters)}
               loading={loading || filters !== debouncedFilters}
               resultCount={total}
+              permission={LOS_PERMISSIONS.LOANS_EXPORT}
               onDownload={(token) => downloadLoansExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}

@@ -3,7 +3,10 @@ model UserRole {
   name           String  @unique @db.VarChar(50)
   hierarchyLevel Int     @default(1) @map("hierarchy_level") @db.SmallInt
   isActive       Boolean @map("is_active") @db.TinyInt
+  /// System ADMIN role: always holds every permission; cannot be renamed, deactivated or re-permissioned.
+  isSystem       Boolean @default(false) @map("is_system")
   users          User[]
+  permissions    UserRolePermission[]
 
   @@index([hierarchyLevel])
   @@map("user_role")
@@ -44,4 +47,47 @@ model User {
   @@index([isActive])
   @@index([createdAt])
   @@map("user")
+}
+
+/// Catalog of LOS permission keys — synced on boot from `los-permissions.catalog.ts`.
+model Permission {
+  id          Int      @id @default(autoincrement()) @db.UnsignedInt
+  key         String   @unique @db.VarChar(100)
+  module      String   @db.VarChar(50)
+  label       String   @db.VarChar(120)
+  description String?  @db.VarChar(255)
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  roles UserRolePermission[]
+
+  @@map("permission")
+}
+
+/// Which permissions each LOS role holds — managed by the Admin from Role Management.
+model UserRolePermission {
+  roleId       Int      @map("role_id") @db.SmallInt
+  permissionId Int      @map("permission_id") @db.UnsignedInt
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  role       UserRole   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("user_role_permission")
+}
+
+/// Audit trail of role-permission changes made from Role Management.
+model UserRolePermissionAudit {
+  id              BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  roleId          Int      @map("role_id") @db.SmallInt
+  changedByUserId BigInt   @map("changed_by_user_id") @db.UnsignedBigInt
+  addedKeys       Json     @map("added_keys")
+  removedKeys     Json     @map("removed_keys")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([roleId, createdAt])
+  @@map("user_role_permission_audit")
 }

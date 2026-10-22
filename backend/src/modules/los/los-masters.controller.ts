@@ -12,7 +12,8 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { LosAuthGuard } from './auth/los-auth.guard';
-import { LosDenyAgentWritesGuard } from './auth/los-deny-agent.guard';
+import { LosPermissionGuard, RequireLosPermission } from './auth/los-permission.guard';
+import { LOS_PERMISSIONS } from './auth/los-permissions.catalog';
 import { CreateBankMasterDto } from './dto/create-bank-master.dto';
 import { CreateLeadSourceMasterDto } from './dto/create-lead-source-master.dto';
 import { UpdateLeadSourceMasterDto } from './dto/update-lead-source-master.dto';
@@ -38,7 +39,7 @@ import { VendorApiConfigService } from '../../common/vendor/vendor-api-config.se
 
 @ApiTags('LOS Masters')
 @Controller('los/masters')
-@UseGuards(LosAuthGuard, LosDenyAgentWritesGuard)
+@UseGuards(LosAuthGuard, LosPermissionGuard)
 export class LosMastersController {
   constructor(
     private readonly losMaster: LosMasterService,
@@ -52,6 +53,7 @@ export class LosMastersController {
   }
 
   @Patch('eligibility-criteria/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.BRE_MANAGE)
   @ApiOperation({ summary: 'Update eligibility criterion value and/or active flag' })
   eligibilityCriteriaPatch(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateEligibilityCriterionDto) {
     return this.losMaster.updateEligibilityCriterion(id, body);
@@ -64,12 +66,14 @@ export class LosMastersController {
   }
 
   @Patch('credit-limit-tiers/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.BRE_MANAGE)
   @ApiOperation({ summary: 'Update credit limit tier band and/or active flag' })
   creditLimitTierPatch(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateCreditLimitTierDto) {
     return this.losMaster.updateCreditLimitTier(id, body);
   }
 
   @Post('banks')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create bank master record' })
   createBank(@Body() body: CreateBankMasterDto) {
     const name = body.name.trim();
@@ -80,90 +84,105 @@ export class LosMastersController {
   }
 
   @Patch('banks/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update bank master (name and/or active state)' })
   updateBank(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateBankMasterDto) {
     return this.losMaster.updateBank(id, body);
   }
 
   @Delete('banks/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Permanently delete bank master record' })
   deleteBank(@Param('id', ParseIntPipe) id: number) {
     return this.losMaster.deleteBank(id);
   }
 
   @Post('occupations')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create occupation master record' })
   createOccupation(@Body() body: CreateNamedMasterDto) {
     return this.losMaster.createOccupation(body.name);
   }
 
   @Patch('occupations/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update occupation master (name and/or active state)' })
   updateOccupation(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateNamedMasterDto) {
     return this.losMaster.updateOccupation(id, body);
   }
 
   @Post('genders')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create gender master record' })
   createGender(@Body() body: CreateNamedMasterDto) {
     return this.losMaster.createGender(body.name);
   }
 
   @Patch('genders/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update gender master (name and/or active state)' })
   updateGender(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateNamedMasterDto) {
     return this.losMaster.updateGender(id, body);
   }
 
   @Post('reasons-for-loan')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create reason-for-loan master record' })
   createReasonForLoan(@Body() body: CreateNamedMasterDto) {
     return this.losMaster.createReasonForLoan(body.name);
   }
 
   @Patch('reasons-for-loan/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update reason-for-loan master (name and/or active state)' })
   updateReasonForLoan(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateNamedMasterDto) {
     return this.losMaster.updateReasonForLoan(id, body);
   }
 
   @Post('rejection-reasons')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create rejection-reason master record' })
   createRejectionReason(@Body() body: CreateNamedMasterDto) {
     return this.losMaster.createRejectionReason(body.name, body.isActive ?? true);
   }
 
   @Patch('rejection-reasons/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update rejection-reason master (name and/or active state)' })
   updateRejectionReason(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateNamedMasterDto) {
     return this.losMaster.updateRejectionReason(id, body);
   }
 
   @Post('states')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create state master record' })
   createState(@Body() body: CreateStateMasterDto) {
     return this.losMaster.createState({ name: body.name, code: body.code });
   }
 
   @Patch('states/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update state master (name, code, and/or active state)' })
   updateState(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateStateMasterDto) {
     return this.losMaster.updateState(id, body);
   }
 
   @Post('cities')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create city master record' })
   createCity(@Body() body: CreateCityMasterDto) {
     return this.losMaster.createCity({ name: body.name, stateId: body.stateId });
   }
 
   @Patch('cities/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update city master (name, state, and/or active state)' })
   updateCity(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateCityMasterDto) {
     return this.losMaster.updateCity(id, body);
   }
 
   @Post('due-dates')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create a month-specific repayment due date override' })
   createRepaymentDueDate(@Body() body: CreateRepaymentDueDateDto) {
     return this.losMaster.createRepaymentDueDate({
@@ -174,12 +193,14 @@ export class LosMastersController {
   }
 
   @Patch('due-dates/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update repayment due date override (date and/or active state)' })
   updateRepaymentDueDate(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateRepaymentDueDateDto) {
     return this.losMaster.updateRepaymentDueDate(id, body);
   }
 
   @Post('lead-sources')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create lead source master record' })
   createLeadSource(@Body() body: CreateLeadSourceMasterDto) {
     const name = body.name.trim();
@@ -190,18 +211,21 @@ export class LosMastersController {
   }
 
   @Patch('lead-sources/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update lead source master (name/type/active state)' })
   updateLeadSource(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateLeadSourceMasterDto) {
     return this.losMaster.updateLeadSource(id, body);
   }
 
   @Post('source-utms')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Create a source UTM record for a lead source' })
   createSourceUtm(@Body() body: CreateSourceUtmDto) {
     return this.losMaster.createSourceUtm(body);
   }
 
   @Patch('source-utms/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update a source UTM record' })
   updateSourceUtm(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateSourceUtmDto) {
     return this.losMaster.updateSourceUtm(id, body);
@@ -214,6 +238,7 @@ export class LosMastersController {
   }
 
   @Patch('settings/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update setting value, description, and/or active flag' })
   settingsPatch(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateSettingDto) {
     return this.losMaster.updateSetting(id, body);
@@ -226,6 +251,7 @@ export class LosMastersController {
   }
 
   @Patch('sms-templates/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update SMS template fields and/or active flag' })
   smsTemplatePatch(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateSmsTemplateDto) {
     return this.losMaster.updateSmsTemplate(id, body);
@@ -239,12 +265,14 @@ export class LosMastersController {
   }
 
   @Post('vendor-api-configs')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Add a vendor API config row' })
   vendorApiConfigsCreate(@Body() body: CreateVendorApiConfigDto) {
     return this.vendorApiConfig.create(body);
   }
 
   @Patch('vendor-api-configs/:id')
+  @RequireLosPermission(LOS_PERMISSIONS.MASTERS_MANAGE)
   @ApiOperation({ summary: 'Update vendor API config (code, name, vendor, priority, status, notes)' })
   vendorApiConfigsPatch(@Param('id', ParseIntPipe) id: number, @Body() body: UpdateVendorApiConfigDto) {
     return this.vendorApiConfig.update(id, body);

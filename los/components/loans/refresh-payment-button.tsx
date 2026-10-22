@@ -1,21 +1,12 @@
 'use client';
 
-import { canDecideLosApplication } from '@/lib/access';
-import { getLosStoredUser } from '@/lib/auth';
-import { useEffect, useState } from 'react';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 
 const BUTTON_CLASS =
   'h-[28px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(20,150,243,0.28)] bg-[rgba(20,150,243,0.08)] px-2 text-[0.72rem] font-bold text-brand-blue transition-colors hover:bg-[rgba(20,150,243,0.14)] disabled:cursor-not-allowed disabled:opacity-50';
 
 export function useCanRefreshLoanPayment() {
-  const [allowed, setAllowed] = useState(false);
-
-  useEffect(() => {
-    const user = getLosStoredUser();
-    setAllowed(canDecideLosApplication(user?.roleName ?? user?.role, user?.hierarchyLevel));
-  }, []);
-
-  return allowed;
+  return useLosPermission(LOS_PERMISSIONS.LOANS_REFRESH_PAYMENT);
 }
 
 export function RefreshPaymentButton({

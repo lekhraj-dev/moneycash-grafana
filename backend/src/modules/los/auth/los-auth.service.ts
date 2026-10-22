@@ -5,14 +5,16 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { AcceptInvitationDto } from './dto/accept-invitation.dto';
 import { LosLoginDto } from './dto/login.dto';
 import { UpdatePasswordDto } from './dto/update-password.dto';
-import { LosSessionService } from './los-session.service';
+import { LosPermissionService } from './los-permission.service';
+import { LosSessionService, type LosSessionPayload } from './los-session.service';
 import { serializeLosUser } from './serialize-los-user';
 
 @Injectable()
 export class LosAuthService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly losSession: LosSessionService
+    private readonly losSession: LosSessionService,
+    private readonly losPermissions: LosPermissionService,
   ) {}
 
   async login(dto: LosLoginDto) {
@@ -54,9 +56,27 @@ export class LosAuthService {
       hierarchyLevel: serializedUser.hierarchyLevel,
     });
 
+    const { keys: permissions } = await this.losPermissions.getRolePermissions(serializedUser.roleId);
+
     return {
-      user: serializedUser,
+      user: { ...serializedUser, permissions },
       token,
+    };
+  }
+
+  /** Signed-in user plus the live permissions of their role — polled by the LOS UI to pick up Admin changes. */
+  async me(session: LosSessionPayload) {
+    const { keys: permissions } = await this.losPermissions.getRolePermissions(session.roleId);
+    return {
+      user: {
+        id: session.userId,
+        email: session.email,
+        roleId: session.roleId,
+        role: session.roleName,
+        roleName: session.roleName,
+        hierarchyLevel: session.hierarchyLevel ?? null,
+        permissions,
+      },
     };
   }
 

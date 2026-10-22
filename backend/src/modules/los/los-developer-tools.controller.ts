@@ -18,7 +18,8 @@ import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import type { UploadedFileLike } from '../../common/types/uploaded-file';
 import { LosAuthGuard } from './auth/los-auth.guard';
-import { LosDenyAgentGuard } from './auth/los-deny-agent.guard';
+import { LosPermissionGuard, RequireLosPermission } from './auth/los-permission.guard';
+import { LOS_PERMISSIONS } from './auth/los-permissions.catalog';
 import { CibilVendorFetchCheckDto } from './dto/cibil-vendor-fetch-check.dto';
 import { FaceLivenessCheckDto } from './dto/face-liveness-check.dto';
 import { CheckDisbursementStatusDto } from './dto/check-disbursement-status.dto';
@@ -59,7 +60,8 @@ function describeVendorApiLogsExportFilters(query: ListVendorApiLogsQueryDto): s
 
 @ApiTags('LOS Developer Tools')
 @Controller(['los/developer-tools', 'los/los/developer-tools'])
-@UseGuards(LosAuthGuard, LosDenyAgentGuard)
+@UseGuards(LosAuthGuard, LosPermissionGuard)
+@RequireLosPermission(LOS_PERMISSIONS.DEVELOPER_TOOLS_ACCESS)
 export class LosDeveloperToolsController {
   constructor(
     private readonly cibilDevTools: LosCibilDevToolsService,

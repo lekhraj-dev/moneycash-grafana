@@ -10,7 +10,8 @@ import { PreApprovedOfferDryRunService } from '../../common/bre/pre-approved-off
 import { PreBreCheckService } from '../../common/bre/pre-bre-check.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LosAuthGuard } from './auth/los-auth.guard';
-import { LosDenyAgentGuard } from './auth/los-deny-agent.guard';
+import { LosPermissionGuard, RequireLosPermission } from './auth/los-permission.guard';
+import { LOS_PERMISSIONS } from './auth/los-permissions.catalog';
 import { PostBureauBreCheckDto } from './dto/post-bureau-bre-check.dto';
 import { PostBureauBreCheckFromHtmlDto } from './dto/post-bureau-bre-check-from-html.dto';
 import { PreApprovedOfferCheckDto } from './dto/pre-approved-offer-check.dto';
@@ -18,7 +19,7 @@ import { PreBreCheckDto } from './dto/pre-bre-check.dto';
 
 @ApiTags('LOS BRE')
 @Controller('los/bre')
-@UseGuards(LosAuthGuard)
+@UseGuards(LosAuthGuard, LosPermissionGuard)
 export class LosBreController {
   constructor(
     private readonly postBreCheck: PostBreCheckService,
@@ -29,7 +30,7 @@ export class LosBreController {
   ) {}
 
   @Post('pre-bre-check')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.DEVELOPER_TOOLS_ACCESS)
   @ApiOperation({
     summary: 'Dry-run pre-bureau BRE (age, gender, occupation, negative lists)',
   })
@@ -55,7 +56,7 @@ export class LosBreController {
   }
 
   @Post('pre-approved-offer-check')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.DEVELOPER_TOOLS_ACCESS)
   @ApiOperation({
     summary: 'Dry-run pre-approved offer from bureau JSON (CIBIL score + credit-limit tier)',
   })
@@ -64,7 +65,7 @@ export class LosBreController {
   }
 
   @Get('post-bre-rules-catalog')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.DEVELOPER_TOOLS_ACCESS)
   @ApiOperation({
     summary: 'Post-BRE rule reference (keys, conditions, live thresholds)',
   })
@@ -73,6 +74,7 @@ export class LosBreController {
   }
 
   @Post('post-bureau-check')
+  @RequireLosPermission(LOS_PERMISSIONS.BRE_POST_BUREAU_CHECK)
   @ApiOperation({
     summary: 'Dry-run post-bureau BRE rules against pasted bureau JSON',
   })
@@ -85,7 +87,7 @@ export class LosBreController {
   }
 
   @Post('post-bureau-check-html')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.DEVELOPER_TOOLS_ACCESS)
   @ApiOperation({
     summary: 'Convert CIBIL HTML to bureau JSON and dry-run all post-BRE rules',
   })
@@ -117,7 +119,7 @@ export class LosBreController {
   }
 
   @Post('cibil-report-download')
-  @UseGuards(LosDenyAgentGuard)
+  @RequireLosPermission(LOS_PERMISSIONS.DEVELOPER_TOOLS_ACCESS)
   @ApiOperation({
     summary: 'Generate CIBIL summary PDF from bureau JSON (download only, not saved)',
   })

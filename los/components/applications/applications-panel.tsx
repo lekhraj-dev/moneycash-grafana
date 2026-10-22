@@ -25,9 +25,9 @@ import {
   type DisbursalStatusCheckOutcome,
   type LosApplication,
 } from '@/lib/api';
-import { canBulkManageDisbursals } from '@/lib/access';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { formatCibilScoreLabel, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
-import { getLosStoredUser, getLosToken as getToken } from '@/lib/auth';
+import { getLosToken as getToken } from '@/lib/auth';
 import { APPLICATION_JOURNEY_STAGE_FILTER_OPTIONS } from '@/lib/constants/application-journey-stages';
 import { CUSTOMER_GRADE_FILTER_OPTIONS } from '@/lib/constants/customer-grades';
 import { resolveApplicationStageLabel } from '@/lib/customer-journey';
@@ -251,13 +251,8 @@ export function ApplicationsPanel() {
   const debouncedFilters = useDebouncedValue(filters, 300);
   const requestSeq = useRef(0);
   const canMarkTesting = useCanMarkInternalTesting();
-  const [canManageDisbursals, setCanManageDisbursals] = useState(false);
+  const canManageDisbursals = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_BULK_DISBURSALS);
   const selectedKeys = useMemo(() => new Set<DataTableRowKey>(selectedRows.keys()), [selectedRows]);
-
-  useEffect(() => {
-    const user = getLosStoredUser();
-    setCanManageDisbursals(canBulkManageDisbursals(user?.roleName ?? user?.role, user?.hierarchyLevel));
-  }, []);
 
   useEffect(() => {
     const token = getToken();
@@ -808,6 +803,7 @@ export function ApplicationsPanel() {
               filtersActive={hasActiveColumnFilters(debouncedFilters)}
               loading={loading || filters !== debouncedFilters}
               resultCount={total}
+              permission={LOS_PERMISSIONS.APPLICATIONS_EXPORT}
               onDownload={(token) => downloadApplicationsExport(token, debouncedFilters)}
               onSessionExpired={() => setFetchError('Session expired — please log in again.')}
               onError={(message) => setFetchError(message)}
