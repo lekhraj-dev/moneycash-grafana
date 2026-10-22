@@ -100,7 +100,7 @@ export function LandingNavbar() {
               quality={95}
               priority
               className={`block w-auto object-contain transition-[height] duration-300 ${
-                scrolled ? 'h-12 sm:h-14' : 'h-16 sm:h-[4.75rem]'
+                scrolled ? 'h-10 sm:h-14' : 'h-12 sm:h-[4.75rem]'
               }`}
             />
           </Link>
@@ -154,13 +154,13 @@ export function LandingNavbar() {
               </div>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2 md:gap-3">
+          <div className="flex shrink-0 items-center gap-1.5 md:gap-3">
             {showGuestChrome && (
               <>
                 <span className="mx-1 hidden h-6 w-px bg-[#12244f]/15 md:block" aria-hidden="true" />
                 <Link
                   href={loginHref}
-                  className="hidden rounded-lg px-3 py-2 text-[0.95rem] font-[600] text-[#1c347d]/75 transition-colors hover:text-[#1496f3] md:block"
+                  className="whitespace-nowrap rounded-lg px-2 py-2 text-sm font-[600] text-[#1c347d]/75 transition-colors hover:text-[#1496f3] md:px-3 md:text-[0.95rem]"
                 >
                   Log in
                 </Link>
