@@ -8,9 +8,10 @@ import {
   type DataTableColumn,
 } from '@/components/ui/data-table';
 import { createRole, getRoles, toggleRoleStatus, updateRole, type LosRole } from '@/lib/api';
-import { LOS_STORAGE_KEY } from '@/lib/auth';
+import { getLosStoredSession, LOS_STORAGE_KEY } from '@/lib/auth';
 import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { RolePermissionsModal } from './role-permissions-modal';
+import { RolePermissionsViewModal } from './role-permissions-view-modal';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 function getToken(): string | null {
@@ -180,8 +181,14 @@ export function RolesPanel() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [modal, setModal] = useState<{ role?: LosRole } | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
-  const [permissionsFor, setPermissionsFor] = useState<LosRole | null>(null);
+  const [viewPermissionsFor, setViewPermissionsFor] = useState<LosRole | null>(null);
+  const [editPermissionsFor, setEditPermissionsFor] = useState<LosRole | null>(null);
   const canManagePermissions = useLosPermission(LOS_PERMISSIONS.ROLES_MANAGE_PERMISSIONS);
+  const myRoleId = getLosStoredSession()?.user?.roleId ?? null;
+
+  function canEditRolePermissions(role: LosRole) {
+    return role.isSystem !== true && role.id !== myRoleId;
+  }
 
   const loadRoles = useCallback(async () => {
     setLoading(true);
@@ -219,7 +226,9 @@ export function RolesPanel() {
     });
     setModal(null);
     // New roles start with no permissions — go straight to granting them.
-    if (isNew && canManagePermissions) setPermissionsFor(saved);
+    if (isNew && canManagePermissions && canEditRolePermissions(saved)) {
+      setEditPermissionsFor(saved);
+    }
   }
 
   const totalActive = roles.filter((r) => r.isActive).length;
@@ -276,15 +285,30 @@ export function RolesPanel() {
           {canManagePermissions ? (
             <button
               type="button"
-              onClick={() => setPermissionsFor(role)}
-              title={role.isSystem ? 'View permissions (system role has all)' : 'Manage permissions'}
-              className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] border border-[rgba(23,44,113,0.12)] bg-[rgba(255,255,255,0.9)] text-brand-navy cursor-pointer hover:border-[rgba(20,150,243,0.24)] transition-colors"
+              onClick={() => setViewPermissionsFor(role)}
+              title="View permission definition"
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] border border-[rgba(23,44,113,0.14)] bg-white text-[0.76rem] font-extrabold text-brand-navy cursor-pointer hover:border-[rgba(20,150,243,0.35)] hover:text-brand-blue transition-colors whitespace-nowrap"
+            >
+              <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              View
+            </button>
+          ) : null}
+
+          {canManagePermissions && canEditRolePermissions(role) ? (
+            <button
+              type="button"
+              onClick={() => setEditPermissionsFor(role)}
+              title="Edit permissions"
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[6px] border border-[rgba(20,150,243,0.28)] bg-[rgba(20,150,243,0.08)] text-[0.76rem] font-extrabold text-brand-blue cursor-pointer hover:border-[rgba(20,150,243,0.45)] hover:bg-[rgba(20,150,243,0.12)] transition-colors whitespace-nowrap"
             >
               <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                 <polyline points="9 12 11 14 15 10" />
               </svg>
-              <span className="sr-only">Permissions</span>
+              Edit access
             </button>
           ) : null}
 
@@ -326,7 +350,7 @@ export function RolesPanel() {
         </div>
       ),
     },
-  ], [togglingId, canManagePermissions]);
+  ], [togglingId, canManagePermissions, myRoleId]);
 
   return (
     <>
@@ -389,11 +413,27 @@ export function RolesPanel() {
         />
       ) : null}
 
-      {permissionsFor !== null ? (
+      {viewPermissionsFor !== null ? (
+        <RolePermissionsViewModal
+          role={viewPermissionsFor}
+          onClose={() => setViewPermissionsFor(null)}
+          onEdit={
+            canEditRolePermissions(viewPermissionsFor)
+              ? () => {
+                  const next = viewPermissionsFor;
+                  setViewPermissionsFor(null);
+                  setEditPermissionsFor(next);
+                }
+              : undefined
+          }
+        />
+      ) : null}
+
+      {editPermissionsFor !== null ? (
         <RolePermissionsModal
-          role={permissionsFor}
+          role={editPermissionsFor}
           roles={roles}
-          onClose={() => setPermissionsFor(null)}
+          onClose={() => setEditPermissionsFor(null)}
         />
       ) : null}
     </>
