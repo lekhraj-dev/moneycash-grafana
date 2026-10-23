@@ -22,6 +22,7 @@ export type ManualDisbursalUploadRow = {
   disbursedDate: string | null;
   amount: number | null;
   bankTransferStatus: string | null;
+  utr: string | null;
   outcome: ManualDisbursalRowOutcome;
   message: string | null;
 };
@@ -37,6 +38,7 @@ type ColumnKey =
   | 'applicationNumber'
   | 'transactionDate'
   | 'bankTransferStatus'
+  | 'utr'
   | 'amount'
   | 'accountNumber'
   | 'ifsc'
@@ -46,18 +48,20 @@ type ColumnKey =
 const COLUMN_ALIASES: Record<ColumnKey, readonly string[]> = {
   applicationNumber: ['custom header - 1', 'application id', 'application number', 'application no'],
   transactionDate: ['transaction date', 'disbursed date', 'disbursal date'],
-  bankTransferStatus: ['bank transfer status'],
+  // IDFC return sheets use "Status"; older bank summaries used "Bank Transfer Status".
+  bankTransferStatus: ['status', 'bank transfer status'],
+  utr: ['utr number', 'utr'],
   amount: ['amount'],
   accountNumber: ['beneficiary account number'],
   ifsc: ['ifsc'],
   beneficiaryName: ['beneficiary name'],
-  debitAccountNumber: ['debit account number'],
+  debitAccountNumber: ['debit account number', 'debit account no'],
 };
 
 const REQUIRED_COLUMNS: Array<[ColumnKey, string]> = [
   ['applicationNumber', 'Custom Header – 1 (application ID)'],
   ['transactionDate', 'Transaction Date'],
-  ['bankTransferStatus', 'Bank Transfer Status'],
+  ['bankTransferStatus', 'Status'],
 ];
 
 function normalizeHeader(value: XlsxCellValue): string {
@@ -131,8 +135,8 @@ export class LosManualDisbursalUploadService {
   ) {}
 
   /**
-   * Marks applications DISBURSED from the IDFC bank summary sheet (BLKPAY layout + "Bank Transfer
-   * Status"). Rows whose bank status is paid get a loan account dated to their Transaction Date —
+   * Marks applications DISBURSED from the IDFC bank return sheet (BLKPAY layout + Status /
+   * UTR Number). Rows whose status is paid get a loan account dated to their Transaction Date —
    * no payout is sent. Each row is independent; failures are reported per row.
    */
   async processUpload(input: {
@@ -175,6 +179,7 @@ export class LosManualDisbursalUploadService {
       disbursedAt: Date;
       row: XlsxCellValue[];
       status: string;
+      utr: string;
     }> = [];
     const seen = new Set<string>();
 
@@ -185,13 +190,17 @@ export class LosManualDisbursalUploadService {
 
       const applicationNumber = appCell.toUpperCase();
       const status = cellText(cell(row, 'bankTransferStatus'));
+      const utr = cellText(cell(row, 'utr')).slice(0, 50);
       const date = parseCalendarDate(cell(row, 'transactionDate'));
+      const accountNumber = cellText(cell(row, 'accountNumber'));
+      const ifscCode = cellText(cell(row, 'ifsc'));
       const result: ManualDisbursalUploadRow = {
         rowNumber,
         applicationNumber: applicationNumber || null,
         disbursedDate: date ? formatDdMmYyyy(date) : cellText(cell(row, 'transactionDate')) || null,
         amount: parseAmount(cell(row, 'amount')),
         bankTransferStatus: status || null,
+        utr: utr || null,
         outcome: 'error',
         message: null,
       };
@@ -209,7 +218,19 @@ export class LosManualDisbursalUploadService {
 
       if (!isBankTransferDisbursed(status)) {
         result.outcome = 'skipped';
-        result.message = status ? `Bank transfer status is "${status}".` : 'Bank transfer status is blank.';
+        result.message = status ? `Status is "${status}".` : 'Status is blank.';
+        return;
+      }
+      if (!utr) {
+        result.message = 'UTR Number is missing.';
+        return;
+      }
+      if (!accountNumber) {
+        result.message = 'Beneficiary Account Number is missing.';
+        return;
+      }
+      if (!ifscCode) {
+        result.message = 'IFSC is missing.';
         return;
       }
       if (!date) {
@@ -229,7 +250,7 @@ export class LosManualDisbursalUploadService {
         date.getTime() === todayIst.getTime()
           ? now
           : new Date(date.getTime() + (NOON_IST_UTC_HOURS * 60 + NOON_IST_UTC_MINUTES) * 60_000);
-      pending.push({ result, disbursedAt, row, status });
+      pending.push({ result, disbursedAt, row, status, utr });
     });
 
     const applications = await this.prisma.client.application.findMany({
@@ -238,7 +259,7 @@ export class LosManualDisbursalUploadService {
     });
     const uuidByNumber = new Map(applications.map((app) => [app.applicationNumber.toUpperCase(), app.uuid]));
 
-    for (const { result, disbursedAt, row, status } of pending) {
+    for (const { result, disbursedAt, row, status, utr } of pending) {
       const applicationUuid = uuidByNumber.get(result.applicationNumber!);
       if (!applicationUuid) {
         result.message = 'Application not found.';
@@ -254,6 +275,7 @@ export class LosManualDisbursalUploadService {
           beneficiaryName: cellText(cell(row, 'beneficiaryName')) || null,
           debitAccountNumber: cellText(cell(row, 'debitAccountNumber')) || null,
           bankTransferStatus: status,
+          utr,
           fileName: file.originalname.slice(0, 120),
           uploadedByEmail: input.uploadedByEmail,
           dryRun,

@@ -13,6 +13,7 @@ export function buildManualDisbursalTransferJson(input: {
   beneficiaryAccountName: string | null;
   sourceAccountNumber: string | null;
   bankTransferStatus: string;
+  utr: string;
   fileName: string | null;
   uploadedByEmail: string;
   uploadedAt: Date;
@@ -25,12 +26,14 @@ export function buildManualDisbursalTransferJson(input: {
     currency: 'INR',
     narration: 'Manual disbursal (bank file upload)',
     transfer_date: input.transferDate.toISOString(),
+    unique_transaction_reference: input.utr,
     beneficiary_account_number: input.beneficiaryAccountNumber,
     beneficiary_account_ifsc: input.beneficiaryAccountIfsc,
     beneficiary_account_name: input.beneficiaryAccountName,
     source_virtual_account: input.sourceAccountNumber,
     manual: {
       bankTransferStatus: input.bankTransferStatus,
+      utr: input.utr,
       fileName: input.fileName,
       uploadedBy: input.uploadedByEmail,
       uploadedAt: input.uploadedAt.toISOString(),

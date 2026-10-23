@@ -876,6 +876,7 @@ export class LosDisbursementService {
     beneficiaryName: string | null;
     debitAccountNumber: string | null;
     bankTransferStatus: string;
+    utr: string;
     fileName: string | null;
     uploadedByEmail: string;
     dryRun: boolean;
@@ -929,15 +930,25 @@ export class LosDisbursementService {
       throw new BadRequestException('Bank account details are missing on the application.');
     }
     const fileAccount = input.bankAccountNumber?.replace(/\s/g, '').toUpperCase() ?? '';
+    if (!fileAccount) {
+      throw new BadRequestException('Beneficiary Account Number is missing in the file.');
+    }
     // Excel drops leading zeros when the account column is numeric.
-    if (fileAccount && fileAccount.replace(/^0+/, '') !== storedAccount.replace(/^0+/, '')) {
+    if (fileAccount.replace(/^0+/, '') !== storedAccount.replace(/^0+/, '')) {
       throw new BadRequestException(
         `Account number in the file (…${fileAccount.slice(-4)}) does not match the application (…${storedAccount.slice(-4)}).`,
       );
     }
     const fileIfsc = input.ifscCode?.trim().toUpperCase() ?? '';
-    if (fileIfsc && fileIfsc !== storedIfsc) {
+    if (!fileIfsc) {
+      throw new BadRequestException('IFSC is missing in the file.');
+    }
+    if (fileIfsc !== storedIfsc) {
       throw new BadRequestException(`IFSC in the file (${fileIfsc}) does not match the application (${storedIfsc}).`);
+    }
+    const utr = input.utr.trim().slice(0, 50);
+    if (!utr) {
+      throw new BadRequestException('UTR Number is missing in the file.');
     }
 
     const disbursedAt = input.disbursedAt;
@@ -994,6 +1005,7 @@ export class LosDisbursementService {
       beneficiaryAccountName: input.beneficiaryName,
       sourceAccountNumber: input.debitAccountNumber,
       bankTransferStatus: input.bankTransferStatus,
+      utr,
       fileName: input.fileName,
       uploadedByEmail: input.uploadedByEmail,
       uploadedAt: now,
@@ -1061,7 +1073,7 @@ export class LosDisbursementService {
             ${totalRepayment.toFixed(2)},
             ${disbursedAt},
             ${repayDate},
-            ${null},
+            ${utr},
             ${JSON.stringify(gatewayTransferJson)},
             ${details.bankAccountNumber},
             ${details.ifscCode},

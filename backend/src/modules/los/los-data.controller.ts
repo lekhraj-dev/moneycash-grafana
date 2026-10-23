@@ -805,9 +805,9 @@ export class LosDataController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_MANUAL_DISBURSAL_FILE_BYTES } }))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
-    summary: 'Mark manually paid applications DISBURSED from the IDFC bank summary sheet',
+    summary: 'Mark manually paid applications DISBURSED from the IDFC bank return sheet',
     description:
-      'Admin role only. Multipart field `file` (.xlsx, BLKPAY layout plus a "Bank Transfer Status" column). For each row whose bank status is paid (e.g. "Disbursed - YES"), creates the loan account dated to the row\'s Transaction Date and sets the application DISBURSED without sending an Easebuzz payout. Only APPROVED / DISBURSAL_FAILED applications are accepted; amount, account and IFSC must match the application. Dry run (default) only validates; pass dryRun=false to apply.',
+      'Admin role only. Multipart field `file` (.xlsx, IDFC BLKPAY return layout with Status, UTR Number, and Custom Header – 1). For each row whose Status is SUCCESS (or an equivalent paid status), creates the loan account dated to the row\'s Transaction Date, stores the UTR, and sets the application DISBURSED without sending an Easebuzz payout. Only APPROVED / DISBURSAL_FAILED applications are accepted; amount, account and IFSC must match the application. Dry run (default) only validates; pass dryRun=false to apply.',
   })
   uploadManualDisbursal(
     @Req() req: LosRequest,

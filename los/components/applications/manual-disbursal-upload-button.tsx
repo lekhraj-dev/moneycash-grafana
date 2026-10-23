@@ -31,7 +31,7 @@ function formatAmount(amount: number | null): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(amount);
 }
 
-/** Admin-only: upload the IDFC bank summary sheet, preview the rows, then mark paid ones DISBURSED. */
+/** Admin-only: upload the IDFC bank return sheet, preview the rows, then mark paid ones DISBURSED. */
 export function ManualDisbursalUploadButton({ onCompleted }: { onCompleted: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -87,7 +87,7 @@ export function ManualDisbursalUploadButton({ onCompleted }: { onCompleted: () =
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        title="Upload the IDFC bank summary (.xlsx) to mark manually paid applications as disbursed"
+        title="Upload the IDFC bank return (.xlsx) to mark SUCCESS rows as disbursed and store UTRs"
         className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(16,185,129,0.4)] bg-[rgba(16,185,129,0.07)] px-3 text-[0.8rem] font-bold text-[#047857] transition-colors hover:bg-[rgba(16,185,129,0.14)]"
       >
         Upload disbursed file
@@ -111,8 +111,9 @@ export function ManualDisbursalUploadButton({ onCompleted }: { onCompleted: () =
               {applied ? 'Manual disbursal applied' : 'Review manual disbursal file'}
             </h2>
             <p className="m-0 mt-1 text-[0.82rem] leading-snug text-brand-muted">
-              <strong className="text-brand-text">{file.name}</strong> — rows with a paid bank transfer status are marked
-              disbursed on their Transaction Date. No Easebuzz payout is sent.
+              <strong className="text-brand-text">{file.name}</strong> — rows with Status SUCCESS are marked disbursed on
+              their Transaction Date and the UTR is stored. Account number and IFSC must match the application. No
+              Easebuzz payout is sent.
             </p>
 
             {busy ? (
@@ -151,7 +152,8 @@ export function ManualDisbursalUploadButton({ onCompleted }: { onCompleted: () =
                         <th className="px-3 py-2 font-extrabold">Application ID</th>
                         <th className="px-3 py-2 font-extrabold">Disbursed date</th>
                         <th className="px-3 py-2 font-extrabold">Amount</th>
-                        <th className="px-3 py-2 font-extrabold">Bank status</th>
+                        <th className="px-3 py-2 font-extrabold">Status</th>
+                        <th className="px-3 py-2 font-extrabold">UTR</th>
                         <th className="px-3 py-2 font-extrabold">Result</th>
                       </tr>
                     </thead>
@@ -163,6 +165,7 @@ export function ManualDisbursalUploadButton({ onCompleted }: { onCompleted: () =
                           <td className="whitespace-nowrap px-3 py-2">{row.disbursedDate ?? '—'}</td>
                           <td className="whitespace-nowrap px-3 py-2">{formatAmount(row.amount)}</td>
                           <td className="px-3 py-2">{row.bankTransferStatus ?? '—'}</td>
+                          <td className="px-3 py-2 font-mono text-brand-text">{row.utr ?? '—'}</td>
                           <td className="px-3 py-2">
                             <span
                               className="inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[0.7rem] font-bold"

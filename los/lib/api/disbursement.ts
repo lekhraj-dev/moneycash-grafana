@@ -130,14 +130,15 @@ export type ManualDisbursalUploadResult = {
     disbursedDate: string | null;
     amount: number | null;
     bankTransferStatus: string | null;
+    utr: string | null;
     outcome: ManualDisbursalRowOutcome;
     message: string | null;
   }>;
 };
 
 /**
- * Uploads the IDFC bank summary sheet. `dryRun` only validates each row; with `dryRun: false`
- * rows paid at the bank are marked DISBURSED (no Easebuzz payout).
+ * Uploads the IDFC bank return sheet. `dryRun` only validates each row; with `dryRun: false`
+ * rows with Status SUCCESS are marked DISBURSED and the UTR is stored (no Easebuzz payout).
  */
 export async function uploadManualDisbursalFile(
   token: string,
