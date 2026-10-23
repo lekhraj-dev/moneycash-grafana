@@ -32,6 +32,7 @@ import { LosDisbursementService } from './services/los-disbursement.service';
 import { LosManualDisbursalExportService } from './services/los-manual-disbursal-export.service';
 import { LosManualDisbursalUploadService } from './services/los-manual-disbursal-upload.service';
 import { LosLoanService } from './services/los-loan.service';
+import { LosEntityNoteService } from './services/los-entity-note.service';
 import { LosLoanRepaymentSyncService } from './services/los-loan-repayment-sync.service';
 import { LosBureauReportService } from './services/los-bureau-report.service';
 import { LosLeadReportService } from './services/los-lead-report.service';
@@ -79,6 +80,7 @@ import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
     LosManualDisbursalExportService,
     LosManualDisbursalUploadService,
     LosLoanService,
+    LosEntityNoteService,
     LosLoanRepaymentSyncService,
     LosBureauReportService,
     LosLeadReportService,

@@ -1,0 +1,29 @@
+// ============================================================
+// ENTITY NOTES (LOS agent journey notes)
+// ============================================================
+//
+// Polymorphic notes scoped to lead / application / loan_account.
+// Journey feed APIs resolve the Lead → Application → Loan chain and
+// return notes across that chain. No FK to the target tables.
+
+enum EntityNoteType {
+  LEAD
+  APPLICATION
+  LOAN
+}
+
+model EntityNote {
+  id              BigInt         @id @default(autoincrement()) @db.UnsignedBigInt
+  uuid            String         @unique @default(uuid()) @db.Char(36)
+  entityType      EntityNoteType @map("entity_type")
+  entityId        BigInt         @map("entity_id") @db.UnsignedBigInt
+  note            String         @db.VarChar(2000)
+  createdByUserId BigInt         @map("created_by_user_id") @db.UnsignedBigInt
+  createdAt       DateTime       @default(now()) @map("created_at") @db.DateTime(3)
+
+  createdBy User @relation("EntityNoteCreatedBy", fields: [createdByUserId], references: [id])
+
+  @@index([entityType, entityId, createdAt])
+  @@index([createdByUserId])
+  @@map("entity_note")
+}

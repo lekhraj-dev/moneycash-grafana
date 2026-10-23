@@ -26,6 +26,7 @@ import { CheckCibilDto } from './dto/check-cibil.dto';
 import { RecheckPennyDropDto } from './dto/recheck-penny-drop.dto';
 import { RejectWorkspaceRecordDto } from './dto/reject-workspace-record.dto';
 import { WaiveLoanChargesDto } from './dto/waive-loan-charges.dto';
+import { CreateEntityNoteDto } from './dto/create-entity-note.dto';
 import { ManualDisbursalExportDto } from './dto/manual-disbursal-export.dto';
 import { LosLeadService } from './services/los-lead.service';
 import { LosApplicationService } from './services/los-application.service';
@@ -42,6 +43,7 @@ import {
 } from './services/los-manual-disbursal-upload.service';
 import type { UploadedFileLike } from '../../common/types/uploaded-file';
 import { LosLoanService } from './services/los-loan.service';
+import { LosEntityNoteService } from './services/los-entity-note.service';
 import { LosLoanRepaymentSyncService } from './services/los-loan-repayment-sync.service';
 import { LosBureauReportService } from './services/los-bureau-report.service';
 import { LosLeadReportService } from './services/los-lead-report.service';
@@ -593,6 +595,7 @@ export class LosDataController {
     private readonly losManualDisbursalExport: LosManualDisbursalExportService,
     private readonly losManualDisbursalUpload: LosManualDisbursalUploadService,
     private readonly losLoan: LosLoanService,
+    private readonly losEntityNote: LosEntityNoteService,
     private readonly losLoanRepaymentSync: LosLoanRepaymentSyncService,
     private readonly losBureauReport: LosBureauReportService,
     private readonly losLeadReport: LosLeadReportService,
@@ -854,6 +857,29 @@ export class LosDataController {
     return this.losLoan.getLoanDetails(loanUuid);
   }
 
+  @Get('loans/:loanUuid/notes')
+  @RequireLosPermission(LOS_PERMISSIONS.LOANS_VIEW)
+  @ApiOperation({
+    summary: 'List journey notes for a loan (lead + application + loan)',
+    description:
+      'Returns agent notes across the journey chain, newest first. Loaded separately from loan details.',
+  })
+  loanNotes(@Param('loanUuid') loanUuid: string) {
+    return this.losEntityNote.listForLoan(loanUuid);
+  }
+
+  @Post('loans/:loanUuid/notes')
+  @HttpCode(HttpStatus.CREATED)
+  @RequireLosPermission(LOS_PERMISSIONS.LOANS_VIEW)
+  @ApiOperation({ summary: 'Add an agent note scoped to this loan' })
+  createLoanNote(
+    @Req() req: LosRequest,
+    @Param('loanUuid') loanUuid: string,
+    @Body() body: CreateEntityNoteDto,
+  ) {
+    return this.losEntityNote.createForLoan(loanUuid, body.note, req.losUser.userId);
+  }
+
   @Post('loans/:loanUuid/refresh-payment')
   @HttpCode(HttpStatus.OK)
   @RequireLosPermission(LOS_PERMISSIONS.LOANS_REFRESH_PAYMENT)
@@ -906,6 +932,29 @@ export class LosDataController {
   @ApiOperation({ summary: 'Get application details by application uuid' })
   applicationByUuid(@Param('applicationUuid') applicationUuid: string) {
     return this.losApplication.getApplicationDetails(applicationUuid);
+  }
+
+  @Get('applications/:applicationUuid/notes')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
+  @ApiOperation({
+    summary: 'List journey notes for an application (lead + application + loan)',
+    description:
+      'Returns agent notes across the journey chain, newest first. Loaded separately from application details.',
+  })
+  applicationNotes(@Param('applicationUuid') applicationUuid: string) {
+    return this.losEntityNote.listForApplication(applicationUuid);
+  }
+
+  @Post('applications/:applicationUuid/notes')
+  @HttpCode(HttpStatus.CREATED)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
+  @ApiOperation({ summary: 'Add an agent note scoped to this application' })
+  createApplicationNote(
+    @Req() req: LosRequest,
+    @Param('applicationUuid') applicationUuid: string,
+    @Body() body: CreateEntityNoteDto,
+  ) {
+    return this.losEntityNote.createForApplication(applicationUuid, body.note, req.losUser.userId);
   }
 
   @Post('applications/:applicationUuid/reject')
@@ -1188,6 +1237,29 @@ export class LosDataController {
   @ApiOperation({ summary: 'Get lead details by lead uuid' })
   leadByUuid(@Param('leadUuid') leadUuid: string) {
     return this.losLead.getLeadDetails(leadUuid);
+  }
+
+  @Get('leads/:leadUuid/notes')
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_VIEW)
+  @ApiOperation({
+    summary: 'List journey notes for a lead (lead + applications + loans)',
+    description:
+      'Returns agent notes across the journey chain, newest first. Loaded separately from lead details.',
+  })
+  leadNotes(@Param('leadUuid') leadUuid: string) {
+    return this.losEntityNote.listForLead(leadUuid);
+  }
+
+  @Post('leads/:leadUuid/notes')
+  @HttpCode(HttpStatus.CREATED)
+  @RequireLosPermission(LOS_PERMISSIONS.LEADS_VIEW)
+  @ApiOperation({ summary: 'Add an agent note scoped to this lead' })
+  createLeadNote(
+    @Req() req: LosRequest,
+    @Param('leadUuid') leadUuid: string,
+    @Body() body: CreateEntityNoteDto,
+  ) {
+    return this.losEntityNote.createForLead(leadUuid, body.note, req.losUser.userId);
   }
 
   @Post('leads/:leadUuid/reject')
