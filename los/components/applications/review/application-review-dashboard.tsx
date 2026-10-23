@@ -16,6 +16,7 @@ import {
 import { ApplicationReviewHero } from '@/components/applications/review/application-review-hero';
 import { ApplicationReviewToolbar } from '@/components/applications/review/application-review-ui';
 import { RestartRejectedJourneyButton } from '@/components/shared/restart-rejected-journey-button';
+import { EntityNotesSection } from '@/components/shared/entity-notes-section';
 import { canRejectApplicationStatus, RejectRecordModal } from '@/components/shared/reject-record-modal';
 import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { buildReviewFlags, hasAadhaarKycMismatch } from '@/lib/application-review-flags';
@@ -345,6 +346,7 @@ export function ApplicationReviewDashboard({
         </nav>
 
         <div className="ar-toolbar flex flex-wrap items-center justify-end gap-2">
+          <EntityNotesSection scope="applications" entityUuid={applicationUuid} token={authToken} />
           <RestartRejectedJourneyButton
             token={authToken}
             applicationUuid={applicationUuid}

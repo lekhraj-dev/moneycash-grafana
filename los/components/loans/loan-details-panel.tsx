@@ -8,6 +8,7 @@ import { formatPersonName } from '@/lib/format-person-name';
 import { RefreshPaymentButton } from '@/components/loans/refresh-payment-button';
 import { LosStatusPill, losStatusPillStyles } from '@/components/shared/los-status-pill';
 import { MarkInternalTestingButton } from '@/components/shared/mark-internal-testing-button';
+import { EntityNotesSection } from '@/components/shared/entity-notes-section';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -1016,6 +1017,7 @@ export function LoanDetailsPanel({ loanUuid }: { loanUuid: string }) {
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[rgba(23,44,113,0.07)] pt-3">
+            <EntityNotesSection scope="loans" entityUuid={row.uuid} token={getToken()} />
             <ActionBtn href="/loans" size="sm">
               ← All loans
             </ActionBtn>

@@ -6,6 +6,7 @@ import { LosStatusPill } from '@/components/shared/los-status-pill';
 import { canRejectLeadStatus, RejectRecordModal } from '@/components/shared/reject-record-modal';
 import { RestartRejectedJourneyButton } from '@/components/shared/restart-rejected-journey-button';
 import { ApplicationCibilReportTab } from '@/components/applications/application-cibil-report-tab';
+import { EntityNotesSection } from '@/components/shared/entity-notes-section';
 import { buildLeadIntakeJourney } from '@/lib/customer-journey';
 import { formatCibilScoreLabel } from '@/lib/application-review-format';
 import { formatPersonName } from '@/lib/format-person-name';
@@ -300,6 +301,7 @@ export function LeadDetailsPanel({ leadUuid }: { leadUuid: string }) {
           Back to leads
         </Link>
         <div className="flex flex-wrap items-center gap-2">
+          <EntityNotesSection scope="leads" entityUuid={lead.uuid} token={getToken()} />
           <Link
             href={`/customers/${lead.customerUuid}`}
             className="inline-flex min-h-[38px] items-center rounded-full border border-[rgba(23,44,113,0.14)] bg-white px-4 text-[0.82rem] font-bold text-brand-navy no-underline hover:border-[rgba(20,150,243,0.28)]"
