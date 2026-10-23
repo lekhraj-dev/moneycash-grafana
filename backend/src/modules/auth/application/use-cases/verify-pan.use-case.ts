@@ -333,12 +333,13 @@ export class VerifyPanUseCase {
     }
 
     let verification: PanVerificationResult;
+    let panCardName: string | null = null;
     if (alreadyVerifiedSamePan) {
       verification = VERIFIED_VENDOR_SKIPPED;
       this.logger.debug(
         `PAN vendor call skipped (leadId=${leadRow.id.toString()}): already VERIFIED in DB for this PAN.`,
       );
-      await this.panNsdlCache.linkCustomerIfCached({
+      panCardName = await this.panNsdlCache.linkCustomerIfCached({
         customerId: customer.id,
         panNumber: panUpper,
         fullName: fullNameTrimmed,
@@ -355,17 +356,23 @@ export class VerifyPanUseCase {
         leadId: leadRow.id,
       });
       verification = resolved;
+      panCardName = resolved.panCardName;
       this.logger.debug(
         `PAN NSDL result (leadId=${leadRow.id.toString()}): source=${resolved.source}, status=${verification.panVerifiedStatus}, panStatus=${verification.panStatus}, nameMatch=${verification.nameMatch}, dobMatch=${verification.dobMatch}`,
       );
     }
 
-    const leadPanState =
-      alreadyVerifiedSamePan
-        ? leadPan
-        : verification.panVerifiedStatus === PAN_VERIFIED.NOT_CHECKED
-          ? leadPan
-          : await this.updatePanStatus(leadRow.id, verification.panVerifiedStatus, verification.note);
+    const panStatusWritten =
+      !alreadyVerifiedSamePan && verification.panVerifiedStatus !== PAN_VERIFIED.NOT_CHECKED;
+    const leadPanState = panStatusWritten
+      ? await this.updatePanStatus(leadRow.id, verification.panVerifiedStatus, verification.note, panCardName)
+      : leadPan;
+    if (panCardName && !panStatusWritten) {
+      await this.leads.updateLeadDetail({
+        where: { leadId: leadRow.id },
+        data: { panCardName },
+      });
+    }
 
     const shouldRejectForPan =
       verification.panVerifiedStatus === PAN_VERIFIED.NOT_VERIFIED ||
@@ -1006,7 +1013,12 @@ export class VerifyPanUseCase {
     });
   }
 
-  private async updatePanStatus(leadId: bigint, status: number, note?: string | null) {
+  private async updatePanStatus(
+    leadId: bigint,
+    status: number,
+    note?: string | null,
+    panCardName?: string | null,
+  ) {
     const vendorWasContacted =
       status === PAN_VERIFIED.VERIFIED ||
       status === PAN_VERIFIED.NOT_VERIFIED ||
@@ -1032,6 +1044,7 @@ export class VerifyPanUseCase {
         data: {
           panVerified: status,
           panVerifiedAt: vendorWasContacted ? new Date() : null,
+          ...(panCardName ? { panCardName } : {}),
         },
         select: leadDetailPanSelect,
       }),

@@ -87,6 +87,7 @@ describe('PanNsdlCacheService.resolveForCustomer', () => {
 
     assert.equal(result.source, 'customer_cache');
     assert.equal(result.cacheUuid, 'cache-uuid');
+    assert.equal(result.panCardName, 'RAMESH VERMA');
     assert.deepEqual(attached, [9n]);
     assert.equal(vendorCalls.count, 0);
   });
@@ -121,6 +122,7 @@ describe('PanNsdlCacheService.resolveForCustomer', () => {
     });
     assert.equal(result.source, 'vendor');
     assert.equal(result.cacheUuid, 'cache-uuid');
+    assert.equal(result.panCardName, 'RAMESH VERMA');
     assert.deepEqual(attached, [9n]);
     assert.equal(vendorCalls.count, 1);
   });

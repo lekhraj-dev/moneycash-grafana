@@ -27,6 +27,7 @@
     "cron:expire-leads": "npm run build && node build/src/cli/expire-leads.js",
     "cron:mark-loans-overdue": "npm run build && node build/src/cli/mark-loans-overdue.js",
     "noc:send-missing": "npm run build && node build/src/cli/send-missing-noc-letters.js",
+    "pan-card-name:backfill": "npm run build && node build/src/cli/backfill-pan-card-name.js",
     "nest": "nest"
   },
   "dependencies": {

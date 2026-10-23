@@ -7,6 +7,7 @@ import {
   panNsdlIdentitiesEqual,
   toIsoDateOnlyUtc,
 } from './pan-nsdl-cache.util';
+import { extractPanCardName } from './pan-card-name.util';
 import {
   PanVerificationService,
   type PanVerificationResult,
@@ -17,6 +18,8 @@ export type PanNsdlResolveSource = 'customer_cache' | 'identity_cache' | 'vendor
 export type PanNsdlResolveResult = PanVerificationResult & {
   source: PanNsdlResolveSource;
   cacheUuid: string | null;
+  /** Registered NSDL name, else the name submitted for this check. */
+  panCardName: string | null;
 };
 
 @Injectable()
@@ -86,26 +89,38 @@ export class PanNsdlCacheService {
       this.logger.debug(
         `PAN NSDL cache stored (leadId=${input.leadId.toString()} uuid=${row.uuid})`,
       );
-      return { ...vendor, source: 'vendor', cacheUuid: row.uuid };
+      return {
+        ...vendor,
+        source: 'vendor',
+        cacheUuid: row.uuid,
+        panCardName: panCardNameFromVendor(vendor.vendorBody, identity.fullName),
+      };
     }
 
-    return { ...vendor, source: 'vendor', cacheUuid: null };
+    return {
+      ...vendor,
+      source: 'vendor',
+      cacheUuid: null,
+      panCardName: panCardNameFromVendor(vendor.vendorBody, identity.fullName),
+    };
   }
 
-  /** Attach the customer to an existing cache row without calling NSDL. */
+  /** Attach the customer to an existing cache row without calling NSDL. Returns the PAN card name when the row exists. */
   async linkCustomerIfCached(input: {
     customerId: bigint;
     panNumber: string;
     fullName: string;
     dateOfBirth: Date;
-  }): Promise<void> {
+  }): Promise<string | null> {
     const row = await this.cache.findByIdentity(input);
-    if (!row) return;
+    if (!row) return null;
     await this.cache.attachToCustomer(input.customerId, row.id);
+    return panCardNameFromVendor(row.nsdlResponse, row.fullName);
   }
 
   private fromCacheRow(row: PanNsdlCacheRow, source: PanNsdlResolveSource): PanNsdlResolveResult {
     const parsed = this.panVerification.resultFromVendorBody(row.nsdlResponse);
+    const panCardName = panCardNameFromVendor(row.nsdlResponse, row.fullName);
     if (
       parsed.panVerifiedStatus === PAN_VERIFIED.VERIFIED ||
       parsed.panVerifiedStatus === PAN_VERIFIED.NOT_VERIFIED
@@ -115,6 +130,7 @@ export class PanNsdlCacheService {
         nameMatch: row.nameVerified,
         source,
         cacheUuid: row.uuid,
+        panCardName,
       };
     }
 
@@ -130,8 +146,17 @@ export class PanNsdlCacheService {
       note: journeyVerified ? null : `cached pan+dob; category=${category}`,
       source,
       cacheUuid: row.uuid,
+      panCardName,
     };
   }
+}
+
+function panCardNameFromVendor(responsePayload: unknown, submittedName: string): string | null {
+  return extractPanCardName({
+    responsePayload,
+    requestPayload: { input: { name: submittedName } },
+    fallback: submittedName,
+  });
 }
 
 function extractCategory(body: Prisma.JsonValue): string | null {

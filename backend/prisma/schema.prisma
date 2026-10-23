@@ -21,7 +21,10 @@
 // `prisma.config.ts` — required by Prisma 7 (see issue prisma/prisma#28673).
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // Lets a query opt into one SQL statement via `relationLoadStrategy: 'join'`.
+  // Default stays separate queries. The lead-report export uses join.
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {
