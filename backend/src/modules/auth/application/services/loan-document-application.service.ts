@@ -92,8 +92,6 @@ export class LoanDocumentApplicationService {
     if (synced.changed && !details.loanDocumentsAcceptedAt) {
       details.keyFactPdfRelativePath = null;
       details.loanAgreementPdfRelativePath = null;
-      details.loanDocumentsReviewedAt = null;
-      details.loanDocumentsReviewedIp = null;
     }
     return details;
   }
@@ -171,8 +169,8 @@ export class LoanDocumentApplicationService {
       emailVerificationType: details?.emailVerificationType ?? null,
       loanDocumentsAcceptedAt: details?.loanDocumentsAcceptedAt ?? null,
       loanDocumentsAcceptedIp: details?.loanDocumentsAcceptedIp ?? null,
-      loanDocumentsReviewedAt: reviewed.loanDocumentsReviewedAt,
-      loanDocumentsReviewedIp: reviewed.loanDocumentsReviewedIp,
+      loanDocumentsReviewedAt: details?.loanDocumentsReviewedAt ?? null,
+      loanDocumentsReviewedIp: details?.loanDocumentsReviewedIp ?? null,
       keyFactPdfRelativePath: details?.keyFactPdfRelativePath ?? null,
       keyFactDisbursementPdfRelativePath: details?.keyFactDisbursementPdfRelativePath ?? null,
       loanAgreementPdfRelativePath: details?.loanAgreementPdfRelativePath ?? null,

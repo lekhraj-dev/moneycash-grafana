@@ -93,13 +93,34 @@ function NsdlNameMatchMark({ matched }: { matched: boolean | null }) {
   );
 }
 
+function ownerSourceLabel(
+  channel: LosLeadDetails['attributionChannel'] | null | undefined,
+  attributionUtmSource: string | null | undefined,
+  sourceName: string | null | undefined,
+): string | null {
+  if (channel === 'REPEAT') return 'Repeat';
+  if (channel === 'ORGANIC') return 'Organic';
+  return attributionUtmSource ?? sourceName ?? null;
+}
+
 function sourceSummary(lead: LosLeadDetails) {
+  const owner =
+    lead.ownerSource ??
+    ownerSourceLabel(lead.attributionChannel, lead.utm?.source, lead.sourceName);
+  if (owner) return owner;
   if (lead.sourceName) {
     return lead.sourceType ? `${lead.sourceName} · ${lead.sourceType}` : lead.sourceName;
   }
   const u = lead.utm;
   if (u?.source) return u.medium ? `${u.source} · ${u.medium}` : u.source;
   return 'Unattributed';
+}
+
+function channelLabel(channel: LosLeadDetails['attributionChannel'] | null | undefined): string {
+  if (channel === 'REPEAT') return 'Repeat';
+  if (channel === 'ORGANIC') return 'Organic';
+  if (channel === 'MARKETING') return 'Marketing';
+  return '—';
 }
 
 function SectionCard({
@@ -412,7 +433,21 @@ export function LeadDetailsPanel({ leadUuid }: { leadUuid: string }) {
 
         <div className="grid gap-4 content-start">
           <SectionCard eyebrow="Attribution" title="Source & campaign" description="How this lead entered the funnel.">
-            <DetailGrid rows={[{ label: 'Lead source', value: sourceSummary(lead) }]} />
+            <DetailGrid
+              rows={[
+                { label: 'Channel', value: channelLabel(lead.attributionChannel) },
+                { label: 'Owner source', value: sourceSummary(lead) },
+                { label: 'Latest source', value: lead.latestSource ?? '—' },
+                { label: 'Latest medium', value: lead.latestMedium ?? '—' },
+                { label: 'Latest campaign', value: lead.latestCampaign ?? '—' },
+                { label: 'Latest UTM at', value: formatDateTime(lead.latestUtmAt) },
+                { label: 'Previous owner', value: lead.previousOwnerSource ?? '—' },
+                { label: 'Owner changed', value: formatDateTime(lead.ownerChangedAt) },
+                ...(lead.sourceName
+                  ? [{ label: 'Lead source', value: lead.sourceType ? `${lead.sourceName} · ${lead.sourceType}` : lead.sourceName }]
+                  : []),
+              ]}
+            />
             {lead.utm ? <div className="mt-3"><UtmGrid utm={lead.utm} /></div> : null}
           </SectionCard>
 

@@ -150,7 +150,8 @@ export type SyncedExpectedRepayment = {
  * date is frozen on `loan_account.loan_maturity_date`.
  *
  * When the date changes and documents are not yet accepted, unsigned KFS files
- * and the review stamp are cleared so the customer re-reviews the new date.
+ * are dropped so they regenerate with the new date. The sanction-letter review
+ * time stays until eSign.
  */
 export async function syncExpectedRepaymentDateUntilDisbursed(
   prisma: ExpectedRepaymentSyncClient,
@@ -192,8 +193,6 @@ export async function syncExpectedRepaymentDateUntilDisbursed(
               keyFactPdfRelativePath: null,
               loanAgreementPdfRelativePath: null,
               keyFactEsigned: false,
-              loanDocumentsReviewedAt: null,
-              loanDocumentsReviewedIp: null,
             }
           : {}),
       },

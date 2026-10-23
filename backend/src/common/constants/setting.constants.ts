@@ -183,4 +183,16 @@ export const SettingKey = {
         description:
             'Easebuzz payout mode for LOS loan disbursement: IMPS or NEFT. Read on every Disburse click, so a change applies to the next payout.',
     },
+    UTM_ATTRIBUTION_LOCK_DAYS: {
+        key: 'UTM_ATTRIBUTION_LOCK_DAYS',
+        default: '30',
+        description:
+            'Days a credited owner (UTM or ORGANIC) keeps the customer before a new UTM can replace it',
+    },
+    UTM_ATTRIBUTION_REPEAT_REOPEN_DAYS: {
+        key: 'UTM_ATTRIBUTION_REPEAT_REOPEN_DAYS',
+        default: '180',
+        description:
+            'Days after the last disbursal before a repeat customer returns to the open attribution market',
+    },
 } as const;

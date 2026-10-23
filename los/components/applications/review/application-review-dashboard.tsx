@@ -15,6 +15,7 @@ import {
 } from '@/components/applications/review/application-review-panels';
 import { ApplicationReviewHero } from '@/components/applications/review/application-review-hero';
 import { ApplicationReviewToolbar } from '@/components/applications/review/application-review-ui';
+import { SendCustomerMessageButton } from '@/components/applications/send-customer-message-button';
 import { RestartRejectedJourneyButton } from '@/components/shared/restart-rejected-journey-button';
 import { EntityNotesSection } from '@/components/shared/entity-notes-section';
 import { canRejectApplicationStatus, RejectRecordModal } from '@/components/shared/reject-record-modal';
@@ -30,7 +31,6 @@ import {
   approveAadhaarNameMatch,
   approveBankNameMatch,
   checkDisbursementStatus,
-  disburseApplication,
   getApplicationCibilReport,
   type LosApplicationDetails,
 } from '@/lib/api';
@@ -86,7 +86,6 @@ export function ApplicationReviewDashboard({
   const [approveBusy, setApproveBusy] = useState(false);
   const [approveNameMatchBusy, setApproveNameMatchBusy] = useState(false);
   const [approveAadhaarNameBusy, setApproveAadhaarNameBusy] = useState(false);
-  const [disburseBusy, setDisburseBusy] = useState(false);
   const [checkDisbursalBusy, setCheckDisbursalBusy] = useState(false);
   const [actionNote, setActionNote] = useState<string | null>(null);
   const canDecide = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE);
@@ -118,8 +117,6 @@ export function ApplicationReviewDashboard({
   const canApproveNameMatch =
     canDecide && (Boolean(row.nameMatchPendingReview) || statusCode === 'UNDER_REVIEW');
   const canApproveAadhaarName = canDecide && Boolean(row.aadhaarNameMatchPendingReview);
-  const canDisburse =
-    canDecide && !row.loanAccount && (statusCode === 'APPROVED' || statusCode === 'DISBURSAL_FAILED');
   const canCheckDisbursal = canDecide && statusCode === 'DISBURSAL_INPROCESS' && !row.loanAccount;
   const canReject = canDecide && canRejectApplicationStatus(row.statusCode);
 
@@ -213,32 +210,6 @@ export function ApplicationReviewDashboard({
       setApproveBusy(false);
     }
   }, [applicationUuid, approveBusy, authToken, onRefresh, row.applicationNumber]);
-
-  const handleDisburse = useCallback(async () => {
-    if (!authToken || disburseBusy) return;
-    const confirmed = window.confirm(
-      statusCode === 'DISBURSAL_FAILED'
-        ? `Retry disbursement for ${row.applicationNumber}?\n\nThis sends a new payout (IMPS or NEFT, per the DISBURSEMENT_PAYMENT_MODE setting). The loan is marked disbursed only when Easebuzz reports Success.`
-        : `Disburse loan for ${row.applicationNumber}?\n\nThis sends one payout (IMPS or NEFT, per the DISBURSEMENT_PAYMENT_MODE setting). The loan is created and marked DISBURSED only when Easebuzz reports Success. Until then the application stays Disbursal in process.`,
-    );
-    if (!confirmed) return;
-    setDisburseBusy(true);
-    setActionError(null);
-    setActionNote(null);
-    try {
-      const result = await disburseApplication(authToken, applicationUuid);
-      onRefresh();
-      if (result.statusCode === 'DISBURSAL_FAILED') {
-        setActionError(result.message ?? 'Disbursal failed at the bank.');
-      } else if (result.statusCode === 'DISBURSAL_INPROCESS') {
-        setActionNote(result.message ?? 'Payout is with the bank. The loan is disbursed only after Success.');
-      }
-    } catch (e) {
-      setActionError(e instanceof Error ? e.message : 'Failed to disburse loan.');
-    } finally {
-      setDisburseBusy(false);
-    }
-  }, [applicationUuid, authToken, disburseBusy, onRefresh, row.applicationNumber, statusCode]);
 
   const handleCheckDisbursal = useCallback(async () => {
     if (!authToken || checkDisbursalBusy) return;
@@ -347,6 +318,11 @@ export function ApplicationReviewDashboard({
 
         <div className="ar-toolbar flex flex-wrap items-center justify-end gap-2">
           <EntityNotesSection scope="applications" entityUuid={applicationUuid} token={authToken} />
+          <SendCustomerMessageButton
+            token={authToken}
+            applicationUuid={applicationUuid}
+            mobileNumber={row.mobileNumber}
+          />
           <RestartRejectedJourneyButton
             token={authToken}
             applicationUuid={applicationUuid}
@@ -366,9 +342,6 @@ export function ApplicationReviewDashboard({
             approveAadhaarNameBusy={approveAadhaarNameBusy}
             onApprove={canApprove ? () => void handleApprove() : undefined}
             approveBusy={approveBusy}
-            onDisburse={canDisburse ? () => void handleDisburse() : undefined}
-            disburseBusy={disburseBusy}
-            disburseLabel={statusCode === 'DISBURSAL_FAILED' ? 'Disburse again' : 'Disburse'}
             onCheckDisbursal={canCheckDisbursal ? () => void handleCheckDisbursal() : undefined}
             checkDisbursalBusy={checkDisbursalBusy}
           />

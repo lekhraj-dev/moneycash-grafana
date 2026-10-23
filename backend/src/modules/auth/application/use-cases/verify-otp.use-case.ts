@@ -16,6 +16,7 @@ import {
 } from '../../../../common/loan/customer-open-loan.util';
 import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
 import { canReapplyAfterRejection } from '../../../../common/lead/lead-reapply-policy.util';
+import { applyLoginAttribution, normalizeUtmTouch } from '../../../../common/lead/lead-attribution.util';
 import { OTP_TYPE } from '../../../../common/constants/otp.constants';
 import { CustomerSessionService } from '../../infrastructure/session/customer-session.service';
 import { safeEqualOtp } from '../../infrastructure/crypto/otp-compare.util';
@@ -87,6 +88,7 @@ export class VerifyOtpUseCase {
     const reapplyDays = leadPolicy.reapplyAfterRejectedDays;
     const blacklistThreshold = leadPolicy.blacklistRejectionThreshold;
     const blacklistDurationDays = leadPolicy.blacklistDurationDays;
+    const attributionWindow = await this.settingsRepository.loadUtmAttributionSettings();
 
     this.logger.log('leadPolicy', leadPolicy);
     this.logger.log('reapplyDays', reapplyDays);
@@ -155,23 +157,13 @@ export class VerifyOtpUseCase {
         throw new InternalServerErrorException('Failed to resolve lead for customer.');
       }
 
-      const utmSource = request.utmSource?.trim() || null;
-      const utmMedium = request.utmMedium?.trim() || null;
-      const utmCampaign = request.utmCampaign?.trim() || null;
-      const utmTerm = request.utmTerm?.trim() || null;
-      const utmContent = request.utmContent?.trim() || null;
-      if (utmSource || utmMedium || utmCampaign || utmTerm || utmContent) {
-        await tx.leadUtm.create({
-          data: {
-            leadId: recentLead.id,
-            utmSource,
-            utmMedium,
-            utmCampaign,
-            utmTerm,
-            utmContent,
-          },
-        });
-      }
+      await applyLoginAttribution(tx, {
+        customerId: cust.id,
+        leadId: recentLead.id,
+        touch: normalizeUtmTouch(request),
+        now: verifiedAt,
+        window: attributionWindow,
+      });
 
       return { customer: cust, lead: recentLead };
     });

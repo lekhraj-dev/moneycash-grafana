@@ -32,6 +32,7 @@ export * from './kyc-enable-aadhaar-reattempt';
 export * from './grant-penny-drop-attempt';
 export * from './recheck-penny-drop';
 export * from './restart-rejected-journey';
+export * from './send-customer-message';
 export * from './cibil-vendor-checks';
 export * from './kyc-face-match-check';
 export * from './face-liveness-check';

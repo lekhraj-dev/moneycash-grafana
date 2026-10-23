@@ -13,17 +13,40 @@ model Customer {
   isBlacklisted   Boolean   @default(false) @map("is_blacklisted")
   /// Set after a successful PAN+DOB NSDL cache row; null on new customers.
   panNsdlCacheId  BigInt?   @map("pan_nsdl_cache_id") @db.UnsignedBigInt
+  /// Current credited UTM row when channel is MARKETING; null for ORGANIC / no owner.
+  attributionUtmId       BigInt?                 @map("attribution_utm_id") @db.UnsignedBigInt
+  /// Lead that was active when the owner was assigned.
+  attributionLeadId      BigInt?                 @map("attribution_lead_id") @db.UnsignedBigInt
+  /// MARKETING or ORGANIC when the customer has an owner; null = no owner yet.
+  attributionChannel     LeadAttributionChannel? @map("attribution_channel")
+  attributionAssignedAt  DateTime?               @map("attribution_assigned_at")
+  /// No UTM can replace the owner before this time (applies to UTM and ORGANIC).
+  attributionLockedUntil DateTime?               @map("attribution_locked_until")
+  latestSource           String?                 @map("latest_source") @db.VarChar(255)
+  latestMedium           String?                 @map("latest_medium") @db.VarChar(255)
+  latestCampaign         String?                 @map("latest_campaign") @db.VarChar(255)
+  latestUtmAt            DateTime?               @map("latest_utm_at")
+  /// Prior credited owner source string (UTM source or `organic`) when replaced / reopen-assign.
+  previousOwnerSource    String?                 @map("previous_owner_source") @db.VarChar(255)
+  ownerChangedAt         DateTime?               @map("owner_changed_at")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  panNsdlCache  PanNsdlCache? @relation(fields: [panNsdlCacheId], references: [id], onDelete: SetNull)
-  leads         Lead[]
-  applications  Application[]
-  customerKycs  CustomerKyc[]
-  bureauReports BureauReport[]
-  loanAccounts  LoanAccount[]
+  panNsdlCache    PanNsdlCache? @relation(fields: [panNsdlCacheId], references: [id], onDelete: SetNull)
+  attributionUtm  LeadUtm?      @relation("CustomerAttributionUtm", fields: [attributionUtmId], references: [id], onDelete: SetNull)
+  attributionLead Lead?         @relation("CustomerAttributionLead", fields: [attributionLeadId], references: [id], onDelete: SetNull)
+  leads           Lead[]
+  applications    Application[]
+  customerKycs    CustomerKyc[]
+  bureauReports   BureauReport[]
+  loanAccounts    LoanAccount[]
 
   @@index([panNsdlCacheId])
+  @@index([attributionUtmId])
+  @@index([attributionLeadId])
+  @@index([attributionChannel])
+  @@index([latestSource])
+  @@index([previousOwnerSource])
   @@index([createdAt])
   @@map("customer")
 }

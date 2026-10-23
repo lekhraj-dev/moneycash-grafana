@@ -1,6 +1,7 @@
 export const SMS_PRODUCT = {
   OTP: 'OTP',
   TRANSACTIONAL: 'Transactional',
+  PROMOTIONAL: 'Promotional',
 } as const;
 
 export type SmsProduct = (typeof SMS_PRODUCT)[keyof typeof SMS_PRODUCT];
@@ -12,4 +13,6 @@ export const SMS_TEMPLATE_ID = {
   REJECTION: '1007442260135588994',
   UNDER_REVIEW: '1007403812823956210',
   INTERNAL_ERROR: '1007451652989283798',
+  /** Promotional reminder to open or resume the loan application on moneycash.in. */
+  RESUME_APPLICATION: '1077094180',
 } as const;

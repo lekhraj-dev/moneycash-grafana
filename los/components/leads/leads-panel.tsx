@@ -41,7 +41,21 @@ function formatDateTime(iso: string) {
   });
 }
 
+function ownerSourceLabel(
+  channel: LosLead['attributionChannel'] | null | undefined,
+  attributionUtmSource: string | null | undefined,
+  sourceName: string | null | undefined,
+): string | null {
+  if (channel === 'REPEAT') return 'Repeat';
+  if (channel === 'ORGANIC') return 'Organic';
+  return attributionUtmSource ?? sourceName ?? null;
+}
+
 function sourceLabel(lead: LosLead) {
+  const owner =
+    lead.ownerSource ??
+    ownerSourceLabel(lead.attributionChannel, lead.utmSource, lead.sourceName);
+  if (owner) return owner;
   if (lead.sourceName) return lead.sourceType ? `${lead.sourceName} · ${lead.sourceType}` : lead.sourceName;
   if (lead.utmSource) return lead.utmMedium ? `${lead.utmSource} · ${lead.utmMedium}` : lead.utmSource;
   return 'Unattributed';
@@ -416,13 +430,20 @@ export function LeadsPanel() {
     },
     {
       key: 'source',
-      label: 'Source',
+      label: 'Owner source',
       headerClassName: 'whitespace-nowrap',
       getFilterValue: (row) => sourceLabel(row),
       getSortValue: (row) => sourceLabel(row).toLowerCase(),
       filter: { type: 'text', placeholder: 'Search source…' },
       cellClassName: 'text-brand-muted text-[0.8rem]',
-      render: (lead) => <span className="block min-w-[120px]">{sourceLabel(lead)}</span>,
+      render: (lead) => (
+        <span className="block min-w-[140px]">
+          <span className="block font-semibold text-brand-text">{sourceLabel(lead)}</span>
+          {lead.latestSource && lead.latestSource !== (lead.ownerSource ?? lead.utmSource) ? (
+            <span className="mt-0.5 block text-[0.72rem] text-brand-muted">Latest: {lead.latestSource}</span>
+          ) : null}
+        </span>
+      ),
     },
     {
       key: 'created',
@@ -459,7 +480,7 @@ export function LeadsPanel() {
     <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-4">
       {queueTotal != null && !fetchError && (
         <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4">
-          <StatCard label="Total Leads" value={queueTotal} color="#1496f3" />
+          <StatCard label="Total Leads" value={queueTotal} color="#4277b8" />
           <StatCard label="Today" value={createdToday} color="#6366f1" sub="" />
           <StatCard label="PAN Verified" value={panVerified} color="#10b981" sub="" />
           <StatCard label="CIBIL ≥ 700" value={highCibil} color="#f59e0b" sub="" />

@@ -1,9 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { LeadAttributionChannel, type Prisma } from '@prisma/client';
 import type { Response } from 'express';
 import { APPLICATION_STATUS } from '../../../common/constants/application.constants';
 import { LOAN_STATUS } from '../../../common/constants/loan.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
+import { attributionOwnerSourceLabel } from '../../../common/lead/lead-attribution.util';
 import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import {
@@ -153,6 +154,7 @@ const leadReportInclude = {
   customer: { select: { uuid: true, mobileNumber: true } },
   leadStatus: { select: { name: true, displayName: true } },
   rejectionReason: { select: { name: true } },
+  source: { select: { name: true } },
   leadDetail: {
     select: {
       fullName: true,
@@ -183,9 +185,7 @@ const leadReportInclude = {
     take: 1,
     select: { requestPayload: true, responsePayload: true },
   },
-  leadUtms: {
-    orderBy: { createdAt: 'desc' as const },
-    take: 1,
+  attributionUtm: {
     select: { utmSource: true, utmMedium: true, utmCampaign: true, utmTerm: true, utmContent: true },
   },
   applications: {
@@ -273,7 +273,12 @@ function mapLeadReport(
   const customerType = lead.customerType.customerTypeKey;
   const customerTypeLabel = lead.customerType.displayName;
   const panLog = lead.vendorApiLogs[0];
-  const latestUtm = lead.leadUtms[0] ?? null;
+  const ownerUtm = lead.attributionUtm;
+  const ownerSource = attributionOwnerSourceLabel(
+    lead.attributionChannel,
+    ownerUtm?.utmSource,
+    lead.source?.name,
+  );
   const fees = computeFeeAmountsFromLoanDetail(
     details
       ? {
@@ -322,11 +327,19 @@ function mapLeadReport(
     rejectionNote: lead.leadStatusNote?.trim() || null,
     customerType,
     customerTypeLabel: customerTypeLabel,
-    utmSource: latestUtm?.utmSource ?? null,
-    utmMedium: latestUtm?.utmMedium ?? null,
-    utmCampaign: latestUtm?.utmCampaign ?? null,
-    utmTerm: latestUtm?.utmTerm ?? null,
-    utmContent: latestUtm?.utmContent ?? null,
+    attributionChannel: lead.attributionChannel,
+    ownerSource,
+    utmSource: ownerUtm?.utmSource ?? null,
+    utmMedium: ownerUtm?.utmMedium ?? null,
+    utmCampaign: ownerUtm?.utmCampaign ?? null,
+    utmTerm: ownerUtm?.utmTerm ?? null,
+    utmContent: ownerUtm?.utmContent ?? null,
+    latestSource: lead.latestSource,
+    latestMedium: lead.latestMedium,
+    latestCampaign: lead.latestCampaign,
+    latestUtmAt: lead.latestUtmAt?.toISOString() ?? null,
+    previousOwnerSource: lead.previousOwnerSource,
+    ownerChangedAt: lead.ownerChangedAt?.toISOString() ?? null,
     applicationUuid: application?.uuid ?? null,
     applicationNumber: application?.applicationNumber ?? null,
     applicationStatusCode: application?.applicationStatus.name ?? null,
@@ -408,11 +421,16 @@ const LEAD_REPORT_HEADERS = [
   'Repayment status',
   'Latest repayment amount',
   'Latest repayment at',
+  'Channel',
+  'Owner source',
   'UTM source',
   'UTM medium',
   'UTM campaign',
   'UTM term',
   'UTM content',
+  'Latest source',
+  'Previous owner source',
+  'Owner changed at',
   'Created',
   'Lead UUID',
   'Customer UUID',
@@ -434,13 +452,21 @@ export class LosLeadReportService {
     const sortBy = query.sortBy?.trim() || 'created';
     const where = await this.listWhere(query);
 
-    const [filteredTotal, summary, liveRepayDate] = await Promise.all([
-      this.prisma.read.lead.count({ where }),
-      this.leadReportSummary(),
-      resolveRepaymentDueDateUtc(this.prisma.client),
-    ]);
+    const startedAt = Date.now();
+    const countStartedAt = Date.now();
+    const [filteredTotal, summary, liveRepayDate, summaryMs] = await (async () => {
+      const summaryStartedAt = Date.now();
+      const [total, cards, repayDate] = await Promise.all([
+        this.prisma.read.lead.count({ where }),
+        this.leadReportSummary(),
+        resolveRepaymentDueDateUtc(this.prisma.client),
+      ]);
+      return [total, cards, repayDate, Date.now() - summaryStartedAt] as const;
+    })();
+    const countMs = Date.now() - countStartedAt;
     const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
     const page = Math.min(requestedPage, totalPages);
+    const findStartedAt = Date.now();
     const leads = await this.prisma.read.lead.findMany({
       where,
       orderBy: this.leadOrderBy(sortBy, sortDir),
@@ -448,9 +474,16 @@ export class LosLeadReportService {
       take: pageSize,
       include: leadReportInclude,
     });
+    const findMs = Date.now() - findStartedAt;
+    const mapStartedAt = Date.now();
     const filled = backfilledHighestDpdByUuid();
+    const items = leads.map((lead) => mapLeadReport(lead, liveRepayDate, filled));
+    const mapMs = Date.now() - mapStartedAt;
+    // #region agent log
+    fetch('http://127.0.0.1:7874/ingest/5773de29-5e55-4542-84d3-46fc93d4f34b',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0c68ca'},body:JSON.stringify({sessionId:'0c68ca',hypothesisId:'A',location:'los-lead-report.service.ts:listLeadReports',message:'Lead report list timings',data:{page,pageSize,sortBy,filteredTotal,rowCount:leads.length,countAndSummaryMs:countMs,summaryWallMs:summaryMs,findManyMs:findMs,mapMs,totalMs:Date.now()-startedAt,vendorPayloadRows:leads.filter((lead)=>lead.vendorApiLogs.length>0).length},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
     return {
-      items: leads.map((lead) => mapLeadReport(lead, liveRepayDate, filled)),
+      items,
       page,
       pageSize,
       total: filteredTotal,
@@ -461,6 +494,7 @@ export class LosLeadReportService {
 
   /** Unfiltered book totals for the summary cards. Not affected by the table filters. */
   private async leadReportSummary() {
+    const summaryStartedAt = Date.now();
     const base: Prisma.LeadWhereInput = { isInternalTesting: false };
     const today = istCalendarDateUtc();
     const [total, withApplication, disbursed, overdue, paid] = await Promise.all([
@@ -497,7 +531,10 @@ export class LosLeadReportService {
         },
       }),
     ]);
-    return { total, withApplication, disbursed, overdue, paid };
+    // #region agent log
+    fetch('http://127.0.0.1:7874/ingest/5773de29-5e55-4542-84d3-46fc93d4f34b',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0c68ca'},body:JSON.stringify({sessionId:'0c68ca',hypothesisId:'B',location:'los-lead-report.service.ts:leadReportSummary',message:'Lead report summary counts finished',data:{total,withApplication,disbursed,overdue,paid,summaryMs:Date.now()-summaryStartedAt},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
+    return { total, withApplication, disbursed, paid };
   }
 
   private async listWhere(query: ListLeadReportsQueryDto): Promise<Prisma.LeadWhereInput> {
@@ -550,6 +587,17 @@ export class LosLeadReportService {
           return { leadStatus: { displayName: sortDir } };
         case 'reasonNote':
           return { leadStatusNote: sortDir };
+        case 'attributionChannel':
+        case 'channel':
+          return { attributionChannel: sortDir };
+        case 'ownerSource':
+          return { attributionUtm: { utmSource: sortDir } };
+        case 'latestSource':
+          return { latestSource: sortDir };
+        case 'previousOwnerSource':
+          return { previousOwnerSource: sortDir };
+        case 'ownerChangedAt':
+          return { ownerChangedAt: sortDir };
         case 'created':
         default:
           return { createdAt: sortDir };
@@ -614,11 +662,28 @@ export class LosLeadReportService {
       if (!haystack.includes(query.reason.trim().toLowerCase())) return false;
     }
     if (query.reasonNote && !matchesExportTextFilter(row.rejectionNote, query.reasonNote)) return false;
+    if (
+      query.attributionChannel &&
+      !matchesExportMultiSelectFilter(row.attributionChannel, query.attributionChannel)
+    )
+      return false;
+    if (query.ownerSource && !matchesExportTextFilter(row.ownerSource, query.ownerSource)) return false;
     if (query.utmSource && !matchesExportTextFilter(row.utmSource, query.utmSource)) return false;
     if (query.utmMedium && !matchesExportTextFilter(row.utmMedium, query.utmMedium)) return false;
     if (query.utmCampaign && !matchesExportTextFilter(row.utmCampaign, query.utmCampaign)) return false;
     if (query.utmTerm && !matchesExportTextFilter(row.utmTerm, query.utmTerm)) return false;
     if (query.utmContent && !matchesExportTextFilter(row.utmContent, query.utmContent)) return false;
+    if (query.latestSource && !matchesExportTextFilter(row.latestSource, query.latestSource)) return false;
+    if (
+      query.previousOwnerSource &&
+      !matchesExportTextFilter(row.previousOwnerSource, query.previousOwnerSource)
+    )
+      return false;
+    if (
+      query.ownerChangedAt &&
+      !matchesExportDatetimeRangeFilter(row.ownerChangedAt, query.ownerChangedAt, 'ownerChangedAt')
+    )
+      return false;
     if (
       query.applicationStatus &&
       !matchesExportMultiSelectFilter(row.applicationStatusCode, query.applicationStatus)
@@ -682,11 +747,16 @@ export class LosLeadReportService {
       row.repaymentStatusCode === 'NOT_APPLICABLE' ? null : row.repaymentStatusLabel,
       toExcelNumber(row.latestRepaymentAmount),
       toExcelDate(row.latestRepaymentAt),
+      row.attributionChannel,
+      row.ownerSource,
       row.utmSource,
       row.utmMedium,
       row.utmCampaign,
       row.utmTerm,
       row.utmContent,
+      row.latestSource,
+      row.previousOwnerSource,
+      toExcelDate(row.ownerChangedAt),
       toExcelDate(row.createdAt),
       row.uuid,
       row.customerUuid,
@@ -727,7 +797,7 @@ export class LosLeadReportService {
 
   /**
    * Best-effort SQL pre-filter for `exportLeadReportsWorkbook` — every condition here is either an
-   * exact 1:1 mapping to a stored column, or (for `applications`/`leadUtms`, which the report only
+   * exact 1:1 mapping to a stored column, or (for `applications`/`attributionUtm`, which the report only
    * reads the *latest* row of) a `some` match that's a safe superset of the JS pass's real
    * condition. Either way `matchesExportFilters` still re-checks every row afterward, so a bug here
    * can only ever over-fetch, never silently drop a row that should be in the report.
@@ -838,20 +908,54 @@ export class LosLeadReportService {
       });
     }
 
+    const channelValues = this.multiSelectSqlValues(query.attributionChannel);
+    if (channelValues) {
+      const channels = channelValues
+        .map((value) => value.toUpperCase())
+        .filter((value): value is LeadAttributionChannel =>
+          (Object.values(LeadAttributionChannel) as string[]).includes(value),
+        );
+      if (channels.length > 0) and.push({ attributionChannel: { in: channels } });
+    }
+
+    const ownerSourceText = query.ownerSource?.trim();
+    if (ownerSourceText) {
+      const lower = ownerSourceText.toLowerCase();
+      const ownerOr: Prisma.LeadWhereInput[] = [
+        { attributionUtm: { utmSource: { contains: ownerSourceText } } },
+      ];
+      if ('repeat'.includes(lower)) ownerOr.push({ attributionChannel: LeadAttributionChannel.REPEAT });
+      if ('organic'.includes(lower)) ownerOr.push({ attributionChannel: LeadAttributionChannel.ORGANIC });
+      and.push({ OR: ownerOr });
+    }
+
     const utmSourceText = query.utmSource?.trim();
-    if (utmSourceText) and.push({ leadUtms: { some: { utmSource: { contains: utmSourceText } } } });
+    if (utmSourceText) and.push({ attributionUtm: { utmSource: { contains: utmSourceText } } });
 
     const utmMediumText = query.utmMedium?.trim();
-    if (utmMediumText) and.push({ leadUtms: { some: { utmMedium: { contains: utmMediumText } } } });
+    if (utmMediumText) and.push({ attributionUtm: { utmMedium: { contains: utmMediumText } } });
 
     const utmCampaignText = query.utmCampaign?.trim();
-    if (utmCampaignText) and.push({ leadUtms: { some: { utmCampaign: { contains: utmCampaignText } } } });
+    if (utmCampaignText) and.push({ attributionUtm: { utmCampaign: { contains: utmCampaignText } } });
 
     const utmTermText = query.utmTerm?.trim();
-    if (utmTermText) and.push({ leadUtms: { some: { utmTerm: { contains: utmTermText } } } });
+    if (utmTermText) and.push({ attributionUtm: { utmTerm: { contains: utmTermText } } });
 
     const utmContentText = query.utmContent?.trim();
-    if (utmContentText) and.push({ leadUtms: { some: { utmContent: { contains: utmContentText } } } });
+    if (utmContentText) and.push({ attributionUtm: { utmContent: { contains: utmContentText } } });
+
+    const latestSourceText = query.latestSource?.trim();
+    if (latestSourceText) and.push({ latestSource: { contains: latestSourceText } });
+
+    const previousOwnerSourceText = query.previousOwnerSource?.trim();
+    if (previousOwnerSourceText) {
+      and.push({ previousOwnerSource: { contains: previousOwnerSourceText } });
+    }
+
+    const ownerChangedRange = parseExportDatetimeRange(query.ownerChangedAt, 'ownerChangedAt');
+    if (ownerChangedRange) {
+      and.push({ ownerChangedAt: { gte: ownerChangedRange.start, lte: ownerChangedRange.end } });
+    }
 
     const createdRange = parseExportDatetimeRange(query.created, 'created');
     if (createdRange) and.push({ createdAt: { gte: createdRange.start, lte: createdRange.end } });
@@ -985,9 +1089,16 @@ export class LosLeadReportService {
     query: ExportLeadReportsQueryDto,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
+    const exportStartedAt = Date.now();
+    let batches = 0;
+    let scanned = 0;
+    let yielded = 0;
+    let findMs = 0;
+    let dpdMs = 0;
     const liveRepayDate = await resolveRepaymentDueDateUtc(this.prisma.client);
 
     for (;;) {
+      const findStartedAt = Date.now();
       const batch = await this.prisma.read.lead.findMany({
         take: EXPORT_BATCH_SIZE,
         ...(cursorId != null ? { skip: 1, cursor: { id: cursorId } } : {}),
@@ -995,18 +1106,27 @@ export class LosLeadReportService {
         orderBy: { id: 'desc' },
         include: leadReportInclude,
       });
-      if (batch.length === 0) return;
+      findMs += Date.now() - findStartedAt;
+      if (batch.length === 0) break;
 
+      const dpdStartedAt = Date.now();
       await this.fillMissingHighestDpd(batch);
+      dpdMs += Date.now() - dpdStartedAt;
+      batches += 1;
+      scanned += batch.length;
 
       for (const record of batch) {
         const row = mapLeadReport(record, liveRepayDate);
         if (!this.matchesExportFilters(row, query)) continue;
+        yielded += 1;
         yield this.leadReportRowCells(row);
       }
 
       cursorId = batch[batch.length - 1]!.id;
-      if (batch.length < EXPORT_BATCH_SIZE) return;
+      if (batch.length < EXPORT_BATCH_SIZE) break;
     }
+    // #region agent log
+    fetch('http://127.0.0.1:7874/ingest/5773de29-5e55-4542-84d3-46fc93d4f34b',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'0c68ca'},body:JSON.stringify({sessionId:'0c68ca',hypothesisId:'C',location:'los-lead-report.service.ts:streamLeadReportsForExport',message:'Lead report export timings',data:{batches,scanned,yielded,findMs,dpdMs,totalMs:Date.now()-exportStartedAt,sqlFilterCount:Object.keys(where).length},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
   }
 }

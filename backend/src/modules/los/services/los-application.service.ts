@@ -1,8 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { shouldDeliverSmsViaApi } from '../../../common/sms/sms-delivery.util';
+import { SmsService } from '../../../common/sms/sms.service';
 import type { Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { BureauReportPdfService } from '../../../common/cibil/bureau-report-pdf.service';
 import { CibilCreditAssessmentService } from '../../../common/cibil/cibil-credit-assessment.service';
+import { attributionOwnerSourceLabel } from '../../../common/lead/lead-attribution.util';
 import {
   extractAadhaarNameMismatchReview,
   extractDigilockerIdentityMismatch,
@@ -615,6 +618,7 @@ export class LosApplicationService {
     private readonly kycCompletion: KycCompletionService,
     private readonly losCheckCibil: LosCheckCibilService,
     private readonly pennyDropVendors: PennyDropVendorService,
+    private readonly sms: SmsService,
   ) {}
 
   private applicationQueueWhere(
@@ -1356,6 +1360,16 @@ export class LosApplicationService {
                 },
               },
             },
+            attributionUtm: {
+              select: {
+                utmSource: true,
+                utmMedium: true,
+                utmCampaign: true,
+                utmTerm: true,
+                utmContent: true,
+                createdAt: true,
+              },
+            },
             leadUtms: { orderBy: { createdAt: 'desc' } },
           },
         },
@@ -1417,7 +1431,6 @@ export class LosApplicationService {
       if (synced.changed && !application.details.loanDocumentsAcceptedAt) {
         application.details.keyFactPdfRelativePath = null;
         application.details.loanAgreementPdfRelativePath = null;
-        application.details.loanDocumentsReviewedAt = null;
         application.details.keyFactEsigned = false;
       }
     }
@@ -1714,6 +1727,27 @@ export class LosApplicationService {
         rejectionReason: mapLeadRejectionReason(lead.rejectionReason, application.applicationStatus.name),
         sourceName: lead.source?.name ?? null,
         sourceType: lead.source?.type ?? null,
+        attributionChannel: lead.attributionChannel,
+        ownerSource: attributionOwnerSourceLabel(
+          lead.attributionChannel,
+          lead.attributionUtm?.utmSource,
+          lead.source?.name,
+        ),
+        latestSource: lead.latestSource,
+        latestMedium: lead.latestMedium,
+        latestCampaign: lead.latestCampaign,
+        latestUtmAt: lead.latestUtmAt?.toISOString() ?? null,
+        previousOwnerSource: lead.previousOwnerSource,
+        ownerChangedAt: lead.ownerChangedAt?.toISOString() ?? null,
+        utm: lead.attributionUtm
+          ? {
+              source: lead.attributionUtm.utmSource,
+              medium: lead.attributionUtm.utmMedium,
+              campaign: lead.attributionUtm.utmCampaign,
+              term: lead.attributionUtm.utmTerm,
+              content: lead.attributionUtm.utmContent,
+            }
+          : null,
         utms: lead.leadUtms.map((utm) => ({
           capturedAt: utm.createdAt.toISOString(),
           source: utm.utmSource,
@@ -2917,6 +2951,41 @@ export class LosApplicationService {
       });
     }
     return { success: true, applicationUuid: application.uuid, leadUuid: application.lead.uuid };
+  }
+
+  /** Send the promotional resume-application SMS to this application's customer. */
+  async sendCustomerMessage(applicationUuid: string): Promise<{
+    success: true;
+    delivered: boolean;
+    messageId: string | null;
+  }> {
+    const application = await this.prisma.client.application.findUnique({
+      where: { uuid: applicationUuid },
+      select: {
+        lead: { select: { id: true } },
+        customer: { select: { mobileNumber: true } },
+      },
+    });
+    if (!application) {
+      throw new NotFoundException('Application not found');
+    }
+
+    const mobile = application.customer.mobileNumber?.trim();
+    if (!mobile) {
+      throw new BadRequestException('This application has no customer mobile number.');
+    }
+
+    try {
+      const result = await this.sms.sendResumeApplicationSms(mobile, application.lead.id);
+      return {
+        success: true,
+        delivered: shouldDeliverSmsViaApi(),
+        messageId: result.messageId,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to send the customer SMS.';
+      throw new BadRequestException(message);
+    }
   }
 
   private async loadPennyDropRetryCount(): Promise<number> {
