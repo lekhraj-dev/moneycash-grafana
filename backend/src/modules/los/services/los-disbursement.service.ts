@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
@@ -204,27 +205,10 @@ export class LosDisbursementService {
     };
   }
 
-  async disburseApplication(applicationUuid: string) {
-    const lockKey = `los:disburse:${applicationUuid}`;
-    const lockToken = randomUUID();
-    const acquired = await this.redis.client.set(
-      lockKey,
-      lockToken,
-      'EX',
-      DISBURSE_LOCK_TTL_SEC,
-      'NX',
+  async disburseApplication(_applicationUuid: string): Promise<never> {
+    throw new GoneException(
+      'LOS Easebuzz disbursement has been disabled. Use manual disbursal tools or check-disbursement-status for in-flight payouts.',
     );
-    if (acquired !== 'OK') {
-      throw new ConflictException(
-        'Disbursement is already in progress for this application. Please wait and try again.',
-      );
-    }
-
-    try {
-      return await this.disburseApplicationLocked(applicationUuid);
-    } finally {
-      await this.releaseDisburseLock(lockKey, lockToken);
-    }
   }
 
   private async disburseApplicationLocked(applicationUuid: string) {
