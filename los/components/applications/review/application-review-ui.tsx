@@ -196,6 +196,10 @@ export function ApplicationReviewToolbar({
   onApprove,
   approveDisabled = false,
   approveBusy = false,
+  onDisburse,
+  disburseDisabled = false,
+  disburseBusy = false,
+  disburseLabel = 'Disburse',
   onCheckDisbursal,
   checkDisbursalBusy = false,
 }: {
@@ -209,6 +213,10 @@ export function ApplicationReviewToolbar({
   onApprove?: () => void;
   approveDisabled?: boolean;
   approveBusy?: boolean;
+  onDisburse?: () => void;
+  disburseDisabled?: boolean;
+  disburseBusy?: boolean;
+  disburseLabel?: string;
   onCheckDisbursal?: () => void;
   checkDisbursalBusy?: boolean;
 }) {
@@ -252,6 +260,16 @@ export function ApplicationReviewToolbar({
           className="min-h-[38px] rounded-[8px] border border-[rgba(16,185,129,0.35)] bg-[#ecfdf5] px-4 text-[0.82rem] font-bold text-[#047857] hover:bg-[#d1fae5] disabled:cursor-not-allowed disabled:opacity-55"
         >
           {approveBusy ? 'Approving…' : 'Approve'}
+        </button>
+      ) : null}
+      {onDisburse ? (
+        <button
+          type="button"
+          onClick={onDisburse}
+          disabled={disburseDisabled || disburseBusy}
+          className="min-h-[38px] rounded-[8px] bg-[#1c347d] px-4 text-[0.82rem] font-bold text-[#ffc519] hover:bg-[#12244f] disabled:cursor-not-allowed disabled:opacity-55"
+        >
+          {disburseBusy ? 'Disbursing…' : disburseLabel}
         </button>
       ) : null}
       {onCheckDisbursal ? (

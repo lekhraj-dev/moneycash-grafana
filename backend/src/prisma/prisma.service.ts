@@ -5,6 +5,7 @@ import {
   createReplicaPrismaClient,
   describeDatabaseTarget,
   describePrismaPoolSettings,
+  isMissingDatabaseColumnError,
   isReplicaConnectionError,
   resolveReplicaDatabaseUrl,
 } from '../../prisma/prisma-client';
@@ -92,9 +93,14 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
           try {
             return await query(args);
           } catch (err) {
-            if (!isReplicaConnectionError(err)) throw err;
-            this.disableReplica(err, 'query connection failure');
-            return this.retryOnPrimary(model, operation, args, err);
+            if (isReplicaConnectionError(err)) {
+              this.disableReplica(err, 'query connection failure');
+              return this.retryOnPrimary(model, operation, args, err);
+            }
+            if (!isMissingDatabaseColumnError(err)) throw err;
+            const result = await this.retryOnPrimary(model, operation, args, err);
+            this.disableReplica(err, 'replica schema is behind primary');
+            return result;
           }
         },
       },

@@ -114,20 +114,20 @@ export function describeDatabaseTarget(databaseUrl: string): string {
   }
 }
 
+/** True when MySQL/MariaDB rejected the query because a selected column is not in the table. */
+export function isMissingDatabaseColumnError(err: unknown): boolean {
+  const text = errorText(err);
+  return (
+    text.includes('p2022') ||
+    text.includes('1054') ||
+    text.includes('unknown column') ||
+    text.includes('does not exist in the current database')
+  );
+}
+
 /** True when a replica query failed because the host/pool is unreachable — not a SQL error. */
 export function isReplicaConnectionError(err: unknown): boolean {
-  const parts: string[] = [];
-  let current: unknown = err;
-  for (let i = 0; i < 5 && current; i += 1) {
-    if (current instanceof Error) {
-      parts.push(current.name, current.message);
-      current = current.cause;
-    } else {
-      parts.push(String(current));
-      break;
-    }
-  }
-  const text = parts.join(' ').toLowerCase();
+  const text = errorText(err);
   return (
     text.includes('pool timeout') ||
     text.includes('connection timeout') ||
@@ -142,6 +142,24 @@ export function isReplicaConnectionError(err: unknown): boolean {
     text.includes('no: 45012') ||
     /\b08s01\b/.test(text)
   );
+}
+
+function errorText(err: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = err;
+  for (let i = 0; i < 6 && current; i += 1) {
+    if (typeof current === 'object' && current) {
+      const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+      if (record.code != null) parts.push(String(record.code));
+      if (typeof record.message === 'string') parts.push(record.message);
+      else if (current instanceof Error) parts.push(current.name, current.message);
+      current = record.cause ?? (current instanceof Error ? current.cause : undefined);
+      continue;
+    }
+    parts.push(String(current));
+    break;
+  }
+  return parts.join(' ').toLowerCase();
 }
 
 function envPositiveNumber(name: string, fallback: number): number {

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { LeadAttributionChannel, type Prisma } from '@prisma/client';
 import type { Response } from 'express';
 import { APPLICATION_STATUS } from '../../../common/constants/application.constants';
@@ -28,6 +28,7 @@ import {
   parseExportNumberRange,
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
+import { isMissingDatabaseColumnError } from '../../../../prisma/prisma-client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { formatLosPersonName } from '../format-los-person-name';
 import type { ExportLeadReportsQueryDto, ListLeadReportsQueryDto } from '../los-data.controller';
@@ -179,6 +180,35 @@ const leadReportInclude = {
   },
 } satisfies Prisma.LeadInclude;
 
+/** Same read shape for a database that has not applied `pan_card_name` yet. */
+const leadReportIncludeWithoutPanCardName = {
+  ...leadReportInclude,
+  leadDetail: {
+    select: {
+      fullName: true,
+      dateOfBirth: true,
+      panNumber: true,
+      pincode: true,
+      addressLine1: true,
+      addressLine2: true,
+      emailId: true,
+      netMonthlyIncome: true,
+      city: { select: { name: true, state: { select: { name: true, code: true } } } },
+      gender: { select: { name: true } },
+      occupation: { select: { name: true } },
+      bureauReport: {
+        select: {
+          id: true,
+          uuid: true,
+          cibilScore: true,
+          highestDpd: true,
+          cibilCreditAssessment: { select: { category: true } },
+        },
+      },
+    },
+  },
+} satisfies Prisma.LeadInclude;
+
 type LeadReportRecord = Prisma.LeadGetPayload<{ include: typeof leadReportInclude }>;
 
 /** Batch size for the export's cursor-paged fetch. Rows are narrow (no vendor JSON). */
@@ -196,8 +226,9 @@ type LeadReportSummary = {
 };
 
 /** PAN card name column: stored NSDL name, otherwise the name the customer entered. */
-function leadReportCustomerWhere(customer: string): Prisma.LeadWhereInput {
+function leadReportCustomerWhere(customer: string, panCardNameColumn: boolean): Prisma.LeadWhereInput {
   const text = customer.trim();
+  if (!panCardNameColumn) return { leadDetail: { fullName: { contains: text } } };
   return {
     OR: [
       { leadDetail: { panCardName: { contains: text } } },
@@ -300,7 +331,7 @@ function mapLeadReport(
     leadNumber: lead.leadNumber,
     customerUuid: lead.customer.uuid,
     fullName: enteredName,
-    panCardName: formatLosPersonName(profile?.panCardName) ?? enteredName,
+    panCardName: formatLosPersonName(profile && 'panCardName' in profile ? profile.panCardName : null) ?? enteredName,
     mobileNumber: lead.customer.mobileNumber,
     email: profile?.emailId?.trim() || details?.emailId?.trim() || null,
     dateOfBirth: isoDateOnly(profile?.dateOfBirth),
@@ -438,8 +469,11 @@ const LEAD_REPORT_HEADERS = [
 
 @Injectable()
 export class LosLeadReportService implements OnModuleInit {
+  private readonly logger = new Logger(LosLeadReportService.name);
   private summaryCache: { at: number; value: LeadReportSummary } | null = null;
   private summaryInflight: Promise<LeadReportSummary> | null = null;
+  /** Null until the first read probes `lead_detail.pan_card_name`. */
+  private panCardNameColumn: boolean | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -451,11 +485,36 @@ export class LosLeadReportService implements OnModuleInit {
     void startHighestDpdBackfill(this.prisma.client);
   }
 
+  /**
+   * Production can be serving this build before migration
+   * `20261024120000_lead_report_pan_card_name` is applied. Reads then use the entered name
+   * instead of failing the report with a 500.
+   */
+  private async panCardNameColumnReady(): Promise<boolean> {
+    if (this.panCardNameColumn != null) return this.panCardNameColumn;
+    try {
+      await this.prisma.client.$queryRaw`SELECT pan_card_name FROM lead_detail LIMIT 0`;
+      this.panCardNameColumn = true;
+    } catch (err) {
+      if (!isMissingDatabaseColumnError(err)) throw err;
+      this.panCardNameColumn = false;
+      this.logger.error(
+        'lead_detail.pan_card_name is missing. Apply migration 20261024120000_lead_report_pan_card_name. The lead report is using the entered name until then.',
+      );
+    }
+    return this.panCardNameColumn;
+  }
+
+  private async leadReportReadInclude() {
+    return (await this.panCardNameColumnReady()) ? leadReportInclude : leadReportIncludeWithoutPanCardName;
+  }
+
   async listLeadReports(query: ListLeadReportsQueryDto = {}) {
     const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 100));
     const requestedPage = Math.max(1, query.page ?? 1);
     const sortDir = query.sortDir === 'asc' ? 'asc' : 'desc';
     const sortBy = query.sortBy?.trim() || 'created';
+    const include = await this.leadReportReadInclude();
     const where = await this.listWhere(query);
 
     const [filteredTotal, summary, liveRepayDate] = await Promise.all([
@@ -470,10 +529,10 @@ export class LosLeadReportService implements OnModuleInit {
       orderBy: this.leadOrderBy(sortBy, sortDir),
       skip: (page - 1) * pageSize,
       take: pageSize,
-      include: leadReportInclude,
+      include,
     });
     const filled = backfilledHighestDpdByUuid();
-    const items = leads.map((lead) => mapLeadReport(lead, liveRepayDate, filled));
+    const items = leads.map((lead) => mapLeadReport(lead as LeadReportRecord, liveRepayDate, filled));
     return {
       items,
       page,
@@ -600,17 +659,18 @@ export class LosLeadReportService implements OnModuleInit {
   }
 
   async getLeadReportDetails(leadUuid: string) {
+    const include = await this.leadReportReadInclude();
     const [lead, liveRepayDate] = await Promise.all([
       this.prisma.read.lead.findUnique({
         where: { uuid: leadUuid },
-        include: leadReportInclude,
+        include,
       }),
       resolveRepaymentDueDateUtc(this.prisma.client),
     ]);
     if (!lead) {
       throw new NotFoundException('Lead not found');
     }
-    return mapLeadReport(lead, liveRepayDate, backfilledHighestDpdByUuid());
+    return mapLeadReport(lead as LeadReportRecord, liveRepayDate, backfilledHighestDpdByUuid());
   }
 
   private matchesExportFilters(
@@ -773,6 +833,7 @@ export class LosLeadReportService implements OnModuleInit {
       Object.values(query),
       'Apply at least one filter before downloading the lead report dump.',
     );
+    await this.panCardNameColumnReady();
     const where = await this.buildExportWhere(query);
 
     await streamXlsxWorkbook(res, {
@@ -796,7 +857,7 @@ export class LosLeadReportService implements OnModuleInit {
     if (leadText) and.push({ leadNumber: { contains: leadText } });
 
     const customerText = query.customer?.trim();
-    if (customerText) and.push(leadReportCustomerWhere(customerText));
+    if (customerText) and.push(leadReportCustomerWhere(customerText, this.panCardNameColumn === true));
 
     const mobileText = query.mobile?.trim();
     if (mobileText) and.push({ customer: { mobileNumber: { contains: mobileText } } });
@@ -1039,6 +1100,7 @@ export class LosLeadReportService implements OnModuleInit {
     let cursorId: bigint | undefined;
     const liveRepayDate = await resolveRepaymentDueDateUtc(this.prisma.client);
     const filled = backfilledHighestDpdByUuid();
+    const include = await this.leadReportReadInclude();
 
     for (;;) {
       const batch = await this.prisma.read.lead.findMany({
@@ -1047,12 +1109,12 @@ export class LosLeadReportService implements OnModuleInit {
         ...(cursorId != null ? { skip: 1, cursor: { id: cursorId } } : {}),
         where: { isInternalTesting: false, ...where },
         orderBy: { id: 'desc' },
-        include: leadReportInclude,
+        include,
       });
       if (batch.length === 0) break;
 
       for (const record of batch) {
-        const row = mapLeadReport(record, liveRepayDate, filled);
+        const row = mapLeadReport(record as LeadReportRecord, liveRepayDate, filled);
         if (!this.matchesExportFilters(row, query)) continue;
         yield this.leadReportRowCells(row);
       }
