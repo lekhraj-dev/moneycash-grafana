@@ -148,12 +148,14 @@ export function LegalDocumentView({ document }: LegalDocumentViewProps) {
                 <p className="legal-meta-value">{document.registeredOffice}</p>
               </div>
             ) : null}
-            <div className="legal-meta-card">
-              <p className="legal-meta-label">Contact</p>
-              <p className="legal-meta-value">
-                <a href={`mailto:${document.contactEmail}`}>{document.contactEmail}</a>
-              </p>
-            </div>
+            {document.hideContactCard ? null : (
+              <div className="legal-meta-card">
+                <p className="legal-meta-label">Contact</p>
+                <p className="legal-meta-value">
+                  <a href={`mailto:${document.contactEmail}`}>{document.contactEmail}</a>
+                </p>
+              </div>
+            )}
             {document.grievanceOfficer ? (
               <div className="legal-meta-card">
                 <p className="legal-meta-label">Grievance officer</p>
@@ -223,14 +225,7 @@ export function LegalDocumentView({ document }: LegalDocumentViewProps) {
             </div>
           </section>
         ))}
-
-        <footer className="legal-footer">
-          <p>
-            Questions about this document? Write to{' '}
-            <a href={`mailto:${document.contactEmail}`}>{document.contactEmail}</a>. Browse all our{' '}
-            <Link href="/policies">policies &amp; disclosures</Link>.
-          </p>
-        </footer>
+       
       </article>
     </div>
   );

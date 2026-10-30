@@ -4,12 +4,7 @@
   "navLabel": "Fair Practices Code",
   "title": "Fair Practices Code",
   "description": "The principles and standards that govern how MoneyCash treats customers fairly, transparently, and responsibly across the loan lifecycle.",
-  "contactEmail": "uvaid@moneycash.in",
-  "grievanceOfficer": {
-    "name": "Mohammad Uvaid",
-    "email": "uvaid@moneycash.in",
-    "phone": "+91-8826370278"
-  },
+  "contactEmail": "compliance@moneycash.in",
   "sections": [
     {
       "id": "1",
@@ -214,10 +209,10 @@
         "- Customer support helpline",
         "- Website support portal",
         "Complaint handling timelines:",
-        "Level 1: Customers can raise a complaint by creating a support ticket by going to www.moneycash.in Our support team will respond during business hours, which are Monday to Friday, 10:00 AM to 6:00 PM.",
-        "Level 2: In the event that the complaint remains pending at Level 1 for a period of more than 5 working days, or if the customer is not satisfied with the outcome of Level 1 resolution, the customer can mail on: support@moneycash.in",
-        "Level 3: In the event that the complaint remains pending at Level 2 for a period of more than 5 working days, or if the customer is not satisfied with the outcome of Level 2 resolution, the customer can contact uvaid@moneycash.in",
-        "Level 4: In the event that the complaint remains pending at Level 3 for a period of more than 5 working days, or if the customer is not satisfied with the outcome of Level 3 resolution, the customer can contact the Regional Office of the Reserve Bank of India (or via RBI’s website www.rbi.org.in):"
+        "Level 1: Customers can raise a complaint by creating a support ticket by going to www.moneycash.in Our support team will respond during business hours, which are Monday to Saterday, 08:00 AM to 05:00 PM excluding public holidays.",
+        "Level 2: In the event that the complaint remains pending at Level 1 for a period of more than 5 working days, or if the customer is not satisfied with the outcome of Level 1 resolution, the customer can mail on: contact@moneycash.in",
+        "Level 3: In the event that the complaint remains pending at Level 2 for a period of more than 5 working days, or if the customer is not satisfied with the outcome of Level 2 resolution, the customer can contact grievance@moneycash.in, +91 7835959448",
+        "Level 4: In the event that the complaint remains pending at Level 3 for a period of more than 5 working days, or if the customer is not satisfied with the outcome of Level 3 resolution, the customer can contact the Regional Office of the Reserve Bank of India or via RBI’s website www.rbi.org.in"
       ]
     },
     {
@@ -261,11 +256,11 @@
       "title": "Contact Information",
       "paragraphs": [
         "## Grievance Officer",
-        "Name: Mohammad Uvaid",
-        "Phone: +91-8826370278",
-        "Email: uvaid@moneycash.in",
+        "Name: Shyam Singh",
+        "Phone: +91-7835959448",
+        "Email: shyam@moneycash.in",
         "## Customer Support",
-        "Email: support@moneycash.in",
+        "Email: contact@moneycash.in",
         "Website: www.moneycash.in"
       ]
     },
