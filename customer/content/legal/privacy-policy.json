@@ -5,11 +5,6 @@
   "navLabel": "Privacy Policy",
   "description": "How MoneyCash collects, uses, stores, and protects personal information on the website and app.",
   "contactEmail": "legal@moneycash.in",
-  "grievanceOfficer": {
-    "name": "Mohammad Uvaid",
-    "email": "uvaid@moneycash.in",
-    "phone": "+91-8826370278"
-  },
   "title": "Privacy Policy",
   "sections": [
     {
@@ -86,8 +81,8 @@
         "4.1.2. Transaction and loan records: Records of transactions, loan applications, sanction letters, repayments, and related financial data are retained for the periods prescribed under applicable financial services, RBI, and anti-money laundering laws (including the Prevention of Money Laundering Act, 2002), and thereafter deleted or anonymised where legally permitted.",
         "4.1.3. KYC and identity records: KYC documents and identity verification data collected for onboarding are retained for the period prescribed under PMLA, RBI regulations, and other applicable laws after the end of the customer relationship.",
         "4.1.4. Banking credentials: Subject to the above legal retention requirements, MoneyCash will delete banking details (debit/credit card information) and passwords when a user account is terminated and such data is no longer required.",
-        "4.2. Please note that MoneyCash will not require user to disclose users personal, financial or security details vide email or other communication, except through the App/web, unless otherwise explicitly specified by MoneyCash. If user receive any email/ phone call/ SMS or other communication requesting user to share their security/financial information, please do not respond to such requests, and delete such requests. Please however forward such requests to uvaid@moneycash.in for notifying MoneyCash of the same, prior to deletion of such requests.",
-        "4.3. “Phishing” is an attempt to steal personal details and financial account details from any app/web user. Such “Phishers” use fake emails to lead users to counterfeit app/web s where the user is tricked into entering their personal details such as credit card numbers, passwords, PIN etc. Users are abstained from providing their details on such app/web and immediately report such requests to MoneyCash at uvaid@moneycash.in MoneyCash shall not be held responsible for any loss, damage etc. caused to users by responding to such emails and sharing information with authorized and industry approved service providers parties specified under Sections 4.2 and 4.3."
+        "4.2. Please note that MoneyCash will not require user to disclose users personal, financial or security details vide email or other communication, except through the App/web, unless otherwise explicitly specified by MoneyCash. If user receive any email/ phone call/ SMS or other communication requesting user to share their security/financial information, please do not respond to such requests, and delete such requests. Please however forward such requests to legal@moneycash.in for notifying MoneyCash of the same, prior to deletion of such requests.",
+        "4.3. “Phishing” is an attempt to steal personal details and financial account details from any app/web user. Such “Phishers” use fake emails to lead users to counterfeit app/web s where the user is tricked into entering their personal details such as credit card numbers, passwords, PIN etc. Users are abstained from providing their details on such app/web and immediately report such requests to MoneyCash at legal@moneycash.in MoneyCash shall not be held responsible for any loss, damage etc. caused to users by responding to such emails and sharing information with authorized and industry approved service providers parties specified under Sections 4.2 and 4.3."
       ]
     },
     {
@@ -161,26 +156,16 @@
       "id": "12",
       "title": "Your Rights under the Digital Personal Data Protection Act, 2023",
       "paragraphs": [
-        "You have the right to access, correct, and request deletion of your personal data, the right to withdraw consent at any time, and the right to grievance redressal. To exercise any of these rights, write to uvaid@moneycash.in. Withdrawal of consent may affect our ability to provide services but will not affect processing already carried out.",
+        "You have the right to access, correct, and request deletion of your personal data, the right to withdraw consent at any time, and the right to grievance redressal. To exercise any of these rights, write to legal@moneycash.in. Withdrawal of consent may affect our ability to provide services but will not affect processing already carried out.",
         "12.1. Right to access: You may request confirmation of whether MoneyCash processes your personal data and a summary of such data.",
         "12.2. Right to correction: You may request correction of inaccurate or incomplete personal data.",
         "12.3. Right to erasure: You may request deletion of personal data that is no longer necessary for the purpose for which it was collected, subject to legal and regulatory retention requirements.",
-        "12.4. Right to withdraw consent: You may withdraw consent for processing that relies on consent by writing to uvaid@moneycash.in or through available account settings. Withdrawal does not affect the lawfulness of processing before withdrawal.",
-        "12.5. Right to grievance redressal: You may raise privacy-related grievances as described in Section 13."
+        "12.4. Right to withdraw consent: You may withdraw consent for processing that relies on consent by writing to legal@moneycash.in or through available account settings. Withdrawal does not affect the lawfulness of processing before withdrawal.",
+        "12.5. Right to grievance redressal: You may raise privacy-related grievances as described in our Grievance Redressal Policy at /grievance-redressal-policy."
       ]
     },
     {
       "id": "13",
-      "title": "Grievances",
-      "paragraphs": [
-        "MoneyCash shall address users’ grievances with respect to processing of information provided in relation to this Privacy Policy in a time bound manner. We acknowledge complaints within 48 hours and resolve them within 30 days.",
-        "Grievance Officer: Mohammad Uvaid",
-        "Email Address: uvaid@moneycash.in",
-        "Phone Number: +91-8826370278"
-      ]
-    },
-    {
-      "id": "14",
       "title": "Governing law and dispute resolution",
       "paragraphs": [
         "This Privacy Policy shall be governed by and construed in accordance with the laws of India. All disputes in relation to the Privacy Policy will be adjudicated exclusively before a competent court in Delhi, India only.",

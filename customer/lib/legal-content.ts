@@ -30,6 +30,8 @@ export type LegalDocumentContent = {
   /** Optional; when omitted the registered-office meta card is hidden. */
   registeredOffice?: string;
   contactEmail: string;
+  /** Optional; when true the contact meta card is hidden. */
+  hideContactCard?: boolean;
   generatedAt: string;
   sections: LegalSection[];
   grievanceOfficer?: LegalGrievanceOfficer;
