@@ -24,6 +24,6 @@
     "watchFile": "dynamicprioritypolling",
     "watchDirectory": "dynamicprioritypolling"
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "prisma/**/*.ts"],
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "prisma/**/*.ts", "prisma.config.ts"],
   "exclude": ["node_modules", "dist", "build", "src/generated/**/*", "**/*.spec.ts"]
 }

@@ -1021,16 +1021,15 @@ export class LosDataController {
     return this.losDisbursement.approveApplication(applicationUuid);
   }
 
-  // Easebuzz LOS disburse disabled — use manual disbursal / check-disbursement-status.
-  // @Post('applications/:applicationUuid/disburse')
-  // @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
-  // @ApiOperation({
-  //   summary:
-  //     'Disburse an APPROVED application: one Easebuzz payout in the DISBURSEMENT_PAYMENT_MODE setting (IMPS or NEFT; falls back to EASEBUZZ_WIRE_PAYMENT_MODE). Loan is created and status becomes DISBURSED only when Easebuzz reports Success. Accepted, In Process, Pending, and Unapproved become DISBURSAL_INPROCESS.',
-  // })
-  // disburseApplication(@Param('applicationUuid') applicationUuid: string) {
-  //   return this.losDisbursement.disburseApplication(applicationUuid);
-  // }
+  @Post('applications/:applicationUuid/disburse')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
+  @ApiOperation({
+    summary:
+      'Disburse an APPROVED application: one Easebuzz payout in the DISBURSEMENT_PAYMENT_MODE setting (IMPS or NEFT; falls back to EASEBUZZ_WIRE_PAYMENT_MODE). Loan is created and status becomes DISBURSED only when Easebuzz reports Success. Accepted, In Process, Pending, and Unapproved become DISBURSAL_INPROCESS.',
+  })
+  disburseApplication(@Param('applicationUuid') applicationUuid: string) {
+    return this.losDisbursement.disburseApplication(applicationUuid);
+  }
 
   @Post('applications/:applicationUuid/check-disbursement-status')
   @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
