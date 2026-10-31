@@ -1,5 +1,5 @@
 # ── Stage 0: Base (pins npm for every stage) ──
-FROM node:22-bookworm-slim AS base
+FROM node:22-trixie-slim AS base
 RUN npm install -g npm@12.2.1 --no-audit --no-fund
 
 # ── Stage 1: Build ──
@@ -27,8 +27,18 @@ RUN npm run build
 # avoids rebuilding native modules (tfjs-node, bcrypt) a second time.
 RUN npm prune --omit=dev
 
+# ── Stage 2: Chrome for PDF generation ──
+# Pinned build with a checksum: a changed download fails the image build.
+# To update, change the version in the URL and replace the SHA-256 together.
+FROM node:22-trixie-slim AS chrome
+ADD --checksum=sha256:547dcd374e02961bf998f6046a267644f8502225c36bb78ca307dab32a0b3eb4 \
+    https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.80/linux64/chrome-headless-shell-linux64.zip \
+    /tmp/chrome.zip
+RUN apt-get update && apt-get install -y --no-install-recommends unzip \
+    && unzip -q /tmp/chrome.zip -d /opt
+
 # ── Stage 3: Production runtime ──
-FROM node:22-bookworm-slim AS runner
+FROM node:22-trixie-slim AS runner
 WORKDIR /app
 
 # Package managers are build-time only; dropping them removes their bundled
@@ -37,21 +47,45 @@ RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
     /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
-# Chromium + fonts for PDF generation; libstdc++ for tfjs-node / face-api.
+# Chrome runtime libraries + fonts for PDF generation; libstdc++ for tfjs-node / face-api.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
-    chromium \
+    libasound2t64 \
+    libatk-bridge2.0-0t64 \
+    libatk1.0-0t64 \
+    libatspi2.0-0t64 \
+    libdbus-1-3 \
+    libdrm2 \
+    libgbm1 \
+    libglib2.0-0t64 \
+    libnspr4 \
+    libnss3 \
+    libx11-6 \
+    libxcb1 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxext6 \
+    libxfixes3 \
+    libxkbcommon0 \
+    libxrandr2 \
+    fontconfig \
     fonts-liberation \
     fonts-noto \
     fonts-noto-color-emoji \
     fonts-indic \
     ca-certificates \
-    libstdc++6
+    libstdc++6 \
+    && dpkg --purge --force-depends mesa-libgallium libllvm19 libxml2 libelf1t64
+
+# The dpkg line removes Mesa's software GPU stack, which libgbm1 depends on but
+# Chrome never loads with --disable-gpu. It also drops libxml2 and elfutils findings.
+
+COPY --from=chrome /opt/chrome-headless-shell-linux64 /opt/chrome
 
 ENV NODE_ENV=production
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+ENV PUPPETEER_EXECUTABLE_PATH=/opt/chrome/chrome-headless-shell
 
 # Create non-root user
 RUN groupadd -r appuser && useradd -r -g appuser -m appuser

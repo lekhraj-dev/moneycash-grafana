@@ -1,5 +1,5 @@
 # ── Stage 0: Base (pins npm for every stage) ──
-FROM node:22-bookworm-slim AS base
+FROM node:22-trixie-slim AS base
 RUN npm install -g npm@12.2.1 --no-audit --no-fund
 
 # ── Stage 1: Install dependencies ──
@@ -21,32 +21,23 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN --mount=type=cache,target=/app/.next/cache npm run build
 
 # ── Stage 3: Production runtime ──
-FROM node:22-bookworm-slim AS runner
+# Distroless has Node only: no shell, package manager or OS tools, and it already
+# runs as non-root (uid 65532). Its entrypoint is `node`.
+FROM gcr.io/distroless/nodejs22-debian13:nonroot AS runner
 WORKDIR /app
 
-# Package managers are build-time only; dropping them removes their bundled
-# dependencies from the runtime image and from image scans.
-RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
-    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
-    /usr/local/bin/yarn /usr/local/bin/yarnpkg
-
 ENV NODE_ENV=production
-
-# Create non-root user
-RUN groupadd -r appuser && useradd -r -g appuser -m appuser
 
 # Ownership is set per-COPY (--chown) rather than a trailing `chown -R /app`,
 # which would rewrite the whole standalone output into one large new layer
 # on every build.
-COPY --from=builder --chown=appuser:appuser /app/.next/standalone ./
-COPY --from=builder --chown=appuser:appuser /app/.next/static ./.next/static
-COPY --from=builder --chown=appuser:appuser /app/public ./public
-
-USER appuser
+COPY --from=builder --chown=65532:65532 /app/.next/standalone ./
+COPY --from=builder --chown=65532:65532 /app/.next/static ./.next/static
+COPY --from=builder --chown=65532:65532 /app/public ./public
 
 EXPOSE 3010
 
 ENV PORT=3010
 ENV HOSTNAME="0.0.0.0"
 
-CMD ["node", "server.js"]
+CMD ["server.js"]
