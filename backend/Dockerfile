@@ -1,5 +1,9 @@
+# ── Stage 0: Base (pins npm for every stage) ──
+FROM node:22-bookworm-slim AS base
+RUN npm install -g npm@12.2.1 --no-audit --no-fund
+
 # ── Stage 1: Build ──
-FROM node:22-bookworm-slim AS builder
+FROM base AS builder
 WORKDIR /app
 
 # Native build tools for @tensorflow/tfjs-node (face-api Aadhaar↔selfie match) and bcrypt.
@@ -26,6 +30,12 @@ RUN npm prune --omit=dev
 # ── Stage 3: Production runtime ──
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
+
+# Package managers are build-time only; dropping them removes their bundled
+# dependencies from the runtime image and from image scans.
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+    /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 # Chromium + fonts for PDF generation; libstdc++ for tfjs-node / face-api.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -73,4 +83,4 @@ EXPOSE 4001
 # Migrate → start.
 # The resolve step clears the failed-state record left by the 2026-10-13 partial run so the
 # (now idempotent) migration re-applies; it is a no-op error once that migration has succeeded.
-CMD ["sh", "-c", "npx prisma migrate resolve --rolled-back 20260930120000_lead_customer_type --config prisma.config.ts || true; npx prisma migrate deploy --config prisma.config.ts && node build/src/main.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate resolve --rolled-back 20260930120000_lead_customer_type --config prisma.config.ts || true; ./node_modules/.bin/prisma migrate deploy --config prisma.config.ts && node build/src/main.js"]

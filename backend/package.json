@@ -5,6 +5,25 @@
   "engines": {
     "node": ">=20"
   },
+  "allowScripts": {
+    "@tensorflow/tfjs-node@4.22.0": true
+  },
+  "overrides": {
+    "@nestjs/platform-express": {
+      "multer": "^2.5.0"
+    },
+    "@nestjs/swagger": {
+      "js-yaml": "^5.5.0"
+    },
+    "@tensorflow/tfjs-node": {
+      "@mapbox/node-pre-gyp": "^2.0.3",
+      "adm-zip": "^0.6.1",
+      "tar": "^7.5.22",
+      "rimraf": {
+        "glob": "^14.0.3"
+      }
+    }
+  },
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('build', { recursive: true, force: true })\"",
     "dev": "prisma generate --config prisma.config.ts && nest start --watch --builder tsc --preserveWatchOutput --no-shell",
@@ -40,8 +59,8 @@
     "@nestjs/platform-express": "^11.1.11",
     "@nestjs/schedule": "^6.0.0",
     "@nestjs/swagger": "^11.2.3",
-    "@prisma/adapter-mariadb": "^7.6.0",
-    "@prisma/client": "^7.0.0",
+    "@prisma/adapter-mariadb": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "@sentry/nestjs": "^10.65.0",
     "@sentry/node": "^10.65.0",
     "@tensorflow/tfjs-node": "^4.22.0",
@@ -56,11 +75,11 @@
     "ioredis": "^5.10.1",
     "node-forge": "^1.3.1",
     "node-signpdf": "^2.0.0",
-    "nodemailer": "6.10.1",
+    "nodemailer": "10.3.1",
     "pdf-lib": "^1.17.1",
     "pdf-rfc3161": "^0.1.4",
-    "prisma": "^7.0.0",
-    "puppeteer": "^24.36.0",
+    "prisma": "^7.10.1",
+    "puppeteer": "^25.16.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2"
   },
@@ -72,7 +91,6 @@
     "@types/express": "^5.0.0",
     "@types/helmet": "^0.0.48",
     "@types/node": "^22.15.3",
-    "@types/nodemailer": "6.4.23",
     "typescript": "^5.8.3"
   }
 }
