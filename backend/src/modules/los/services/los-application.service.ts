@@ -1308,6 +1308,15 @@ export class LosApplicationService {
     const reasonNote = query.reasonNote?.trim();
     if (reasonNote) and.push({ lead: { leadStatusNote: { contains: reasonNote } } });
 
+    // Stage is derived in memory; an IN_REVIEW stage implies a finished journey, so skip the full table load.
+    if (query.stage?.trim() === APPLICATION_STATUS.IN_REVIEW) {
+      and.push({
+        applicationStatus: { name: APPLICATION_STATUS.IN_REVIEW },
+        lead: { leadDetail: { panVerified: PAN_VERIFIED.VERIFIED, bureauFetched: BUREAU_FETCHED.SUCCESS } },
+        details: { loanDocumentsAcceptedAt: { not: null } },
+      });
+    }
+
     return and.length > 0 ? { AND: and } : {};
   }
 
