@@ -180,6 +180,13 @@ main() {
 
   run_step "Backend: Chromium / PDF runtime setup" bash -c "cd '$ROOT/backend' && npm run loan-docs:setup-chromium"
 
+  if ! command -v ffmpeg >/dev/null 2>&1; then
+    warn "ffmpeg is not installed — liveness will score uploaded stills and cannot compare the video file"
+    warn "Install it on this server: sudo apt-get install -y ffmpeg"
+  else
+    ok "ffmpeg $(ffmpeg -version | head -n 1)"
+  fi
+
   if [[ -f "$ROOT/backend/.env" ]]; then
     browser_path="$(grep -E '^PUPPETEER_EXECUTABLE_PATH=' "$ROOT/backend/.env" | cut -d= -f2- | tr -d '\"' || true)"
     if [[ -n "$browser_path" && ! -x "$browser_path" ]]; then

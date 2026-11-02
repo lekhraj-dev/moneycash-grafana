@@ -65,9 +65,9 @@ export type SaveKycLivenessVideoResult = {
 /**
  * Active liveness: stores the short head-movement recording and scores it.
  *
- * The person in the video file is who must match the selfie. Frames are decoded from that
- * file with ffmpeg. The browser still uploads JPEG stills, and those are used only when
- * ffmpeg is not installed.
+ * Head movement is scored from the stills captured during the recording, as before.
+ * When ffmpeg can open the video, those decoded frames are used instead so the face in
+ * the file is the one that is checked.
  */
 @Injectable()
 export class SaveKycLivenessVideoUseCase {

@@ -57,16 +57,16 @@ clear_env_browser_path() {
 }
 
 install_runtime_libs() {
-  echo "==> Installing fonts and Chrome/Puppeteer runtime libraries..."
+  echo "==> Installing fonts, ffmpeg, and Chrome/Puppeteer runtime libraries..."
   sudo apt-get update
   sudo apt-get install -y \
-    ca-certificates wget fonts-liberation fonts-noto-core \
+    ca-certificates wget ffmpeg fonts-liberation fonts-noto-core \
     libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcairo2 libcups2t64 \
     libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 \
     libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 \
     libxkbcommon0 libxrandr2 libxshmfence1 \
     || sudo apt-get install -y \
-    ca-certificates wget fonts-liberation fonts-noto-core \
+    ca-certificates wget ffmpeg fonts-liberation fonts-noto-core \
     libasound2 libatk-bridge2.0-0 libatk1.0-0 libcairo2 libcups2 \
     libdbus-1-3 libdrm2 libgbm1 libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 \
     libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 \

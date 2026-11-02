@@ -25,27 +25,30 @@ describe('selectLivenessEvidence', () => {
     }
   });
 
-  it('rejects a video ffmpeg could not read instead of trusting the uploaded stills', () => {
+  it('scores the uploaded stills when ffmpeg cannot read the video', () => {
     const failed: LivenessVideoExtraction = { status: 'failed' };
     const evidence = selectLivenessEvidence({
       identityRequired: true,
       extraction: failed,
       clientFrames,
-      allowMissingDecoder: true,
+      allowMissingDecoder: false,
     });
 
-    assert.equal(evidence.source, 'reject-unreadable');
+    assert.equal(evidence.source, 'client');
+    if (evidence.source === 'client') {
+      assert.deepEqual(evidence.frames, clientFrames);
+    }
   });
 
-  it('rejects a decoded clip that is too short to identify', () => {
+  it('scores the uploaded stills when the decoded clip is too short', () => {
     const evidence = selectLivenessEvidence({
       identityRequired: true,
       extraction: { status: 'ok', frames: videoFrames.slice(0, 2) },
       clientFrames,
-      allowMissingDecoder: true,
+      allowMissingDecoder: false,
     });
 
-    assert.equal(evidence.source, 'reject-unreadable');
+    assert.equal(evidence.source, 'client');
   });
 
   it('uses the uploaded stills outside production when ffmpeg is not installed', () => {
@@ -62,7 +65,7 @@ describe('selectLivenessEvidence', () => {
     }
   });
 
-  it('rejects the clip in production when ffmpeg is not installed', () => {
+  it('uses the uploaded stills in production when ffmpeg is not installed', () => {
     const evidence = selectLivenessEvidence({
       identityRequired: true,
       extraction: { status: 'unavailable' },
@@ -70,7 +73,10 @@ describe('selectLivenessEvidence', () => {
       allowMissingDecoder: false,
     });
 
-    assert.equal(evidence.source, 'reject-unreadable');
+    assert.equal(evidence.source, 'client');
+    if (evidence.source === 'client') {
+      assert.deepEqual(evidence.frames, clientFrames);
+    }
   });
 });
 

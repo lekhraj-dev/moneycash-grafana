@@ -28,9 +28,9 @@ export type LivenessEvidence =
   | { source: 'reject-unreadable' };
 
 /**
- * Prefer frames decoded from the video. A file ffmpeg cannot read is rejected when identity
- * is required, so a clip of someone else cannot pass on a separate set of stills.
- * Uploaded stills may stand in for the video only on a local dev machine.
+ * Score frames decoded from the video when that works. Otherwise score the stills from the
+ * same capture — that is the path MoneyCash used before video decoding, and it must keep
+ * working when ffmpeg is missing or cannot open the browser file.
  */
 export function allowsLivenessClientFrameFallback(): boolean {
   const env = (process.env.NODE_ENV ?? '').trim().toLowerCase();
@@ -41,7 +41,7 @@ export function selectLivenessEvidence(params: {
   identityRequired: boolean;
   extraction: LivenessVideoExtraction;
   clientFrames: Buffer[];
-  /** When false, a missing ffmpeg binary rejects the clip instead of using the uploaded stills. */
+  /** Kept for callers. A missing decoder always falls back to the uploaded stills. */
   allowMissingDecoder: boolean;
 }): LivenessEvidence {
   if (
@@ -51,11 +51,7 @@ export function selectLivenessEvidence(params: {
     return { source: 'video', frames: params.extraction.frames };
   }
 
-  if (!params.identityRequired) {
-    return { source: 'client', frames: params.clientFrames };
-  }
-
-  if (params.extraction.status === 'unavailable' && params.allowMissingDecoder) {
+  if (params.clientFrames.length) {
     return { source: 'client', frames: params.clientFrames };
   }
 
