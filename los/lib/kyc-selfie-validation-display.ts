@@ -117,6 +117,12 @@ export function formatHeadMovementDirections(
   return fallback.length ? fallback.join(', ') : null;
 }
 
+/** Impostor and second-person failures. A "face the camera" retry is a different reason. */
+function isSelfieIdentityMismatch(reason: string | null | undefined): boolean {
+  if (!reason) return false;
+  return reason.includes('does not match your selfie') || reason.includes('More than one person');
+}
+
 /** Active liveness only (head movement) — expression anti-spoof is step 3 in the pipeline. */
 export function formatActiveLivenessOnlySummary(row: {
   livenessSummary: LosLivenessSummary | null;
@@ -135,6 +141,11 @@ export function formatActiveLivenessOnlySummary(row: {
 
   if (s.headMovementScore != null) {
     parts.push(`movement ${formatHeadMovementScore(s.headMovementScore)}`);
+  }
+  if (s.identityMatchPassed === true) {
+    parts.push('same person');
+  } else if (s.identityMatchPassed === false && isSelfieIdentityMismatch(s.activeLivenessReason)) {
+    parts.push('selfie match failed');
   }
 
   const signals: string[] = [];

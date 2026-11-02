@@ -20,8 +20,10 @@ import { LosCustomerService } from './services/los-customer.service';
 import { LosDashboardService } from './services/los-dashboard.service';
 import { LosMasterService } from './services/los-master.service';
 import { LosNegativeListService } from './services/los-negative-list.service';
+import { LosPostBreSkipMobileService } from './services/los-post-bre-skip-mobile.service';
 import { LosMastersController } from './los-masters.controller';
 import { LosNegativeListsController } from './los-negative-lists.controller';
+import { LosPostBreSkipMobileController } from './los-post-bre-skip-mobile.controller';
 import { LosBreController } from './los-bre.controller';
 import { LosContactController } from './los-contact.controller';
 import { LosDeveloperToolsController } from './los-developer-tools.controller';
@@ -56,6 +58,7 @@ import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
     LosDataController,
     LosMastersController,
     LosNegativeListsController,
+    LosPostBreSkipMobileController,
     LosTeamController,
     LosBreController,
     LosContactController,
@@ -75,6 +78,7 @@ import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
     LosDashboardService,
     LosMasterService,
     LosNegativeListService,
+    LosPostBreSkipMobileService,
     LosRejectionService,
     LosDisbursementService,
     LosManualDisbursalExportService,

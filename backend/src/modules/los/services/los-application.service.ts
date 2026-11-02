@@ -37,6 +37,7 @@ import {
   pickCustomerAadhaarForLos,
 } from '../../../common/kyc/customer-aadhaar-for-application.util';
 import { KycCompletionService } from '../../../common/kyc/kyc-completion.service';
+import { KycLivenessVideoIdentityService } from '../../../common/kyc/kyc-liveness-video-identity.service';
 import { maskAadhaarNumber } from '../../../common/kyc/aadhaar-xml-otp.util';
 import { appendPhotoCacheBuster } from '../../../common/kyc/kyc-photo-url.util';
 import { buildLivenessVendorSummary } from '../../../common/kyc/kyc-liveness-summary.util';
@@ -616,6 +617,7 @@ export class LosApplicationService {
     private readonly loanDocs: LoanDocumentApplicationService,
     private readonly cibilCreditAssessment: CibilCreditAssessmentService,
     private readonly kycCompletion: KycCompletionService,
+    private readonly livenessVideoIdentity: KycLivenessVideoIdentityService,
     private readonly losCheckCibil: LosCheckCibilService,
     private readonly pennyDropVendors: PennyDropVendorService,
     private readonly sms: SmsService,
@@ -1519,6 +1521,25 @@ export class LosApplicationService {
           mobileNumber: application.customer.mobileNumber,
         });
         if (prior) customerKyc = prior;
+      }
+    }
+
+    if (application.kyc?.livenessPassed) {
+      await this.livenessVideoIdentity.recheckPassedClipIfNeeded(application.id);
+      const freshKyc = await this.prisma.client.applicationKyc.findUnique({
+        where: { applicationId: application.id },
+        select: {
+          livenessPassed: true,
+          livenessVendorJson: true,
+          kycStatus: true,
+          kycCompletedAt: true,
+        },
+      });
+      if (freshKyc && application.kyc) {
+        application.kyc.livenessPassed = freshKyc.livenessPassed;
+        application.kyc.livenessVendorJson = freshKyc.livenessVendorJson;
+        application.kyc.kycStatus = freshKyc.kycStatus;
+        application.kyc.kycCompletedAt = freshKyc.kycCompletedAt;
       }
     }
 

@@ -240,6 +240,11 @@ export type LosLivenessSummary = {
   expressionAntiSpoofReason: string | null;
   framesWithFace: number | null;
   framesAnalyzed: number | null;
+  /** False when the clip's face does not match the stored selfie. Null on older clips. */
+  identityMatchPassed?: boolean | null;
+  identityBestFrontalDistance?: number | null;
+  identityFramesCompared?: number | null;
+  identityFramesMatched?: number | null;
 };
 
 /** MoneyCash on-server face match (Aadhaar photo vs selfie). */

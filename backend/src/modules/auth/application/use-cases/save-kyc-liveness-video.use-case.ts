@@ -7,17 +7,34 @@ import {
   assertApplicationKycNotFailed,
 } from '../../../../common/kyc/application-kyc-guard.util';
 import {
+  KycFaceMatchService,
+  type KycJpegFaceDescription,
+} from '../../../../common/kyc/kyc-face-match.service';
+import {
+  evaluateHeadMovementIdentity,
+  finalizeHeadMovement,
+  isLivenessIdentityGateSkipped,
+  KYC_LIVENESS_IDENTITY_VIDEO_UNREADABLE_REASON,
+  livenessIdentityUnavailable,
+  type HeadMovementIdentityFrame,
+  type ScoredHeadMovement,
+} from '../../../../common/kyc/kyc-head-movement-identity.util';
+import {
   computeHeadPoseSample,
   extractActiveLivenessBlock,
   readHeadMovementSnapshot,
   scoreHeadMovement,
   toPersistedHeadMovement,
-  type HeadMovementInspection,
   type HeadPoseSample,
 } from '../../../../common/kyc/kyc-head-movement.util';
 import { isKycHeadMovementRequired } from '../../../../common/kyc/kyc-liveness-env.util';
+import {
+  allowsLivenessClientFrameFallback,
+  extractLivenessVideoFrames,
+  selectLivenessEvidence,
+} from '../../../../common/kyc/kyc-liveness-video-frames.util';
 import { KycFilesService } from '../../../../common/kyc/kyc-files.service';
-import { KycSelfieFaceValidationService } from '../../../../common/kyc/kyc-selfie-face-validation.service';
+import { getFaceApi } from '../../../../common/kyc/kyc-ml-runtime';
 import { assertActiveApplicationLoanDocumentsAccepted } from '../../../../common/loan-documents/application-loan-documents-guard.util';
 import { fetchLatestApplicationKycSnapshot } from '../../../../prisma/application-kyc-snapshot.query';
 import { PrismaService } from '../../../../prisma/prisma.service';
@@ -47,9 +64,9 @@ export type SaveKycLivenessVideoResult = {
 /**
  * Active liveness: stores the short head-movement recording and scores it.
  *
- * The browser cannot be trusted to score itself and the server has no video decoder, so the
- * client uploads the recording for audit plus JPEG frames sampled from the same stream. Pose is
- * measured per frame here with the same face-api models used for selfie validation.
+ * The person in the video file is who must match the selfie. Frames are decoded from that
+ * file with ffmpeg. The browser still uploads JPEG stills, and those are used only when
+ * ffmpeg is not installed.
  */
 @Injectable()
 export class SaveKycLivenessVideoUseCase {
@@ -60,7 +77,7 @@ export class SaveKycLivenessVideoUseCase {
     private readonly leads: LeadRepository,
     private readonly applications: ApplicationRepository,
     private readonly kycFiles: KycFilesService,
-    private readonly selfieFaceValidation: KycSelfieFaceValidationService,
+    private readonly faceMatch: KycFaceMatchService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -134,11 +151,50 @@ export class SaveKycLivenessVideoUseCase {
       });
     }
 
-    if (!application.selfieRelativePath?.trim()) {
+    const selfieRelativePath = application.selfieRelativePath?.trim();
+    if (!selfieRelativePath) {
       throw new BadRequestException('Capture your selfie before the head-movement check.');
     }
 
-    const inspection = await this.scoreFrames(frames);
+    const skipIdentity = isLivenessIdentityGateSkipped();
+    let selfieBytes: Buffer | null = null;
+    if (!skipIdentity) {
+      try {
+        selfieBytes = await this.kycFiles.readBytes(selfieRelativePath);
+      } catch (err) {
+        this.logger.warn(
+          `Could not read the stored selfie for liveness identity: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    const extraction = skipIdentity
+      ? ({ status: 'unavailable' } as const)
+      : await extractLivenessVideoFrames(video.buffer, videoExt);
+    const allowMissingDecoder = allowsLivenessClientFrameFallback();
+    if (!skipIdentity && extraction.status === 'unavailable') {
+      this.logger.warn(
+        allowMissingDecoder
+          ? 'ffmpeg is not installed; head-movement identity is using the uploaded stills instead of the video.'
+          : 'ffmpeg is not installed; head-movement identity cannot verify the video.',
+      );
+    }
+
+    const clientFrames = frames.flatMap((frame) => (frame.buffer?.length ? [frame.buffer] : []));
+    const evidence = selectLivenessEvidence({
+      identityRequired: !skipIdentity,
+      extraction,
+      clientFrames,
+      allowMissingDecoder,
+    });
+
+    const inspection =
+      evidence.source === 'reject-unreadable'
+        ? finalizeHeadMovement(
+            scoreHeadMovement({ poses: [], framesAnalyzed: frames.length }),
+            livenessIdentityUnavailable(KYC_LIVENESS_IDENTITY_VIDEO_UNREADABLE_REASON),
+          )
+        : await this.scoreClip(selfieBytes, evidence.frames, skipIdentity);
 
     const relativePath = this.kycFiles.livenessVideoRelativePath(
       customer.uuid,
@@ -160,7 +216,15 @@ export class SaveKycLivenessVideoUseCase {
 
     await this.applications.updateActiveLivenessBlock({
       applicationId: application.id,
-      activeLiveness: toPersistedHeadMovement(inspection, storedPath) as Prisma.InputJsonObject,
+      activeLiveness: {
+        ...toPersistedHeadMovement(inspection, storedPath),
+        identitySource:
+          evidence.source === 'video'
+            ? 'video'
+            : evidence.source === 'client'
+              ? 'uploaded-frames'
+              : 'unreadable-video',
+      } as Prisma.InputJsonObject,
       ...(storedPath ? { livenessVideoPath: storedPath } : {}),
     });
 
@@ -177,13 +241,46 @@ export class SaveKycLivenessVideoUseCase {
     };
   }
 
-  private async scoreFrames(frames: Array<UploadedFileLike>): Promise<HeadMovementInspection> {
+  /**
+   * Pose and identity run on the same frames. Those frames come from the video when it can
+   * be decoded, so the face in the recording has to be the selfie already matched to Aadhaar.
+   */
+  private async scoreClip(
+    selfieBytes: Buffer | null,
+    frameBuffers: Buffer[],
+    skipIdentity: boolean,
+  ): Promise<ScoredHeadMovement> {
     const poses: Array<HeadPoseSample | null> = [];
-    for (const frame of frames) {
-      const detection = await this.selfieFaceValidation.detectFrameLandmarks(frame.buffer!);
-      poses.push(detection ? computeHeadPoseSample(detection.landmarks) : null);
+    const described: Array<KycJpegFaceDescription | null> = [];
+    for (const frameBuffer of frameBuffers) {
+      const face = frameBuffer.length ? await this.faceMatch.describeJpeg(frameBuffer) : null;
+      described.push(face);
+      poses.push(face ? computeHeadPoseSample(face.landmarks) : null);
     }
-    return scoreHeadMovement({ poses, framesAnalyzed: frames.length });
+    const movement = scoreHeadMovement({ poses, framesAnalyzed: frameBuffers.length });
+
+    if (skipIdentity) {
+      return finalizeHeadMovement(movement, null);
+    }
+
+    const reference = selfieBytes?.length ? await this.faceMatch.describeJpeg(selfieBytes) : null;
+    if (!reference) {
+      return finalizeHeadMovement(movement, livenessIdentityUnavailable());
+    }
+
+    const faceapi = getFaceApi();
+    const identityFrames: HeadMovementIdentityFrame[] = described.map((face, index) => {
+      if (!face) {
+        return { yaw: poses[index]?.yaw ?? null, distance: null, foregroundFaceCount: 0 };
+      }
+      return {
+        yaw: poses[index]?.yaw ?? null,
+        distance: faceapi.euclideanDistance(reference.descriptor, face.descriptor),
+        foregroundFaceCount: face.foregroundFaceCount,
+      };
+    });
+
+    return finalizeHeadMovement(movement, evaluateHeadMovementIdentity({ frames: identityFrames }));
   }
 }
 

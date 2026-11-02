@@ -19,6 +19,7 @@ export * from './sms-templates';
 export * from './vendor-api-configs';
 export * from './contact';
 export * from './negative-lists';
+export * from './post-bre-skip-mobiles';
 export * from './bre';
 export * from './cibil-report';
 export * from './check-cibil';

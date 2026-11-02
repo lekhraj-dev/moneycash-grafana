@@ -42,6 +42,8 @@ model User {
   sourceUtmsUpdated       SourceUtm[] @relation("SourceUtmUpdatedBy")
   loanChargeWaivers       LoanAccount[] @relation("LoanChargeWaivedBy")
   entityNotesCreated      EntityNote[]  @relation("EntityNoteCreatedBy")
+  postBreSkipMobilesAdded   PostBreSkipMobile[] @relation("PostBreSkipMobileAddedBy")
+  postBreSkipMobilesRemoved PostBreSkipMobile[] @relation("PostBreSkipMobileRemovedBy")
 
   @@index([managerId])
   @@index([roleId])

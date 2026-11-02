@@ -13,6 +13,7 @@ import { isBankNameMatchReviewPending } from '../../../../common/constants/bank.
 import { isAadhaarNameMismatchPendingReview } from '../../../../common/kyc/aadhaar-vendor-parse.util';
 import { sessionAadhaarAllowsSkip } from '../../../../common/kyc/customer-aadhaar-for-application.util';
 import { KycCompletionService } from '../../../../common/kyc/kyc-completion.service';
+import { KycLivenessVideoIdentityService } from '../../../../common/kyc/kyc-liveness-video-identity.service';
 import {
   formatLeadDetailForPortal,
   isLeadEmailVerifiedForPortal,
@@ -58,6 +59,7 @@ export class GetCustomerSessionUseCase {
     private readonly postBureauOffer: PostBureauOfferService,
     private readonly vendorInternalError: VendorInternalErrorService,
     private readonly kycCompletion: KycCompletionService,
+    private readonly livenessVideoIdentity: KycLivenessVideoIdentityService,
   ) {}
 
   async execute(req: Request): Promise<CustomerSessionResult> {
@@ -221,6 +223,13 @@ export class GetCustomerSessionUseCase {
             customerId: customer.id,
           })) ?? application;
       }
+    }
+    if (application && (await this.livenessVideoIdentity.recheckPassedClipIfNeeded(application.id))) {
+      application =
+        (await fetchLatestApplicationKycSnapshot(this.prisma.client, {
+          leadId: leadRow.id,
+          customerId: customer.id,
+        })) ?? application;
     }
 
     const emailVerified = isLeadEmailVerifiedForPortal(

@@ -9,7 +9,7 @@ export type LivenessVendorSummary = {
   vendorScore: number | null;
   isLive: boolean | null;
   vendorStatus: string | null;
-  /** MoneyCash active liveness (head movement) — see `kyc-head-movement.util.ts`. */
+  /** CredSolve active liveness (head movement) — see `kyc-head-movement.util.ts`. */
   mode: 'smooth' | 'challenge' | null;
   activeLivenessPassed: boolean | null;
   activeLivenessReason: string | null;
@@ -26,6 +26,11 @@ export type LivenessVendorSummary = {
   expressionAntiSpoofReason: string | null;
   framesWithFace: number | null;
   framesAnalyzed: number | null;
+  /** False when the clip's face does not match the stored selfie. Null when the gate was not run. */
+  identityMatchPassed: boolean | null;
+  identityBestFrontalDistance: number | null;
+  identityFramesCompared: number | null;
+  identityFramesMatched: number | null;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -69,6 +74,10 @@ const EMPTY_ACTIVE_LIVENESS: Pick<
   | 'expressionAntiSpoofReason'
   | 'framesWithFace'
   | 'framesAnalyzed'
+  | 'identityMatchPassed'
+  | 'identityBestFrontalDistance'
+  | 'identityFramesCompared'
+  | 'identityFramesMatched'
 > = {
   mode: null,
   activeLivenessPassed: null,
@@ -86,6 +95,10 @@ const EMPTY_ACTIVE_LIVENESS: Pick<
   expressionAntiSpoofReason: null,
   framesWithFace: null,
   framesAnalyzed: null,
+  identityMatchPassed: null,
+  identityBestFrontalDistance: null,
+  identityFramesCompared: null,
+  identityFramesMatched: null,
 };
 
 /** Reads the `activeLiveness` block written by `POST applications/kyc/liveness-video`. */
@@ -117,6 +130,10 @@ function extractActiveLiveness(vendor: unknown): typeof EMPTY_ACTIVE_LIVENESS {
       asTrimmedString(aggregates.expressionAntiSpoofReason) ?? asTrimmedString(expression.reason),
     framesWithFace: asNumber(aggregates.framesWithFace),
     framesAnalyzed: asNumber(aggregates.framesAnalyzed),
+    identityMatchPassed: asBoolean(block.identityMatchPassed),
+    identityBestFrontalDistance: asNumber(block.identityBestFrontalDistance),
+    identityFramesCompared: asNumber(block.identityFramesCompared),
+    identityFramesMatched: asNumber(block.identityFramesMatched),
   };
 }
 
