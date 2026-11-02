@@ -32,6 +32,7 @@ import {
   allowsLivenessClientFrameFallback,
   extractLivenessVideoFrames,
   selectLivenessEvidence,
+  sniffVideoExtension,
 } from '../../../../common/kyc/kyc-liveness-video-frames.util';
 import { KycFilesService } from '../../../../common/kyc/kyc-files.service';
 import { getFaceApi } from '../../../../common/kyc/kyc-ml-runtime';
@@ -93,7 +94,7 @@ export class SaveKycLivenessVideoUseCase {
     const video = files.find((f) => f.fieldname === VIDEO_FIELD);
     const frames = files.filter((f) => f.fieldname === FRAME_FIELD && f.buffer?.length);
 
-    const videoExt = resolveVideoExtension(video);
+    const videoExt = (video?.buffer?.length ? sniffVideoExtension(video.buffer) : null) ?? resolveVideoExtension(video);
     if (!video?.buffer?.length || !videoExt) {
       throw new BadRequestException('Record the head-movement video before submitting.');
     }
@@ -187,6 +188,13 @@ export class SaveKycLivenessVideoUseCase {
       clientFrames,
       allowMissingDecoder,
     });
+
+    if (evidence.source === 'reject-unreadable') {
+      const detail = extraction.status === 'failed' ? extraction.detail : undefined;
+      this.logger.warn(
+        `Head-movement video could not be decoded (${extraction.status}${detail ? `: ${detail}` : ''}).`,
+      );
+    }
 
     const inspection =
       evidence.source === 'reject-unreadable'

@@ -20,7 +20,7 @@ const EXTRACT_FRAME_COUNT = 12;
 export type LivenessVideoExtraction =
   | { status: 'ok'; frames: Buffer[] }
   | { status: 'unavailable' }
-  | { status: 'failed' };
+  | { status: 'failed'; detail?: string };
 
 export type LivenessEvidence =
   | { source: 'video'; frames: Buffer[] }
@@ -62,6 +62,15 @@ export function selectLivenessEvidence(params: {
   return { source: 'reject-unreadable' };
 }
 
+/** EBML (WebM/Matroska) or ISO BMFF (`ftyp`), ignoring a misleading browser MIME type. */
+export function sniffVideoExtension(video: Buffer): 'webm' | 'mp4' | null {
+  if (video.length >= 4 && video[0] === 0x1a && video[1] === 0x45 && video[2] === 0xdf && video[3] === 0xa3) {
+    return 'webm';
+  }
+  if (video.length >= 12 && video.subarray(4, 8).toString('ascii') === 'ftyp') return 'mp4';
+  return null;
+}
+
 export async function extractLivenessVideoFrames(
   video: Buffer,
   ext: 'webm' | 'mp4',
@@ -74,33 +83,51 @@ export async function extractLivenessVideoFrames(
     const inputPath = path.join(dir, `clip.${ext}`);
     await writeFile(inputPath, video);
     const pattern = path.join(dir, 'frame-%02d.jpg');
-    const ran = await runFfmpeg([
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-y',
-      '-i',
-      inputPath,
-      '-an',
-      '-vf',
-      'fps=2,scale=480:-2',
-      '-frames:v',
-      String(EXTRACT_FRAME_COUNT),
-      '-q:v',
-      '3',
-      pattern,
-    ]);
-    if (ran !== 'ok') return { status: ran };
 
-    const names = (await readdir(dir))
-      .filter((name) => name.startsWith('frame-') && name.endsWith('.jpg'))
-      .sort();
-    const frames: Buffer[] = [];
-    for (const name of names) {
-      const bytes = await readFile(path.join(dir, name));
-      if (bytes.length) frames.push(bytes);
+    // Safari's WebM muxer often leaves Duration as N/A and makes ffmpeg exit non-zero
+    // after it has already written the stills. A second pass samples decoded frames
+    // directly, which does not need a duration.
+    const attempts: string[][] = [
+      ['-fflags', '+genpts', '-i', inputPath, '-an', '-vf', 'fps=2,scale=480:-2'],
+      [
+        '-fflags',
+        '+genpts',
+        '-i',
+        inputPath,
+        '-an',
+        '-vf',
+        "select='not(mod(n,8))',scale=480:-2",
+        '-vsync',
+        'vfr',
+      ],
+    ];
+
+    let unavailable = false;
+    let detail = '';
+    for (const attempt of attempts) {
+      const ran = await runFfmpeg([
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        ...attempt,
+        '-frames:v',
+        String(EXTRACT_FRAME_COUNT),
+        '-q:v',
+        '3',
+        pattern,
+      ]);
+      if (ran.status === 'unavailable') unavailable = true;
+      if (ran.detail) detail = ran.detail;
+      const frames = await readFrameFiles(dir);
+      await clearFrameFiles(dir);
+      if (frames.length >= KYC_LIVENESS_VIDEO_MIN_FRAMES) {
+        return { status: 'ok', frames };
+      }
     }
-    return frames.length ? { status: 'ok', frames } : { status: 'failed' };
+
+    if (unavailable) return { status: 'unavailable' };
+    return { status: 'failed', detail: detail || undefined };
   } catch {
     return { status: 'failed' };
   } finally {
@@ -108,24 +135,46 @@ export async function extractLivenessVideoFrames(
   }
 }
 
-function runFfmpeg(args: string[]): Promise<'ok' | 'unavailable' | 'failed'> {
+async function readFrameFiles(dir: string): Promise<Buffer[]> {
+  const names = (await readdir(dir))
+    .filter((name) => name.startsWith('frame-') && name.endsWith('.jpg'))
+    .sort();
+  const frames: Buffer[] = [];
+  for (const name of names) {
+    const bytes = await readFile(path.join(dir, name));
+    if (bytes.length) frames.push(bytes);
+  }
+  return frames;
+}
+
+async function clearFrameFiles(dir: string): Promise<void> {
+  const names = (await readdir(dir)).filter((name) => name.startsWith('frame-') && name.endsWith('.jpg'));
+  await Promise.all(names.map((name) => rm(path.join(dir, name), { force: true }).catch(() => undefined)));
+}
+
+function runFfmpeg(args: string[]): Promise<{ status: 'ok' | 'unavailable' | 'failed'; detail: string }> {
   const bin = (process.env.FFMPEG_PATH ?? '').trim() || 'ffmpeg';
   return new Promise((resolve) => {
     let settled = false;
     let timer: NodeJS.Timeout;
+    let stderr = '';
     const finish = (status: 'ok' | 'unavailable' | 'failed') => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(status);
+      resolve({ status, detail: stderr.trim().slice(0, 500) });
     };
 
-    const child = spawn(bin, args, { stdio: ['ignore', 'ignore', 'ignore'] });
+    const child = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 2000) stderr += chunk.toString('utf8');
+    });
     timer = setTimeout(() => {
       child.kill('SIGKILL');
       finish('failed');
     }, EXTRACT_TIMEOUT_MS);
     child.on('error', (err: NodeJS.ErrnoException) => {
+      stderr = err.message;
       finish(err.code === 'ENOENT' ? 'unavailable' : 'failed');
     });
     child.on('close', (code) => {

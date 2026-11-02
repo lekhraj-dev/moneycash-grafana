@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   extractLivenessVideoFrames,
   selectLivenessEvidence,
+  sniffVideoExtension,
   type LivenessVideoExtraction,
 } from './kyc-liveness-video-frames.util';
 
@@ -70,6 +71,13 @@ describe('selectLivenessEvidence', () => {
     });
 
     assert.equal(evidence.source, 'reject-unreadable');
+  });
+});
+
+describe('sniffVideoExtension', () => {
+  it('recognises a WebM file even when the browser label is wrong', () => {
+    const webm = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x00]);
+    assert.equal(sniffVideoExtension(webm), 'webm');
   });
 });
 
