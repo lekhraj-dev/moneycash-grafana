@@ -1,4 +1,4 @@
-import { LENDER_LOGO_FILE } from '../constants/loan-document.constants';
+import { NOC_LENDER_LOGO_FILE } from '../constants/loan-document.constants';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -115,7 +115,7 @@ export async function renderNocLetterHtml(values: NocLetterTemplateValues): Prom
   );
   let html = await readFile(templatePath, 'utf8');
 
-  const logoPath = path.join(process.cwd(), 'assets', 'loan-documents', LENDER_LOGO_FILE);
+  const logoPath = path.join(process.cwd(), 'assets', 'loan-documents', NOC_LENDER_LOGO_FILE);
   const logoBytes = await readFile(logoPath);
   const logoSrc = `data:image/png;base64,${logoBytes.toString('base64')}`;
 

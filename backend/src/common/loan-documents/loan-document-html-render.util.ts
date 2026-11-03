@@ -1,6 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { LOAN_DOCUMENT_HTML_TEMPLATE, LENDER_LOGO_FILE } from '../constants/loan-document.constants';
+import {
+  LENDER_LOGO_FILE,
+  LOAN_DOCUMENT_HTML_TEMPLATE,
+  LOAN_DOCUMENT_TEMPLATE_TEXT,
+} from '../constants/loan-document.constants';
 import {
   DEFAULT_PENAL_CHARGE_CONFIG,
   formatPenalChargeDisplay,
@@ -75,6 +79,14 @@ function injectPrintFieldStyles(html: string): string {
   return html.replace('</style>', `${css}\n</style>`);
 }
 
+/** Fills every `__KEY__` token from `LOAN_DOCUMENT_TEMPLATE_TEXT`. */
+function fillTemplateText(html: string): string {
+  return Object.entries(LOAN_DOCUMENT_TEMPLATE_TEXT).reduce(
+    (result, [key, value]) => result.replaceAll(`__${key}__`, () => escapeHtml(value)),
+    html,
+  );
+}
+
 /** Replace the text of every `<span data-{attr}>…</span>` marker (values repeat across clauses). */
 function fillSpanByDataAttr(html: string, attr: string, value: string): string {
   const pattern = new RegExp(`(<span\\b[^>]*\\b${attr}\\b[^>]*>)[\\s\\S]*?(</span>)`, 'gi');
@@ -123,6 +135,7 @@ export async function renderLoanDocumentHtml(
   html = stripPageBreakMarkers(html);
   html = stripExternalFonts(html);
   html = stripClientScripts(html);
+  html = fillTemplateText(html);
   html = injectPrintFieldStyles(html);
   if (options.onScreenPreview) {
     html = injectOnScreenPreviewStyles(html);
