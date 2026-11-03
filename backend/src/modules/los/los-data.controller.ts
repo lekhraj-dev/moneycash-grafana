@@ -48,6 +48,7 @@ import { LosLoanRepaymentSyncService } from './services/los-loan-repayment-sync.
 import { LosBureauReportService } from './services/los-bureau-report.service';
 import { LosLeadReportService } from './services/los-lead-report.service';
 import { LosTransactionReportService } from './services/los-transaction-report.service';
+import { LosCicReportService } from './services/los-cic-report.service';
 import { LosCheckCibilService } from './services/los-check-cibil.service';
 import {
   buildFilteredExportFilename,
@@ -579,6 +580,34 @@ function describeTransactionReportsExportFilters(query: ExportTransactionReports
   );
 }
 
+/**
+ * CIC (CIBIL TUDF) report filters. `repayment` is required (ISO `from|to` datetime range) and
+ * selects Overdue loans as of range end plus Closed/Settled/Written-off with `closedAt` in range.
+ */
+export class ExportCicReportsQueryDto {
+  @IsOptional() @IsString() @MaxLength(40) repayment?: string;
+  @IsOptional() @IsString() @MaxLength(60) loan?: string;
+  @IsOptional() @IsString() @MaxLength(120) customer?: string;
+  @IsOptional() @IsString() @MaxLength(20) mobile?: string;
+  @IsOptional() @IsString() @MaxLength(20) pan?: string;
+  @IsOptional() @IsString() @MaxLength(40) status?: string;
+}
+
+export class ListCicReportsQueryDto extends ExportCicReportsQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) pageSize?: number;
+  @IsOptional() @IsString() @MaxLength(40) sortBy?: string;
+  @IsOptional() @IsIn(['asc', 'desc']) sortDir?: 'asc' | 'desc';
+}
+
+function describeCicReportsExportFilters(query: ExportCicReportsQueryDto): string | null {
+  return joinExportFilterSummary(
+    Object.entries(query).map(([key, value]) =>
+      value ? `${key} ${cleanExportFilterValue(value, 60)}` : null,
+    ),
+  );
+}
+
 @ApiTags('LOS Data')
 @Controller('los')
 @UseGuards(LosAuthGuard, LosPermissionGuard)
@@ -600,6 +629,7 @@ export class LosDataController {
     private readonly losBureauReport: LosBureauReportService,
     private readonly losLeadReport: LosLeadReportService,
     private readonly losTransactionReport: LosTransactionReportService,
+    private readonly losCicReport: LosCicReportService,
     private readonly losCheckCibil: LosCheckCibilService,
   ) {}
 
@@ -718,6 +748,41 @@ export class LosDataController {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     await this.losTransactionReport.exportTransactionReportsWorkbook(query, res);
+  }
+
+  @Get('cic-reports')
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_VIEW)
+  @ApiOperation({
+    summary: 'List CIC (CIBIL TUDF) report rows for LOS Reports',
+    description:
+      'Requires a repayment date range. Includes Overdue loans as of range end and Closed/Settled/Written-off loans closed in range.',
+  })
+  cicReports(@Query() query: ListCicReportsQueryDto) {
+    return this.losCicReport.listCicReports(query);
+  }
+
+  @Get('cic-reports/export')
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_EXPORT)
+  @ApiOperation({
+    summary: 'Download the CIC (CIBIL TUDF) report as an Excel workbook (.xlsx)',
+    description:
+      'Requires a repayment date range. Rows match the CIC Reporting template columns.',
+  })
+  async cicReportsExport(
+    @Query() query: ExportCicReportsQueryDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const filename = buildFilteredExportFilename(
+      'CIC report',
+      describeCicReportsExportFilters(query),
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    await this.losCicReport.exportCicReportsWorkbook(query, res);
   }
 
   @Get('leads/new')

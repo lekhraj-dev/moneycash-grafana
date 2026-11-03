@@ -4,9 +4,12 @@ import type { Response } from 'express';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { formatLosPersonName } from '../format-los-person-name';
 import {
-  buildCibilAssessmentExportRow,
-  CIBIL_ASSESSMENT_EXPORT_HEADERS,
-} from '../../../common/cibil/cibil-assessment-export';
+  buildAssessmentExportSnapshot,
+  cellsFromAssessmentExportSnapshot,
+  persistAssessmentExportSnapshots,
+  startAssessmentExportSnapshotBackfill,
+} from '../../../common/cibil/assessment-export-snapshot';
+import { CIBIL_ASSESSMENT_EXPORT_HEADERS } from '../../../common/cibil/cibil-assessment-export';
 import { CUSTOMER_TYPE_KEY } from '../../../common/constants/customer-type.constants';
 import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
@@ -17,7 +20,6 @@ import {
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
-import { highestDpdDaysFromBureauPayload } from '../../../common/cibil/cibil-bureau-rules.parser';
 import {
   backfilledHighestDpdByUuid,
   startHighestDpdBackfill,
@@ -44,7 +46,8 @@ function compareNullableText(left: string | null, right: string | null, dir: 'as
   return left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' }) * sign;
 }
 
-const EXPORT_BATCH_SIZE = 50;
+/** Larger batches are safe once we read `assessment_export_snapshot` instead of `raw_payload`. */
+const EXPORT_BATCH_SIZE = 200;
 
 const bureauReportListSelect = {
   id: true,
@@ -87,11 +90,13 @@ export class LosBureauReportService implements OnModuleInit {
   ) {}
 
   /**
-   * One pass for reports pulled before `highest_dpd` existed. Not called from list
-   * or export handlers — after it finishes, later requests do not start it again.
+   * One pass for reports pulled before `highest_dpd` / `assessment_export_snapshot`
+   * existed. Not called from list or export handlers — after each finishes, later
+   * requests do not start that backfill again.
    */
   onModuleInit(): void {
     void startHighestDpdBackfill(this.prisma.client);
+    void startAssessmentExportSnapshotBackfill(this.prisma.client);
   }
 
   async listBureauReports(query: ListBureauReportsQueryDto) {
@@ -308,8 +313,8 @@ export class LosBureauReportService implements OnModuleInit {
 
   // Batch so we never load every `raw_payload` CIBIL JSON into memory at once
   // (that query stalls, OOMs, and 500s the Next proxy after ~30s).
-  // Sort only the ids. Ordering rows that include `raw_payload` makes MariaDB filesort
-  // the CIBIL JSON and fail with "Out of sort memory" (error 1038).
+  // Sort only the ids. Prefer `assessment_export_snapshot`; load `raw_payload` only for
+  // rows still missing a snapshot (lazy-fill + persist).
   private async *streamRowsForExport(
     where: Prisma.BureauReportWhereInput,
   ): AsyncGenerator<SimpleXlsxCell[]> {
@@ -331,10 +336,9 @@ export class LosBureauReportService implements OnModuleInit {
         where: { id: { in: ids } },
         select: {
           id: true,
-          rawPayload: true,
           cibilScore: true,
           highestDpd: true,
-          customer: { select: { mobileNumber: true } },
+          assessmentExportSnapshot: true,
           leadDetails: {
             orderBy: { createdAt: 'desc' },
             take: 1,
@@ -348,30 +352,66 @@ export class LosBureauReportService implements OnModuleInit {
         return row ? [row] : [];
       });
 
-      const missing = batch.filter((report) => report.highestDpd == null);
-      const computed = new Map<string, number>();
-      for (const report of missing) {
-        computed.set(report.id.toString(), highestDpdDaysFromBureauPayload(report.rawPayload));
+      const missingSnapshotIds = batch
+        .filter((report) => cellsFromAssessmentExportSnapshot(report.assessmentExportSnapshot, 0) == null)
+        .map((report) => report.id);
+
+      const rawById = new Map<string, unknown>();
+      if (missingSnapshotIds.length > 0) {
+        const rawRows = await this.prisma.read.bureauReport.findMany({
+          where: { id: { in: missingSnapshotIds } },
+          select: { id: true, rawPayload: true },
+        });
+        for (const row of rawRows) rawById.set(row.id.toString(), row.rawPayload);
       }
+
+      const snapshotsToPersist: Array<{
+        id: bigint;
+        snapshot: ReturnType<typeof buildAssessmentExportSnapshot>;
+      }> = [];
 
       for (const report of batch) {
         const lead = report.leadDetails[0]?.lead ?? null;
         const customerTypeLabel = lead?.customerType?.displayName ?? '';
-        const highestDpd = report.highestDpd ?? computed.get(report.id.toString()) ?? null;
 
         index += 1;
-        let featureCells: SimpleXlsxCell[];
-        try {
-          featureCells = buildCibilAssessmentExportRow(report.rawPayload, index, report.cibilScore);
-        } catch (err) {
-          this.logger.warn(
-            `Skipping malformed bureau payload in export (lead=${lead?.leadNumber ?? 'n/a'}): ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          );
-          featureCells = CIBIL_ASSESSMENT_EXPORT_HEADERS.map(() => null);
+        let featureCells =
+          cellsFromAssessmentExportSnapshot(report.assessmentExportSnapshot, index) ?? null;
+
+        if (featureCells == null) {
+          try {
+            const rawPayload = rawById.get(report.id.toString());
+            const snapshot = buildAssessmentExportSnapshot(rawPayload, report.cibilScore);
+            snapshotsToPersist.push({ id: report.id, snapshot });
+            featureCells = cellsFromAssessmentExportSnapshot(snapshot, index);
+          } catch (err) {
+            this.logger.warn(
+              `Skipping malformed bureau payload in export (lead=${lead?.leadNumber ?? 'n/a'}): ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            );
+            featureCells = null;
+          }
         }
-        yield [lead?.leadNumber ?? '', customerTypeLabel, highestDpd, ...featureCells];
+
+        yield [
+          lead?.leadNumber ?? '',
+          customerTypeLabel,
+          report.highestDpd,
+          ...(featureCells ?? CIBIL_ASSESSMENT_EXPORT_HEADERS.map(() => null)),
+        ];
+      }
+
+      if (snapshotsToPersist.length > 0) {
+        void persistAssessmentExportSnapshots(this.prisma.client, snapshotsToPersist).catch(
+          (err: unknown) => {
+            this.logger.warn(
+              `Failed to persist assessment export snapshots during dump: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            );
+          },
+        );
       }
 
       cursorId = ids[ids.length - 1]!;

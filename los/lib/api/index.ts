@@ -26,6 +26,7 @@ export * from './check-cibil';
 export * from './bureau-reports';
 export * from './lead-reports';
 export * from './transaction-reports';
+export * from './cic-reports';
 export * from './reject-record';
 export * from './disbursement';
 export * from './kyc-enable-re-kyc';

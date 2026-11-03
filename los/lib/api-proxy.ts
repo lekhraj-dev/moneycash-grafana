@@ -20,7 +20,7 @@ const HOP_BY_HOP = new Set([
 const RESPONSE_STRIP_HEADERS = new Set(['content-encoding', 'content-length']);
 
 const PROXY_TIMEOUT_MS = 60_000;
-/** Credit-assessment workbook + on-demand CIBIL PDF can exceed the default API budget. */
+/** Credit-assessment workbook + on-demand CIBIL PDF. Keep in sync with `WORKBOOK_DOWNLOAD_TIMEOUT_MS`. */
 const LONG_DOWNLOAD_PROXY_TIMEOUT_MS = 120_000;
 
 function proxyTimeoutMs(upstreamUrl: string): number {
@@ -28,6 +28,7 @@ function proxyTimeoutMs(upstreamUrl: string): number {
     /\/bureau-reports\/export(?:\?|$)/i.test(upstreamUrl) ||
     /\/lead-reports\/export(?:\?|$)/i.test(upstreamUrl) ||
     /\/transaction-reports\/export(?:\?|$)/i.test(upstreamUrl) ||
+    /\/cic-reports\/export(?:\?|$)/i.test(upstreamUrl) ||
     /\/cibil-report\/pdf(?:\?|$)/i.test(upstreamUrl) ||
     /\/cibil-report-download(?:\?|$)/i.test(upstreamUrl) ||
     /\/applications\/[^/]+\/disburse(?:\?|$)/i.test(upstreamUrl) ||

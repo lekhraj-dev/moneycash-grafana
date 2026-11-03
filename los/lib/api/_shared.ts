@@ -13,7 +13,10 @@ import { LOS_COOKIE_NAME, LOS_STORAGE_KEY } from '../auth';
 export const SERVER_REVALIDATE_SECONDS = 30;
 export const CLIENT_READ_CACHE_TTL_MS = 30_000;
 const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
-/** Workbook downloads parse stored CIBIL JSON and can exceed the default read timeout. */
+/**
+ * Workbook dumps stream an .xlsx; AbortSignal stays armed through `response.blob()`.
+ * Bureau Report export is optimized via `assessment_export_snapshot` to finish under this budget.
+ */
 export const WORKBOOK_DOWNLOAD_TIMEOUT_MS = 120_000;
 
 /** Bounded wait so hung API calls do not leave UI pending forever. */
@@ -73,21 +76,20 @@ export async function downloadAuthenticatedWorkbook(options: {
 }): Promise<void> {
   const { token, path, filters, timeoutMessage, fallbackErrorMessage, fallbackFilename } = options;
   const params = buildExportFilterParams(filters);
-  let response: Response;
   try {
-    response = await fetchWithTimeout(
+    const response = await fetchWithTimeout(
       `${resolveLosClientApiUrl(path)}?${params.toString()}`,
       { headers: { Authorization: `Bearer ${token}` } },
       WORKBOOK_DOWNLOAD_TIMEOUT_MS,
     );
+    // Timeout signal stays active while the body streams into a blob — catch aborts here too.
+    await saveWorkbookResponse(response, fallbackErrorMessage, fallbackFilename);
   } catch (err) {
     if (isFetchTimeoutError(err)) {
       throw new Error(timeoutMessage);
     }
     throw err;
   }
-
-  await saveWorkbookResponse(response, fallbackErrorMessage, fallbackFilename);
 }
 
 /** Throws the server's message for a failed download, otherwise saves the body under its `Content-Disposition` filename. */

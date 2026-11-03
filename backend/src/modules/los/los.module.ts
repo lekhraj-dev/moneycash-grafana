@@ -39,6 +39,7 @@ import { LosLoanRepaymentSyncService } from './services/los-loan-repayment-sync.
 import { LosBureauReportService } from './services/los-bureau-report.service';
 import { LosLeadReportService } from './services/los-lead-report.service';
 import { LosTransactionReportService } from './services/los-transaction-report.service';
+import { LosCicReportService } from './services/los-cic-report.service';
 import { LosCibilDevToolsService } from './services/los-cibil-dev-tools.service';
 import { LosEasebuzzDevToolsService } from './services/los-easebuzz-dev-tools.service';
 import { LosFaceLivenessDevToolsService } from './services/los-face-liveness-dev-tools.service';
@@ -89,6 +90,7 @@ import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
     LosBureauReportService,
     LosLeadReportService,
     LosTransactionReportService,
+    LosCicReportService,
     LosCibilDevToolsService,
     LosEasebuzzDevToolsService,
     LosFaceLivenessDevToolsService,

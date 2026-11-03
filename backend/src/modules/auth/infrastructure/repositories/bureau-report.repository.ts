@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { buildAssessmentExportSnapshot } from '../../../../common/cibil/assessment-export-snapshot';
 import { highestDpdDaysFromBureauPayload } from '../../../../common/cibil/cibil-bureau-rules.parser';
 import type { ParsedTenacioBureauFields } from '../../../../common/vendor/tenacio-bureau-payload.mapper';
 import { resolveCibilVendorDisplayName, type CibilVendorKind } from '../../../../common/vendor/cibil-vendor.util';
@@ -25,6 +26,16 @@ export class BureauReportRepository {
         ? undefined
         : (params.vendorBody as Prisma.InputJsonValue);
 
+    let assessmentExportSnapshot: Prisma.InputJsonValue | undefined;
+    try {
+      assessmentExportSnapshot = buildAssessmentExportSnapshot(
+        params.vendorBody,
+        params.parsed.bureauScore,
+      ) as unknown as Prisma.InputJsonValue;
+    } catch {
+      assessmentExportSnapshot = undefined;
+    }
+
     return this.prisma.client.$transaction(async (tx) => {
       const row = await tx.bureauReport.create({
         data: {
@@ -35,6 +46,7 @@ export class BureauReportRepository {
           serviceStatusCode: params.httpStatus,
           responseStatus: params.parsed.responseStatus,
           rawPayload,
+          assessmentExportSnapshot,
           dummyFetched: Boolean(params.dummyFetched),
           vendorName: resolveCibilVendorDisplayName({
             vendorKind: params.vendorKind,
