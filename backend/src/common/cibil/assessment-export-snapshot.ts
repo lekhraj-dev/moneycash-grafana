@@ -9,7 +9,8 @@ import {
 
 const log = new Logger('AssessmentExportSnapshot');
 
-const BATCH_SIZE = 20;
+/** Startup backfill — larger than export's raw path; runs in the background only. */
+const BATCH_SIZE = 40;
 const SNAPSHOT_VERSION = 1 as const;
 
 /** JSON shape stored on `bureau_report.assessment_export_snapshot`. */

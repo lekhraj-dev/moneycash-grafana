@@ -21,7 +21,7 @@ const RESPONSE_STRIP_HEADERS = new Set(['content-encoding', 'content-length']);
 
 const PROXY_TIMEOUT_MS = 60_000;
 /** Credit-assessment workbook + on-demand CIBIL PDF. Keep in sync with `WORKBOOK_DOWNLOAD_TIMEOUT_MS`. */
-const LONG_DOWNLOAD_PROXY_TIMEOUT_MS = 120_000;
+const LONG_DOWNLOAD_PROXY_TIMEOUT_MS = 600_000;
 
 function proxyTimeoutMs(upstreamUrl: string): number {
   if (

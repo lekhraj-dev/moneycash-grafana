@@ -15,9 +15,11 @@ export const CLIENT_READ_CACHE_TTL_MS = 30_000;
 const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
 /**
  * Workbook dumps stream an .xlsx; AbortSignal stays armed through `response.blob()`.
- * Bureau Report export is optimized via `assessment_export_snapshot` to finish under this budget.
+ * Large filtered bureau dumps (tens of thousands of rows) can take several minutes while
+ * snapshots backfill / proxies stream — keep this above Cloudflare's ~100s first-byte
+ * budget only helps if the origin keeps writing; the limit itself must allow the full body.
  */
-export const WORKBOOK_DOWNLOAD_TIMEOUT_MS = 120_000;
+export const WORKBOOK_DOWNLOAD_TIMEOUT_MS = 600_000;
 
 /** Bounded wait so hung API calls do not leave UI pending forever. */
 export function fetchWithTimeout(
@@ -35,6 +37,17 @@ export function isFetchTimeoutError(err: unknown): boolean {
     err.name === 'TimeoutError' ||
     err.name === 'AbortError' ||
     /aborted|timeout/i.test(err.message)
+  );
+}
+
+/**
+ * Firefox surfaces mid-stream aborts / proxy cuts as MSG_FETCH_PARTIAL
+ * ("Content-Length header of network response exceeds response Body") instead of AbortError.
+ */
+export function isFetchPartialTransferError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return /content-length header of network response exceeds response body|partial[_ ]transfer|networkerror when attempting to fetch resource/i.test(
+    err.message,
   );
 }
 
@@ -85,7 +98,7 @@ export async function downloadAuthenticatedWorkbook(options: {
     // Timeout signal stays active while the body streams into a blob — catch aborts here too.
     await saveWorkbookResponse(response, fallbackErrorMessage, fallbackFilename);
   } catch (err) {
-    if (isFetchTimeoutError(err)) {
+    if (isFetchTimeoutError(err) || isFetchPartialTransferError(err)) {
       throw new Error(timeoutMessage);
     }
     throw err;

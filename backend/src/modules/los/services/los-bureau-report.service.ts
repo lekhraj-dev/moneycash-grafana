@@ -46,8 +46,13 @@ function compareNullableText(left: string | null, right: string | null, dir: 'as
   return left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' }) * sign;
 }
 
-/** Larger batches are safe once we read `assessment_export_snapshot` instead of `raw_payload`. */
-const EXPORT_BATCH_SIZE = 200;
+/** Snapshot-only rows are tiny — large batches keep the wire busy for Cloudflare/ALB idle limits. */
+const EXPORT_SNAPSHOT_BATCH_SIZE = 200;
+/**
+ * Cold rows still need `raw_payload`. Keep this small so each batch finishes and flushes ZIP
+ * bytes before proxy idle timeouts (and so we never load hundreds of CIBIL JSONs at once).
+ */
+const EXPORT_RAW_PAYLOAD_BATCH_SIZE = 25;
 
 const bureauReportListSelect = {
   id: true,
@@ -320,10 +325,13 @@ export class LosBureauReportService implements OnModuleInit {
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
     let index = 0;
+    /** Start conservative until we know snapshots are populated for this dump. */
+    let batchSize = EXPORT_RAW_PAYLOAD_BATCH_SIZE;
 
     for (;;) {
+      const take = batchSize;
       const idRows = await this.prisma.read.bureauReport.findMany({
-        take: EXPORT_BATCH_SIZE,
+        take,
         ...(cursorId != null ? { skip: 1, cursor: { id: cursorId } } : {}),
         where,
         orderBy: { id: 'desc' },
@@ -352,25 +360,43 @@ export class LosBureauReportService implements OnModuleInit {
         return row ? [row] : [];
       });
 
-      const missingSnapshotIds = batch
-        .filter((report) => cellsFromAssessmentExportSnapshot(report.assessmentExportSnapshot, 0) == null)
-        .map((report) => report.id);
-
-      const rawById = new Map<string, unknown>();
-      if (missingSnapshotIds.length > 0) {
-        const rawRows = await this.prisma.read.bureauReport.findMany({
-          where: { id: { in: missingSnapshotIds } },
-          select: { id: true, rawPayload: true },
-        });
-        for (const row of rawRows) rawById.set(row.id.toString(), row.rawPayload);
-      }
+      const missingSnapshotIds = new Set(
+        batch
+          .filter((report) => cellsFromAssessmentExportSnapshot(report.assessmentExportSnapshot, 0) == null)
+          .map((report) => report.id.toString()),
+      );
+      batchSize =
+        missingSnapshotIds.size > 0 ? EXPORT_RAW_PAYLOAD_BATCH_SIZE : EXPORT_SNAPSHOT_BATCH_SIZE;
 
       const snapshotsToPersist: Array<{
         id: bigint;
         snapshot: ReturnType<typeof buildAssessmentExportSnapshot>;
       }> = [];
+      const rawById = new Map<string, unknown>();
 
-      for (const report of batch) {
+      // Walk the batch in order. Load raw_payload only for the next cold slice so ZIP
+      // bytes keep flowing (avoids long silent gaps that Cloudflare/ALB cut as partial transfers).
+      for (let i = 0; i < batch.length; i += 1) {
+        const report = batch[i]!;
+        if (
+          missingSnapshotIds.has(report.id.toString()) &&
+          !rawById.has(report.id.toString())
+        ) {
+          const pending: bigint[] = [];
+          for (let j = i; j < batch.length && pending.length < EXPORT_RAW_PAYLOAD_BATCH_SIZE; j += 1) {
+            const candidate = batch[j]!;
+            const key = candidate.id.toString();
+            if (missingSnapshotIds.has(key) && !rawById.has(key)) pending.push(candidate.id);
+          }
+          if (pending.length > 0) {
+            const rawRows = await this.prisma.read.bureauReport.findMany({
+              where: { id: { in: pending } },
+              select: { id: true, rawPayload: true },
+            });
+            for (const row of rawRows) rawById.set(row.id.toString(), row.rawPayload);
+          }
+        }
+
         const lead = report.leadDetails[0]?.lead ?? null;
         const customerTypeLabel = lead?.customerType?.displayName ?? '';
 
@@ -415,7 +441,7 @@ export class LosBureauReportService implements OnModuleInit {
       }
 
       cursorId = ids[ids.length - 1]!;
-      if (idRows.length < EXPORT_BATCH_SIZE) return;
+      if (idRows.length < take) return;
     }
   }
 
