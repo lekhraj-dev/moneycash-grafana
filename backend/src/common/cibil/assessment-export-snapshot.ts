@@ -23,8 +23,68 @@ export type AssessmentExportSnapshotV1 = {
 let inFlight: Promise<void> | null = null;
 let complete = false;
 
+/**
+ * After MySQL 1114 / disk-full, further snapshot writes only burn pool connections and spam logs.
+ * Stays off for the process lifetime; restart after freeing disk/tablespace.
+ */
+let persistDisabledReason: string | null = null;
+
 function isIsoDateString(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value);
+}
+
+/** True when InnoDB/MySQL rejected the write because the table, tablespace, or disk is full. */
+export function isDatabaseCapacityError(err: unknown): boolean {
+  const text = errorText(err);
+  return (
+    text.includes('1114') ||
+    (text.includes('the table') && text.includes('is full')) ||
+    text.includes('disk is full') ||
+    text.includes('no space left on device') ||
+    text.includes('errcode 28')
+  );
+}
+
+export function areAssessmentExportSnapshotPersistsDisabled(): boolean {
+  return persistDisabledReason != null;
+}
+
+export function disableAssessmentExportSnapshotPersists(reason: string): void {
+  if (persistDisabledReason != null) return;
+  persistDisabledReason = reason;
+  log.error(
+    `Assessment export snapshot writes disabled for this process (${reason}). Free MySQL disk/tablespace and restart the API.`,
+  );
+}
+
+/** Test helper — clears the process-wide circuit breaker. */
+export function resetAssessmentExportSnapshotPersistGateForTests(): void {
+  persistDisabledReason = null;
+}
+
+function errorText(err: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = err;
+  for (let i = 0; i < 6 && current; i += 1) {
+    if (typeof current === 'object' && current) {
+      const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+      if (record.code != null) parts.push(String(record.code));
+      if (typeof record.message === 'string') parts.push(record.message);
+      else if (current instanceof Error) parts.push(current.name, current.message);
+      current = record.cause ?? (current instanceof Error ? current.cause : undefined);
+      continue;
+    }
+    parts.push(String(current));
+    break;
+  }
+  return parts.join(' ').toLowerCase();
+}
+
+function tripPersistGateIfCapacityError(err: unknown): boolean {
+  if (!isDatabaseCapacityError(err)) return false;
+  const message = err instanceof Error ? err.message : String(err);
+  disableAssessmentExportSnapshotPersists(message);
+  return true;
 }
 
 /** Serializes export cells for JSON storage (Dates → ISO UTC). */
@@ -79,14 +139,21 @@ export async function persistAssessmentExportSnapshots(
   rows: Array<{ id: bigint; snapshot: AssessmentExportSnapshotV1 }>,
 ): Promise<void> {
   if (rows.length === 0) return;
-  await db.$transaction(
-    rows.map((row) =>
-      db.bureauReport.update({
-        where: { id: row.id },
-        data: { assessmentExportSnapshot: row.snapshot as unknown as Prisma.InputJsonValue },
-      }),
-    ),
-  );
+  if (persistDisabledReason != null) return;
+
+  try {
+    await db.$transaction(
+      rows.map((row) =>
+        db.bureauReport.update({
+          where: { id: row.id },
+          data: { assessmentExportSnapshot: row.snapshot as unknown as Prisma.InputJsonValue },
+        }),
+      ),
+    );
+  } catch (err) {
+    tripPersistGateIfCapacityError(err);
+    throw err;
+  }
 }
 
 /**
@@ -95,6 +162,7 @@ export async function persistAssessmentExportSnapshots(
  */
 export function startAssessmentExportSnapshotBackfill(db: PrismaClient): Promise<void> {
   if (complete) return Promise.resolve();
+  if (persistDisabledReason != null) return Promise.resolve();
   if (inFlight) return inFlight;
 
   inFlight = backfillAllMissingSnapshots(db)
@@ -102,6 +170,7 @@ export function startAssessmentExportSnapshotBackfill(db: PrismaClient): Promise
       complete = true;
     })
     .catch((err: unknown) => {
+      tripPersistGateIfCapacityError(err);
       log.warn(
         `Assessment export snapshot backfill stopped: ${
           err instanceof Error ? err.message : String(err)
@@ -116,6 +185,8 @@ export function startAssessmentExportSnapshotBackfill(db: PrismaClient): Promise
 }
 
 async function backfillAllMissingSnapshots(db: PrismaClient): Promise<void> {
+  if (persistDisabledReason != null) return;
+
   const pending = await db.bureauReport.count({
     where: { assessmentExportSnapshot: { equals: Prisma.DbNull } },
   });
@@ -129,6 +200,13 @@ async function backfillAllMissingSnapshots(db: PrismaClient): Promise<void> {
 
   let updated = 0;
   for (;;) {
+    if (persistDisabledReason != null) {
+      log.warn(
+        `Assessment export snapshot backfill aborted after ${updated}/${pending}: ${persistDisabledReason}`,
+      );
+      return;
+    }
+
     const batch = await db.bureauReport.findMany({
       where: { assessmentExportSnapshot: { equals: Prisma.DbNull } },
       orderBy: { id: 'desc' },

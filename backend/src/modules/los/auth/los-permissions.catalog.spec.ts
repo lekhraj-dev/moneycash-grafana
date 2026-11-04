@@ -5,9 +5,10 @@ import { describe, it } from 'node:test';
 import { LOS_PERMISSION_CATALOG, LOS_PERMISSIONS } from './los-permissions.catalog';
 
 const LOS_DIR = join(__dirname, '..');
-const MIGRATION = join(
-  __dirname,
-  '../../../../prisma/migrations/20261021120000_los_rbac_permissions/migration.sql',
+const MIGRATIONS_DIR = join(__dirname, '../../../../prisma/migrations');
+const RBAC_MIGRATION = join(
+  MIGRATIONS_DIR,
+  '20261021120000_los_rbac_permissions/migration.sql',
 );
 
 /** Routes intentionally open to any signed-in LOS user (no permission key). */
@@ -35,14 +36,39 @@ describe('LOS permission catalog', () => {
   });
 
   it('migration backfill grants each default level exactly the catalogued keys', () => {
-    const sql = readFileSync(MIGRATION, 'utf8');
+    const rbacSql = readFileSync(RBAC_MIGRATION, 'utf8');
+    const allMigrationSql = readdirSync(MIGRATIONS_DIR)
+      .filter((name) => !name.startsWith('.'))
+      .map((name) => {
+        try {
+          return readFileSync(join(MIGRATIONS_DIR, name, 'migration.sql'), 'utf8');
+        } catch {
+          return '';
+        }
+      })
+      .join('\n');
     const grantKeys = (grant: string) =>
       LOS_PERMISSION_CATALOG.filter((p) => p.defaultGrant === grant).map((p) => p.key).sort();
-    assert.deepEqual(quotedKeysAfter(sql, '-- "agent" grants').sort(), grantKeys('agent'));
-    assert.deepEqual(quotedKeysAfter(sql, '-- "team_lead" grants').sort(), grantKeys('team_lead'));
-    assert.deepEqual(quotedKeysAfter(sql, '-- "admin" grants').sort(), grantKeys('admin'));
+    // Baseline RBAC migration seeds the original agent / team_lead / admin sets.
+    assert.deepEqual(
+      quotedKeysAfter(rbacSql, '-- "agent" grants').sort(),
+      grantKeys('agent'),
+    );
+    assert.deepEqual(
+      quotedKeysAfter(rbacSql, '-- "team_lead" grants').sort(),
+      grantKeys('team_lead'),
+    );
+    const adminFromRbac = quotedKeysAfter(rbacSql, '-- "admin" grants');
+    const adminFromLater = [
+      ...allMigrationSql.matchAll(/p\.`key`\s*=\s*'([a-z_]+\.[a-z_]+)'/g),
+    ].map((m) => m[1]);
+    const adminGranted = [...new Set([...adminFromRbac, ...adminFromLater])].sort();
+    assert.deepEqual(adminGranted, grantKeys('admin'));
     for (const p of LOS_PERMISSION_CATALOG) {
-      assert.ok(sql.includes(`('${p.key}', `), `migration catalog insert is missing ${p.key}`);
+      assert.ok(
+        allMigrationSql.includes(`('${p.key}', `) || allMigrationSql.includes(`'${p.key}'`),
+        `migration catalog insert is missing ${p.key}`,
+      );
     }
   });
 

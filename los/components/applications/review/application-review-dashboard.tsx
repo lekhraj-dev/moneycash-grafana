@@ -91,6 +91,7 @@ export function ApplicationReviewDashboard({
   const [checkDisbursalBusy, setCheckDisbursalBusy] = useState(false);
   const [actionNote, setActionNote] = useState<string | null>(null);
   const canDecide = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE);
+  const canApproveAutoApproved = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_APPROVE_AUTO_APPROVED);
 
   const profile = row.lead.profile;
   const displayName = formatPersonName(profile?.fullName, 'Applicant (name pending)');
@@ -103,19 +104,22 @@ export function ApplicationReviewDashboard({
   const flags = useMemo(() => buildReviewFlags(row, bureauPan), [row, bureauPan]);
   const statusCode = row.statusCode.toUpperCase();
   const nameReviewPending = Boolean(row.nameMatchPendingReview) || statusCode === 'UNDER_REVIEW';
-  const journeyComplete =
+  const preDecisionJourneyComplete =
     !isRejected &&
     journeySteps.length > 0 &&
-    journeySteps.every((step) => step.state === 'done');
+    journeySteps
+      .filter((step) => !['autoApproved', 'review', 'approved', 'disbursed', 'outcome'].includes(step.id))
+      .every((step) => step.state === 'done');
+  const journeyComplete = preDecisionJourneyComplete;
   const canApprove =
-    canDecide &&
     journeyComplete &&
     statusCode !== 'APPROVED' &&
     statusCode !== 'DISBURSED' &&
     statusCode !== 'DISBURSAL_INPROCESS' &&
     statusCode !== 'DISBURSAL_FAILED' &&
     !row.aadhaarNameMatchPendingReview &&
-    !nameReviewPending;
+    !nameReviewPending &&
+    (statusCode === 'AUTO_APPROVED' ? canApproveAutoApproved : canDecide);
   const canApproveNameMatch =
     canDecide && (Boolean(row.nameMatchPendingReview) || statusCode === 'UNDER_REVIEW');
   const canApproveAadhaarName = canDecide && Boolean(row.aadhaarNameMatchPendingReview);

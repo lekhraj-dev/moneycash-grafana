@@ -4,6 +4,7 @@ import type { Response } from 'express';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { formatLosPersonName } from '../format-los-person-name';
 import {
+  areAssessmentExportSnapshotPersistsDisabled,
   buildAssessmentExportSnapshot,
   cellsFromAssessmentExportSnapshot,
   persistAssessmentExportSnapshots,
@@ -428,16 +429,19 @@ export class LosBureauReportService implements OnModuleInit {
         ];
       }
 
-      if (snapshotsToPersist.length > 0) {
-        void persistAssessmentExportSnapshots(this.prisma.client, snapshotsToPersist).catch(
-          (err: unknown) => {
-            this.logger.warn(
-              `Failed to persist assessment export snapshots during dump: ${
-                err instanceof Error ? err.message : String(err)
-              }`,
-            );
-          },
-        );
+      // Best-effort cache fill. Await so we do not stack fire-and-forget transactions
+      // (that flooded the pool when MySQL returned 1114 table-full). Export cells already
+      // streamed above; a capacity trip disables further writes for this process.
+      if (snapshotsToPersist.length > 0 && !areAssessmentExportSnapshotPersistsDisabled()) {
+        try {
+          await persistAssessmentExportSnapshots(this.prisma.client, snapshotsToPersist);
+        } catch (err: unknown) {
+          this.logger.warn(
+            `Failed to persist assessment export snapshots during dump: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
       }
 
       cursorId = ids[ids.length - 1]!;

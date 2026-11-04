@@ -91,6 +91,10 @@ export class GetCustomerSessionUseCase {
         bankNameReviewPending: false,
         bankVerificationFailed: false,
         aadhaarNameReviewPending: false,
+        applicationStatus: null,
+        isAutoApproved: false,
+        applicationApproved: false,
+        disbursed: false,
       },
       preApprovedAmountInr: null,
       loanSelection: null,
@@ -259,6 +263,7 @@ export class GetCustomerSessionUseCase {
               updatedAt: true,
               preApprovedLoanAmount: true,
               applicationStatusNote: true,
+              autoApprovedAt: true,
               applicationStatus: { select: { name: true } },
               details: {
                 select: {
@@ -439,6 +444,16 @@ export class GetCustomerSessionUseCase {
     const referencesCompleted = leadReferences.length >= 2;
 
     const applicationStatusName = applicationExtras?.applicationStatus.name ?? null;
+    const isAutoApproved = Boolean(applicationExtras?.autoApprovedAt) ||
+      applicationStatusName === APPLICATION_STATUS.AUTO_APPROVED;
+    const applicationApproved =
+      applicationStatusName === APPLICATION_STATUS.APPROVED ||
+      applicationStatusName === APPLICATION_STATUS.DISBURSAL_INPROCESS ||
+      applicationStatusName === APPLICATION_STATUS.DISBURSAL_FAILED ||
+      applicationStatusName === APPLICATION_STATUS.DISBURSED ||
+      Boolean(loanAccount);
+    const disbursed =
+      applicationStatusName === APPLICATION_STATUS.DISBURSED || Boolean(loanAccount);
     const bankNameReviewPending = isBankNameMatchReviewPending({
       statusName: applicationStatusName,
       statusNote: applicationExtras?.applicationStatusNote,
@@ -567,6 +582,10 @@ export class GetCustomerSessionUseCase {
         bankNameReviewPending,
         bankVerificationFailed,
         aadhaarNameReviewPending,
+        applicationStatus: applicationStatusName,
+        isAutoApproved,
+        applicationApproved,
+        disbursed,
       },
       preApprovedAmountInr:
         preApprovedAmountInr != null && preApprovedAmountInr > 0 ? preApprovedAmountInr : null,

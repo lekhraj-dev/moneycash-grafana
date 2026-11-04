@@ -19,7 +19,11 @@ import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import type { Request, Response } from 'express';
 import { LosAuthGuard } from './auth/los-auth.guard';
-import { LosPermissionGuard, RequireLosPermission } from './auth/los-permission.guard';
+import {
+  LosPermissionGuard,
+  RequireAnyLosPermission,
+  RequireLosPermission,
+} from './auth/los-permission.guard';
 import { LOS_PERMISSIONS } from './auth/los-permissions.catalog';
 import type { LosSessionPayload } from './auth/los-session.service';
 import { CheckCibilDto } from './dto/check-cibil.dto';
@@ -1078,12 +1082,21 @@ export class LosDataController {
   }
 
   @Post('applications/:applicationUuid/approve')
-  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
+  @RequireAnyLosPermission(
+    LOS_PERMISSIONS.APPLICATIONS_DECIDE,
+    LOS_PERMISSIONS.APPLICATIONS_APPROVE_AUTO_APPROVED,
+  )
   @ApiOperation({
-    summary: 'Approve an application after the customer journey is complete (status → APPROVED)',
+    summary:
+      'Approve an application after the customer journey is complete (status → APPROVED). AUTO_APPROVED requires applications.approve_auto_approved; review cases require applications.decide.',
   })
-  approveApplication(@Param('applicationUuid') applicationUuid: string) {
-    return this.losDisbursement.approveApplication(applicationUuid);
+  approveApplication(
+    @Req() req: LosRequest,
+    @Param('applicationUuid') applicationUuid: string,
+  ) {
+    return this.losDisbursement.approveApplication(applicationUuid, {
+      roleId: req.losUser.roleId,
+    });
   }
 
   @Post('applications/:applicationUuid/disburse')

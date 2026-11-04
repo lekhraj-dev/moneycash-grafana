@@ -62,6 +62,9 @@ export type LosApplication = {
   bankDetails: string | null;
   statusCode: string;
   statusLabel: string;
+  /** ISO timestamp when the case first entered AUTO_APPROVED; kept after APPROVED/DISBURSED. */
+  autoApprovedAt?: string | null;
+  isAutoApproved?: boolean;
   nameMatchPendingReview?: boolean;
   aadhaarNameMatchPendingReview?: boolean;
   leadStatusCode: string;
@@ -317,6 +320,9 @@ export type LosApplicationDetails = {
   emailVerifiedAt: string | null;
   statusCode: string;
   statusLabel: string;
+  /** ISO timestamp when the case first entered AUTO_APPROVED; kept after APPROVED/DISBURSED. */
+  autoApprovedAt?: string | null;
+  isAutoApproved?: boolean;
   nameMatchPendingReview?: boolean;
   aadhaarNameMatchPendingReview?: boolean;
   /** Live profile vs DigiLocker Aadhaar comparison. Read-only; does not reject the lead. */

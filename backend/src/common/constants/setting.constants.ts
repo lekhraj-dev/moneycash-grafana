@@ -195,4 +195,40 @@ export const SettingKey = {
         description:
             'Days after the last disbursal before a repeat customer returns to the open attribution market',
     },
+    AUTO_APPROVE_ENABLED: {
+        key: 'AUTO_APPROVE_ENABLED',
+        default: 'true',
+        description:
+            'When true, evaluate auto-approve gates at eSign and set AUTO_APPROVED when all pass; otherwise leave IN_REVIEW',
+    },
+    AUTO_APPROVE_SELFIE_QUALITY_MIN: {
+        key: 'AUTO_APPROVE_SELFIE_QUALITY_MIN',
+        default: '0.70',
+        description:
+            'Minimum selfie face quality score (0–1, from bestComputedConfidence) required for AUTO_APPROVED',
+    },
+    AUTO_APPROVE_AADHAAR_FACE_MATCH_MIN: {
+        key: 'AUTO_APPROVE_AADHAAR_FACE_MATCH_MIN',
+        default: '0.60',
+        description:
+            'Minimum Aadhaar face-match score (0–1) required for AUTO_APPROVED',
+    },
+    AUTO_APPROVE_ACTIVE_LIVENESS_MIN: {
+        key: 'AUTO_APPROVE_ACTIVE_LIVENESS_MIN',
+        default: '0.95',
+        description:
+            'Minimum active liveness (head-movement) score (0–1) required for AUTO_APPROVED',
+    },
+    AUTO_APPROVE_REQUIRE_NAME_MATCH: {
+        key: 'AUTO_APPROVE_REQUIRE_NAME_MATCH',
+        default: 'true',
+        description:
+            'When true, require normalized name equality across Application, PAN, Aadhaar, CIBIL, and Bank for AUTO_APPROVED',
+    },
+    AUTO_APPROVE_REQUIRE_DOB_MATCH: {
+        key: 'AUTO_APPROVE_REQUIRE_DOB_MATCH',
+        default: 'true',
+        description:
+            'When true, require exact DOB equality across Application, PAN, Aadhaar, and CIBIL for AUTO_APPROVED',
+    },
 } as const;

@@ -1,6 +1,7 @@
 /**
  * Canonical customer-journey stages for an application.
- * Order matches customer portal: letter review → Aadhaar KYC (selfie) → liveness → bank → refs → sanction OTP.
+ * Order matches customer portal: letter review → Aadhaar KYC (selfie) → liveness → bank → refs → sanction OTP
+ * → decision (Auto Approved or Review) → Approved → Disbursed.
  */
 export const APPLICATION_JOURNEY_STAGES = [
   { id: 'profile', label: 'Profile' },
@@ -13,6 +14,10 @@ export const APPLICATION_JOURNEY_STAGES = [
   { id: 'bank', label: 'Bank details' },
   { id: 'refs', label: 'References' },
   { id: 'esign', label: 'eSign' },
+  { id: 'autoApproved', label: 'Auto Approved' },
+  { id: 'review', label: 'Review' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'disbursed', label: 'Disbursed' },
 ] as const;
 
 export type ApplicationJourneyStageId = (typeof APPLICATION_JOURNEY_STAGES)[number]['id'];

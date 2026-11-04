@@ -153,6 +153,7 @@ function applicationStageLabel(app: LosApplication): string {
     bureauFetched: app.bureauFetched,
     nameMatchPendingReview: app.nameMatchPendingReview,
     aadhaarNameMatchPendingReview: app.aadhaarNameMatchPendingReview,
+    isAutoApproved: app.isAutoApproved,
   });
 }
 

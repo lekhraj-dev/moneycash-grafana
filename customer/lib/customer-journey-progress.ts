@@ -6,10 +6,13 @@ import { isLoanDocumentsJourneyComplete } from '@/lib/loan-documents-journey';
  * Order matches `customer-journey-guard` + session flags, with Mobile as the auth gate
  * and Sanction OTP after references (`loanDocumentsAccepted` / acceptedAt).
  *
+ * After eSign, post-decision stages are appended:
+ * - Auto path: Auto Approved → Approved → Disbursed
+ * - Review path: Review → Approved → Disbursed
+ *
  * Aligned with LOS `APPLICATION_JOURNEY_STAGES` (customer-facing labels).
- * Thank-you is an outcome screen — not a progress dot.
  */
-export const CUSTOMER_JOURNEY_PROGRESS_STEPS = [
+export const CUSTOMER_JOURNEY_BASE_STEPS = [
   { key: 'mobile', label: 'Mobile verified', shortLabel: 'Mobile' },
   { key: 'details', label: 'Details', shortLabel: 'Details' },
   { key: 'loan', label: 'Loan selection', shortLabel: 'Loan' },
@@ -22,8 +25,27 @@ export const CUSTOMER_JOURNEY_PROGRESS_STEPS = [
   { key: 'esign', label: 'eSign', shortLabel: 'eSign' },
 ] as const;
 
+export const CUSTOMER_JOURNEY_POST_ESIGN_AUTO_STEPS = [
+  { key: 'autoApproved', label: 'Auto Approved', shortLabel: 'Auto' },
+  { key: 'approved', label: 'Approved', shortLabel: 'Approved' },
+  { key: 'disbursed', label: 'Disbursed', shortLabel: 'Disbursed' },
+] as const;
+
+export const CUSTOMER_JOURNEY_POST_ESIGN_REVIEW_STEPS = [
+  { key: 'review', label: 'Review', shortLabel: 'Review' },
+  { key: 'approved', label: 'Approved', shortLabel: 'Approved' },
+  { key: 'disbursed', label: 'Disbursed', shortLabel: 'Disbursed' },
+] as const;
+
+/** Pre-eSign list (Mobile → eSign). Prefer `resolveCustomerJourneyProgressSteps` for the full bar. */
+export const CUSTOMER_JOURNEY_PROGRESS_STEPS = CUSTOMER_JOURNEY_BASE_STEPS;
+
 export type CustomerJourneyProgressStepKey =
-  (typeof CUSTOMER_JOURNEY_PROGRESS_STEPS)[number]['key'];
+  | (typeof CUSTOMER_JOURNEY_BASE_STEPS)[number]['key']
+  | 'autoApproved'
+  | 'review'
+  | 'approved'
+  | 'disbursed';
 
 export type CustomerJourneyStepState = 'done' | 'current' | 'todo' | 'failed';
 
@@ -41,6 +63,15 @@ export type CustomerJourneyProgress = {
   total: number;
   percent: number;
 };
+
+type StepDef = { key: CustomerJourneyProgressStepKey; label: string; shortLabel: string };
+
+const POST_APPROVAL_STATUSES = new Set([
+  'APPROVED',
+  'DISBURSAL_INPROCESS',
+  'DISBURSAL_FAILED',
+  'DISBURSED',
+]);
 
 /**
  * DigiLocker Aadhaar (and selfie when already captured) for the customer progress-dot.
@@ -76,14 +107,43 @@ export function isCustomerKycJourneyStepDone(
   return session.journey.kycCompleted === true;
 }
 
-function completionFlags(
-  session: CustomerSessionResponse | null | undefined,
-): Record<CustomerJourneyProgressStepKey, boolean> {
+function journeyMeta(session: CustomerSessionResponse | null | undefined) {
   const authed = Boolean(session && session.authenticated === true);
   const j = authed && session && session.authenticated ? session.journey : null;
-  const emailVerified = Boolean(
-    authed && session && session.authenticated && session.lead?.emailVerified,
-  );
+  const status = (j?.applicationStatus ?? '').toUpperCase();
+  const isAutoApproved = Boolean(j?.isAutoApproved) || status === 'AUTO_APPROVED';
+  const applicationApproved = Boolean(j?.applicationApproved) || POST_APPROVAL_STATUSES.has(status);
+  const disbursed = Boolean(j?.disbursed) || status === 'DISBURSED';
+  return {
+    authed,
+    j,
+    emailVerified: Boolean(
+      authed && session && session.authenticated && session.lead?.emailVerified,
+    ),
+    esignDone: Boolean(j?.loanDocumentsAccepted),
+    isAutoApproved,
+    applicationApproved,
+    disbursed,
+    status,
+  };
+}
+
+/** Post-eSign stages only after OTP acceptance; path follows auto vs review. */
+export function resolveCustomerJourneyProgressSteps(
+  session: CustomerSessionResponse | null | undefined,
+): readonly StepDef[] {
+  const { esignDone, isAutoApproved } = journeyMeta(session);
+  const base: StepDef[] = [...CUSTOMER_JOURNEY_BASE_STEPS];
+  if (!esignDone) return base;
+  if (isAutoApproved) return [...base, ...CUSTOMER_JOURNEY_POST_ESIGN_AUTO_STEPS];
+  return [...base, ...CUSTOMER_JOURNEY_POST_ESIGN_REVIEW_STEPS];
+}
+
+function completionFlags(
+  session: CustomerSessionResponse | null | undefined,
+): Partial<Record<CustomerJourneyProgressStepKey, boolean>> {
+  const { authed, j, emailVerified, esignDone, isAutoApproved, applicationApproved, disbursed, status } =
+    journeyMeta(session);
 
   return {
     mobile: authed,
@@ -98,7 +158,13 @@ function completionFlags(
         (authed && isBankVerificationRetryExhausted(session)),
     ),
     references: Boolean(j?.referencesCompleted),
-    esign: Boolean(j?.loanDocumentsAccepted),
+    esign: esignDone,
+    // Auto Approved step: done once the case entered AUTO_APPROVED (flag retained after promote).
+    autoApproved: isAutoApproved || status === 'AUTO_APPROVED',
+    // Review step: done once credit has approved (or later).
+    review: applicationApproved,
+    approved: applicationApproved,
+    disbursed,
   };
 }
 
@@ -106,7 +172,8 @@ function completionFlags(
 export function buildCustomerJourneyProgress(
   session: CustomerSessionResponse | null | undefined,
 ): CustomerJourneyProgress {
-  const total = CUSTOMER_JOURNEY_PROGRESS_STEPS.length;
+  const stepDefs = resolveCustomerJourneyProgressSteps(session);
+  const total = stepDefs.length;
   const flags = completionFlags(session);
   const nameReviewFailed = Boolean(
     session && session.authenticated === true && session.journey.bankNameReviewPending,
@@ -114,7 +181,7 @@ export function buildCustomerJourneyProgress(
 
   let foundCurrent = false;
   let completed = 0;
-  const steps: CustomerJourneyProgressStep[] = CUSTOMER_JOURNEY_PROGRESS_STEPS.map((s) => {
+  const steps: CustomerJourneyProgressStep[] = stepDefs.map((s) => {
     if (s.key === 'bank' && nameReviewFailed) {
       return { ...s, state: 'failed' as const };
     }

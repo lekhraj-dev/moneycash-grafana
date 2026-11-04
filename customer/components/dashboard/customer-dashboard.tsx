@@ -18,7 +18,6 @@ import {
 } from '@/lib/api/customer-session';
 import {
   buildCustomerJourneyProgress,
-  CUSTOMER_JOURNEY_PROGRESS_STEPS,
   type CustomerJourneyProgressStep,
 } from '@/lib/customer-journey-progress';
 import { cn } from '@/lib/cn';
@@ -114,12 +113,11 @@ function JourneyTracker({
         />
       </div>
       <ol className="flex items-start justify-between gap-0.5 sm:gap-1">
-        {steps.map((step) => {
+        {steps.map((step, index) => {
           const done = step.state === 'done';
           const failed = step.state === 'failed';
           const current = step.state === 'current';
-          const stepNumber =
-            CUSTOMER_JOURNEY_PROGRESS_STEPS.findIndex((s) => s.key === step.key) + 1;
+          const stepNumber = index + 1;
           return (
             <li key={step.key} className="flex min-w-0 flex-1 flex-col items-center gap-1.5 text-center">
               <span
