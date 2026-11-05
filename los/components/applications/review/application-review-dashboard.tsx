@@ -15,6 +15,7 @@ import {
 } from '@/components/applications/review/application-review-panels';
 import { ApplicationReviewHero } from '@/components/applications/review/application-review-hero';
 import { ApplicationReviewToolbar } from '@/components/applications/review/application-review-ui';
+import { AutoApproveMetricsCard } from '@/components/applications/review/auto-approve-metrics-card';
 import { SendCustomerMessageButton } from '@/components/applications/send-customer-message-button';
 import { RestartRejectedJourneyButton } from '@/components/shared/restart-rejected-journey-button';
 import { EntityNotesSection } from '@/components/shared/entity-notes-section';
@@ -103,6 +104,9 @@ export function ApplicationReviewDashboard({
   const isRejected = isApplicationRecordRejected(row);
   const flags = useMemo(() => buildReviewFlags(row, bureauPan), [row, bureauPan]);
   const statusCode = row.statusCode.toUpperCase();
+  const reviewStageActive = journeySteps.some((step) => step.id === 'review' && step.state === 'active');
+  const showAutoApproveMetrics =
+    reviewStageActive || statusCode === 'IN_REVIEW' || statusCode === 'UNDER_REVIEW';
   const nameReviewPending = Boolean(row.nameMatchPendingReview) || statusCode === 'UNDER_REVIEW';
   const preDecisionJourneyComplete =
     !isRejected &&
@@ -314,6 +318,14 @@ export function ApplicationReviewDashboard({
         loanAmount={loanAmount}
         journeySteps={journeySteps}
       />
+
+      {showAutoApproveMetrics ? (
+        <AutoApproveMetricsCard
+          applicationUuid={applicationUuid}
+          authToken={authToken}
+          refreshKey={row.updatedAt}
+        />
+      ) : null}
 
       {actionError ? (
         <div className="mb-4 rounded-[10px] border border-[rgba(239,68,68,0.3)] bg-[#fef2f2] px-4 py-3 text-[0.85rem] font-semibold text-[#b91c1c]" role="alert">

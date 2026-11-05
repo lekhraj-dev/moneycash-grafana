@@ -54,6 +54,7 @@ import { LosLeadReportService } from './services/los-lead-report.service';
 import { LosTransactionReportService } from './services/los-transaction-report.service';
 import { LosCicReportService } from './services/los-cic-report.service';
 import { LosCheckCibilService } from './services/los-check-cibil.service';
+import { AutoApproveService } from '../../common/loan/auto-approve.service';
 import {
   buildFilteredExportFilename,
   cleanExportFilterValue,
@@ -635,6 +636,7 @@ export class LosDataController {
     private readonly losTransactionReport: LosTransactionReportService,
     private readonly losCicReport: LosCicReportService,
     private readonly losCheckCibil: LosCheckCibilService,
+    private readonly autoApprove: AutoApproveService,
   ) {}
 
   @Get('dashboard/crm')
@@ -1001,6 +1003,17 @@ export class LosDataController {
   @ApiOperation({ summary: 'Get application details by application uuid' })
   applicationByUuid(@Param('applicationUuid') applicationUuid: string) {
     return this.losApplication.getApplicationDetails(applicationUuid);
+  }
+
+  @Get('applications/:applicationUuid/auto-approve-metrics')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
+  @ApiOperation({
+    summary: 'Live auto-approve gate matrix for an application',
+    description:
+      'Read-only. Lists each auto-approve parameter with the observed value, the required threshold, and whether it passed or failed. Does not change application status. Loaded separately from application details.',
+  })
+  applicationAutoApproveMetrics(@Param('applicationUuid') applicationUuid: string) {
+    return this.autoApprove.explainByUuid(applicationUuid);
   }
 
   @Get('applications/:applicationUuid/notes')

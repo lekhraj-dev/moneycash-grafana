@@ -50,6 +50,8 @@ import { LosTenacioFaceDevToolsService } from './services/los-tenacio-face-dev-t
 import { LosVendorApiLogService } from './services/los-vendor-api-log.service';
 import { LosCheckCibilService } from './services/los-check-cibil.service';
 import { BureauReportRepository } from '../auth/infrastructure/repositories/bureau-report.repository';
+import { SettingsRepository } from '../auth/infrastructure/repositories/settings.repository';
+import { AutoApproveService } from '../../common/loan/auto-approve.service';
 import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
 
 @Module({
@@ -100,6 +102,8 @@ import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
     LosTenacioFaceDevToolsService,
     LosVendorApiLogService,
     BureauReportRepository,
+    SettingsRepository,
+    AutoApproveService,
     KycCompletionService,
     LosCheckCibilService,
   ],

@@ -1860,3 +1860,64 @@
     grid-template-columns: 1fr;
   }
 }
+
+.app-review .auto-approve-metrics {
+  margin-bottom: 18px;
+}
+
+.app-review .auto-approve-metrics-note {
+  margin: 0 0 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.app-review .auto-approve-metrics-note .navbtn {
+  margin-top: 10px;
+}
+
+.app-review .auto-approve-metrics-table-wrap {
+  overflow-x: auto;
+}
+
+.app-review .auto-approve-metrics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.app-review .auto-approve-metrics-table th {
+  text-align: left;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  font-weight: 650;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.app-review .auto-approve-metrics-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--line-2);
+  vertical-align: top;
+  color: var(--ink);
+}
+
+.app-review .auto-approve-metrics-table tr.is-failed td {
+  background: var(--bad-bg);
+}
+
+.app-review .auto-approve-metrics-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.app-review .aam-label {
+  font-weight: 620;
+}
+
+.app-review .aam-detail {
+  margin-top: 3px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
