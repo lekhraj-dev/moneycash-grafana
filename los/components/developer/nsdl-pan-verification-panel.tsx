@@ -48,7 +48,7 @@ export function NsdlPanVerificationPanel() {
   return (
     <div className="grid gap-5">
       <p className="m-0 text-[0.88rem] leading-[1.55] text-brand-muted">
-        Live Tenacio NSDL PAN name and date-of-birth check. The call is audited in{' '}
+        Live Credostack PAN NSDL name and date-of-birth check. The call is audited in{' '}
         <code className="font-mono text-[0.8rem]">vendor_api_log</code>; no lead or PAN status
         record is created or updated.
       </p>

@@ -1,4 +1,7 @@
-import { TENACIO_SERVICE_PAN_NAME_DOB } from './tenacio/tenacio-client.service';
+/** `vendor_api_log.service_name` for PAN NSDL checks (Credostack, and the Tenacio calls before it). */
+export const PAN_NSDL_SERVICE_NAME = 'pan-nsdl';
+/** Service name of the retired Tenacio PAN name/DOB check, still present on old vendor_api_log rows. */
+const LEGACY_PAN_NAME_DOB_SERVICE_NAME = 'pan-name-dob';
 
 function formatName(value: string | null): string | null {
   const trimmed = value?.trim();
@@ -59,9 +62,7 @@ function pickPan(...candidates: unknown[]): string | null {
 }
 
 export function panNsdlVendorServiceNames(): string[] {
-  return [...new Set(
-    [(process.env.TENACIO_PAN_NSDL_SERVICE ?? '').trim(), TENACIO_SERVICE_PAN_NAME_DOB].filter(Boolean),
-  )];
+  return [PAN_NSDL_SERVICE_NAME, LEGACY_PAN_NAME_DOB_SERVICE_NAME];
 }
 
 function extractFromVendorPayload(

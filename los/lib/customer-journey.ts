@@ -55,8 +55,10 @@ export function buildLeadIntakeJourney(lead: LosLeadDetails): JourneyStep[] {
   const profileDone = Boolean(lead.profile?.fullName?.trim() && lead.profile?.dateOfBirth);
   const panCode = lead.panVerified ?? PAN_VERIFIED.NOT_CHECKED;
   const panDone = panCode === PAN_VERIFIED.VERIFIED;
+  // A verified PAN never failed; the note/reason text (e.g. "Bureau PAN mismatch") belongs to a later step.
   const panFailed = Boolean(
     rejected &&
+      !panDone &&
       (panCode === PAN_VERIFIED.NOT_VERIFIED ||
         lead.rejectionReason?.code.includes('PAN') ||
         lead.leadStatusNote?.toLowerCase().includes('pan')),

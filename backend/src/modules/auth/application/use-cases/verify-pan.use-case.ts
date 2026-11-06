@@ -114,7 +114,7 @@ type BureauSoftPullLeadRow = {
   } | null;
 };
 
-/** Same shape as a successful Tenacio response; used when we skip the vendor for an already-verified PAN. */
+/** Same result as a verified PAN NSDL answer; used when we skip the vendor for an already-verified PAN. */
 const VERIFIED_VENDOR_SKIPPED: PanVerificationResult = {
   panVerifiedStatus: PAN_VERIFIED.VERIFIED,
   nameMatch: true,

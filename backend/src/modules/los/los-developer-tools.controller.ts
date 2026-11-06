@@ -175,9 +175,9 @@ export class LosDeveloperToolsController {
   @Post('nsdl-pan-verification')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Live Tenacio NSDL PAN name/DOB verification',
+    summary: 'Live Credostack PAN NSDL name/DOB verification',
     description:
-      'Calls the Tenacio NSDL PAN endpoint directly using TENACIO_* env config. The call is live and audited in vendor_api_log; no lead or PAN status record is created or updated.',
+      'Calls the Credostack PAN NSDL endpoint directly using CREDOSTACK_* env config. The call is live and audited in vendor_api_log; no lead or PAN status record is created or updated.',
   })
   async nsdlPanVerification(@Body() body: NsdlPanVerificationDto) {
     return this.panDevTools.runNsdlPanVerification(body);

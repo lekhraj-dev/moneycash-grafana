@@ -7,7 +7,7 @@ describe('extractPanNsdlSnapshot', () => {
     const snapshot = extractPanNsdlSnapshot({
       requestPayload: { input: { panNumber: 'ABCDE1234F', name: 'Saurabh Agarwal' } },
       responsePayload: {
-        status: 'success',
+        status: true,
         data: { panNumber: 'ABCDE1234F', panStatus: 'valid', nameMatch: false, dobMatch: true },
       },
       cache: {

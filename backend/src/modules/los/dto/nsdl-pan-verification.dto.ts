@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsDateString, IsOptional, IsString, Length, Matches } from 'class-validator';
 
-/** Request body for the LOS developer Tenacio NSDL PAN verification tool. */
+/** Request body for the LOS developer Credostack PAN NSDL verification tool. */
 export class NsdlPanVerificationDto {
   @ApiProperty({ example: 'ABCDE1234F' })
   @IsString()
