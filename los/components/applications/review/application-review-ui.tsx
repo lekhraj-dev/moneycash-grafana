@@ -196,11 +196,10 @@ export function ApplicationReviewToolbar({
   onApprove,
   approveDisabled = false,
   approveBusy = false,
-  // Easebuzz LOS disburse disabled
-  // onDisburse,
-  // disburseDisabled = false,
-  // disburseBusy = false,
-  // disburseLabel = 'Disburse',
+  onDisburse,
+  disburseDisabled = false,
+  disburseBusy = false,
+  disburseLabel = 'Disburse',
   onCheckDisbursal,
   checkDisbursalBusy = false,
 }: {
@@ -214,10 +213,10 @@ export function ApplicationReviewToolbar({
   onApprove?: () => void;
   approveDisabled?: boolean;
   approveBusy?: boolean;
-  // onDisburse?: () => void;
-  // disburseDisabled?: boolean;
-  // disburseBusy?: boolean;
-  // disburseLabel?: string;
+  onDisburse?: () => void;
+  disburseDisabled?: boolean;
+  disburseBusy?: boolean;
+  disburseLabel?: string;
   onCheckDisbursal?: () => void;
   checkDisbursalBusy?: boolean;
 }) {
@@ -263,7 +262,6 @@ export function ApplicationReviewToolbar({
           {approveBusy ? 'Approving…' : 'Approve'}
         </button>
       ) : null}
-      {/* Easebuzz LOS disburse disabled
       {onDisburse ? (
         <button
           type="button"
@@ -274,7 +272,6 @@ export function ApplicationReviewToolbar({
           {disburseBusy ? 'Disbursing…' : disburseLabel}
         </button>
       ) : null}
-      */}
       {onCheckDisbursal ? (
         <button
           type="button"
