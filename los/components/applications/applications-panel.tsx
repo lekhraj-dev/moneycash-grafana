@@ -153,6 +153,7 @@ function applicationStageLabel(app: LosApplication): string {
     bureauFetched: app.bureauFetched,
     nameMatchPendingReview: app.nameMatchPendingReview,
     aadhaarNameMatchPendingReview: app.aadhaarNameMatchPendingReview,
+    isAutoApproved: app.isAutoApproved,
   });
 }
 
@@ -475,7 +476,13 @@ export function ApplicationsPanel() {
       filter: {
         type: 'multi-select',
         placeholder: 'Stages',
-        options: [...APPLICATION_JOURNEY_STAGE_FILTER_OPTIONS],
+        options: [
+          ...APPLICATION_JOURNEY_STAGE_FILTER_OPTIONS,
+          // Journey-complete applications report their status label as the stage.
+          ...statuses
+            .filter((s) => s.code === 'IN_REVIEW')
+            .map((s) => ({ value: s.displayName, label: 'In review' })),
+        ],
       },
       render: (app) => <StageCell app={app} />,
     },

@@ -59,6 +59,14 @@ export type CustomerPortalJourneySnapshot = {
    * The customer continues KYC / bank / references; thank-you uses the KYC follow-up copy.
    */
   aadhaarNameReviewPending: boolean;
+  /** Current application status code, or null when no application. */
+  applicationStatus: string | null;
+  /** True when the application entered AUTO_APPROVED (retained after APPROVED/DISBURSED). */
+  isAutoApproved: boolean;
+  /** True when status is APPROVED or a later disbursement status. */
+  applicationApproved: boolean;
+  /** True when status is DISBURSED (loan created). */
+  disbursed: boolean;
 };
 
 /** DigiLocker Aadhaar + selfie/liveness progress for the active application. */

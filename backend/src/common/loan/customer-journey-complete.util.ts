@@ -18,30 +18,27 @@ export type CustomerJourneyCompleteInput = {
   referencesCount: number;
 };
 
-export function isCustomerJourneyComplete(input: CustomerJourneyCompleteInput): boolean {
-  const profileDone = Boolean(input.fullName?.trim());
-  const panDone = (input.panVerified ?? 0) === PAN_VERIFIED;
-  const bureauDone =
-    (input.bureauFetched ?? 0) === BUREAU_FETCHED_SUCCESS || Boolean(input.hasBureauReport);
-  const loanDone = Boolean(
-    input.selectedLoanAmount != null && String(input.selectedLoanAmount).trim() !== '',
-  );
-  const emailDone = Boolean(input.emailVerifiedAt);
-  const docsDone = Boolean(input.loanDocumentsAcceptedAt);
-  const kycDone =
-    (input.kycStatus ?? 0) === APPLICATION_KYC_STATUS.COMPLETED && Boolean(input.kycCompletedAt);
-  const bankDone = Boolean(input.bankAccountNumber?.trim());
-  const refsDone = (input.referencesCount ?? 0) >= 2;
+/** Steps still required before the customer journey is complete. Empty means complete. */
+export function customerJourneyGaps(input: CustomerJourneyCompleteInput): string[] {
+  const gaps: string[] = [];
+  if (!input.fullName?.trim()) gaps.push('Profile name');
+  if ((input.panVerified ?? 0) !== PAN_VERIFIED) gaps.push('PAN verification');
+  if ((input.bureauFetched ?? 0) !== BUREAU_FETCHED_SUCCESS && !input.hasBureauReport) {
+    gaps.push('Bureau report');
+  }
+  if (input.selectedLoanAmount == null || String(input.selectedLoanAmount).trim() === '') {
+    gaps.push('Loan offer');
+  }
+  if (!input.emailVerifiedAt) gaps.push('Email verification');
+  if (!input.loanDocumentsAcceptedAt) gaps.push('Sanction eSign');
+  if ((input.kycStatus ?? 0) !== APPLICATION_KYC_STATUS.COMPLETED || !input.kycCompletedAt) {
+    gaps.push('KYC');
+  }
+  if (!input.bankAccountNumber?.trim()) gaps.push('Bank account');
+  if ((input.referencesCount ?? 0) < 2) gaps.push('References');
+  return gaps;
+}
 
-  return (
-    profileDone &&
-    panDone &&
-    bureauDone &&
-    loanDone &&
-    emailDone &&
-    docsDone &&
-    kycDone &&
-    bankDone &&
-    refsDone
-  );
+export function isCustomerJourneyComplete(input: CustomerJourneyCompleteInput): boolean {
+  return customerJourneyGaps(input).length === 0;
 }

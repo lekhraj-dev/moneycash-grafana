@@ -5,6 +5,11 @@ export const APPLICATION_STATUS = {
   IN_REVIEW: 'IN_REVIEW',
   /** Penny-drop succeeded but customer vs bank name did not auto-match — credit must decide. */
   UNDER_REVIEW: 'UNDER_REVIEW',
+  /**
+   * eSign complete and auto-approve gates passed — credit with
+   * `applications.approve_auto_approved` promotes to APPROVED.
+   */
+  AUTO_APPROVED: 'AUTO_APPROVED',
   APPROVED: 'APPROVED',
   REJECTED: 'REJECTED',
   KYC_FAILED: 'KYC_FAILED',
@@ -29,6 +34,7 @@ export const POST_BRE_ENFORCEABLE_APPLICATION_STATUSES = new Set<string>([
   APPLICATION_STATUS.DRAFT,
   APPLICATION_STATUS.IN_REVIEW,
   APPLICATION_STATUS.UNDER_REVIEW,
+  APPLICATION_STATUS.AUTO_APPROVED,
   APPLICATION_STATUS.PENNYDROP_FAILED,
   APPLICATION_STATUS.INTERNAL_ERROR,
 ]);

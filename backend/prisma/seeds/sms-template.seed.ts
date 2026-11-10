@@ -8,7 +8,7 @@ const TRANSACTIONAL_TEMPLATE_ID = '1007442260135588994';
 const UNDER_REVIEW_TEMPLATE_ID = '1007403812823956210';
 const INTERNAL_ERROR_TEMPLATE_ID = '1007451652989283798';
 const PROMOTIONAL_PRODUCT = 'Promotional';
-const RESUME_APPLICATION_TEMPLATE_ID = '1077094180';
+const RESUME_APPLICATION_TEMPLATE_ID = '1077094180021594343';
 
 const OTP_MESSAGE =
   'Dear Customer, Your MoneyCash login OTP is <OTP>. Enter it to complete sign-in. Valid for 30 seconds. Do not share this code. Regards, MoneyCash';

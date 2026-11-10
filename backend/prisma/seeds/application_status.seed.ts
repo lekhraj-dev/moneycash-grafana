@@ -4,6 +4,7 @@ import { APPLICATION_STATUS } from '../../src/common/constants/application.const
 const LEGACY_APPLICATION_STATUS_NAMES = ['SUBMITTED', 'KYC_VERIFIED'] as const;
 
 const APPLICATION_STATUS_DISPLAY_NAMES: Partial<Record<string, string>> = {
+  [APPLICATION_STATUS.AUTO_APPROVED]: 'Auto Approved',
   [APPLICATION_STATUS.DISBURSAL_INPROCESS]: 'Disbursal in process',
   [APPLICATION_STATUS.DISBURSAL_FAILED]: 'Disbursal failed',
 };

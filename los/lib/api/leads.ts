@@ -62,6 +62,9 @@ export type LosApplication = {
   bankDetails: string | null;
   statusCode: string;
   statusLabel: string;
+  /** ISO timestamp when the case first entered AUTO_APPROVED; kept after APPROVED/DISBURSED. */
+  autoApprovedAt?: string | null;
+  isAutoApproved?: boolean;
   nameMatchPendingReview?: boolean;
   aadhaarNameMatchPendingReview?: boolean;
   leadStatusCode: string;
@@ -240,6 +243,11 @@ export type LosLivenessSummary = {
   expressionAntiSpoofReason: string | null;
   framesWithFace: number | null;
   framesAnalyzed: number | null;
+  /** False when the clip's face does not match the stored selfie. Null on older clips. */
+  identityMatchPassed?: boolean | null;
+  identityBestFrontalDistance?: number | null;
+  identityFramesCompared?: number | null;
+  identityFramesMatched?: number | null;
 };
 
 /** MoneyCash on-server face match (Aadhaar photo vs selfie). */
@@ -312,6 +320,9 @@ export type LosApplicationDetails = {
   emailVerifiedAt: string | null;
   statusCode: string;
   statusLabel: string;
+  /** ISO timestamp when the case first entered AUTO_APPROVED; kept after APPROVED/DISBURSED. */
+  autoApprovedAt?: string | null;
+  isAutoApproved?: boolean;
   nameMatchPendingReview?: boolean;
   aadhaarNameMatchPendingReview?: boolean;
   /** Live profile vs DigiLocker Aadhaar comparison. Read-only; does not reject the lead. */

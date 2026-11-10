@@ -20,10 +20,12 @@ import {
   type KycFaceMatchInspection,
   type KycFaceMatchSideResult,
 } from './kyc-face-match.util';
+import { KYC_HEAD_MOVEMENT_MIN_FRAME_FACE_CONFIDENCE } from './kyc-head-movement.util';
 import { getFaceApi, getTfNode, isKycMlAvailable, isNonProductionNodeEnv } from './kyc-ml-runtime';
 import {
   KYC_SELFIE_MIN_FACE_CONFIDENCE,
   KYC_SELFIE_SECONDARY_FACE_MIN_AREA_RATIO,
+  type SelfieFaceDetectionInput,
 } from './kyc-selfie-face-validation.util';
 
 type FaceApiLandmarks = {
@@ -51,6 +53,18 @@ type FaceSideDetection = {
   confidentFaceCount: number;
   geometry: FaceGeometryMetrics | null;
   ageEstimate: FaceAgeEstimate | null;
+};
+
+/** One face described for liveness pose and for matching against the stored selfie. */
+export type KycJpegFaceDescription = {
+  descriptor: Float32Array;
+  landmarks: SelfieFaceDetectionInput['landmarks'];
+  detectionScore: number;
+  /**
+   * Faces at or above the head-movement confidence floor that are large enough to be
+   * another person, rather than a tiny photo in the background.
+   */
+  foregroundFaceCount: number;
 };
 
 @Injectable()
@@ -201,6 +215,34 @@ export class KycFaceMatchService implements OnModuleDestroy {
   }
 
   /**
+   * Best face in one JPEG, with the recognition descriptor used to bind a liveness frame
+   * to the stored selfie. Returns null when no face clears the head-movement confidence floor.
+   */
+  async describeJpeg(jpeg: Buffer): Promise<KycJpegFaceDescription | null> {
+    if (!jpeg.length || !isKycMlAvailable()) return null;
+
+    await this.ensureModelsLoaded();
+
+    const tf = getTfNode();
+    let tensor: tf.Tensor3D | null = null;
+    let upscaledTensor: tf.Tensor3D | null = null;
+    try {
+      tensor = tf.node.decodeImage(jpeg, 3) as tf.Tensor3D;
+      const detected = await this.detectFacesForDescription(tensor);
+      upscaledTensor = detected.upscaledTensor;
+      return detected.description;
+    } catch (err) {
+      this.logger.warn(
+        `KYC face description failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    } finally {
+      tensor?.dispose();
+      upscaledTensor?.dispose();
+    }
+  }
+
+  /**
    * DigiLocker Aadhaar photos are frequently tiny already-cropped faces (~160x200px) where SSD
    * MobileNetv1 detection confidence is low or absent. Upscaling every input unconditionally
    * measurably hurts descriptors that were already detected cleanly (interpolation adds no real
@@ -234,23 +276,42 @@ export class KycFaceMatchService implements OnModuleDestroy {
     return { result: original, upscaledTensor: null };
   }
 
+  /**
+   * Same upscale retry as Aadhaar matching, but the face we keep is the one used for
+   * liveness pose and identity. A turned head often detects below the selfie confidence
+   * floor, so the retry is what makes a profile frame describable.
+   */
+  private async detectFacesForDescription(tensor: tf.Tensor3D): Promise<{
+    description: KycJpegFaceDescription | null;
+    upscaledTensor: tf.Tensor3D | null;
+  }> {
+    const original = descriptionFromDetections(await this.detectAllWithDescriptors(tensor));
+    const originalScore = original?.detectionScore ?? -1;
+    if (originalScore >= KYC_SELFIE_MIN_FACE_CONFIDENCE) {
+      return { description: original, upscaledTensor: null };
+    }
+
+    const [height, width] = tensor.shape;
+    const target = computeDetectionUpscaleSize(height, width);
+    if (!target) {
+      return { description: original, upscaledTensor: null };
+    }
+
+    const tf = getTfNode();
+    const upscaled = tf.image.resizeBilinear(tensor, target) as tf.Tensor3D;
+    const upscaledDescription = descriptionFromDetections(
+      await this.detectAllWithDescriptors(upscaled),
+    );
+    const upscaledScore = upscaledDescription?.detectionScore ?? -1;
+    if (upscaledScore > originalScore) {
+      return { description: upscaledDescription, upscaledTensor: upscaled };
+    }
+    upscaled.dispose();
+    return { description: original, upscaledTensor: null };
+  }
+
   private async detectFaces(tensor: tf.Tensor3D): Promise<FaceSideDetection> {
-    const faceapi = getFaceApi();
-    const opts = new faceapi.SsdMobilenetv1Options({
-      minConfidence: KYC_FACE_MATCH_MIN_DETECTION_SCORE,
-      maxResults: 5,
-    });
-    const withDescriptors = faceapi
-      .detectAllFaces(tensor, opts)
-      .withFaceLandmarks()
-      .withFaceDescriptors();
-    const detections = (this.ageGenderReady
-      ? await (
-          withDescriptors as unknown as {
-            withAgeAndGender: () => PromiseLike<FaceApiDetectionWithDescriptor[]>;
-          }
-        ).withAgeAndGender()
-      : await withDescriptors) as FaceApiDetectionWithDescriptor[];
+    const detections = await this.detectAllWithDescriptors(tensor, { withAgeAndGender: true });
 
     if (!detections.length) {
       return { best: null, confidentFaceCount: 0, geometry: null, ageEstimate: null };
@@ -270,6 +331,29 @@ export class KycFaceMatchService implements OnModuleDestroy {
       geometry: geometryFromDetection(best),
       ageEstimate: ageEstimateFromDetection(best),
     };
+  }
+
+  private async detectAllWithDescriptors(
+    tensor: tf.Tensor3D,
+    options?: { withAgeAndGender?: boolean },
+  ): Promise<FaceApiDetectionWithDescriptor[]> {
+    const faceapi = getFaceApi();
+    const opts = new faceapi.SsdMobilenetv1Options({
+      minConfidence: KYC_FACE_MATCH_MIN_DETECTION_SCORE,
+      maxResults: 5,
+    });
+    const withDescriptors = faceapi
+      .detectAllFaces(tensor, opts)
+      .withFaceLandmarks()
+      .withFaceDescriptors();
+    const detections = (options?.withAgeAndGender && this.ageGenderReady
+      ? await (
+          withDescriptors as unknown as {
+            withAgeAndGender: () => PromiseLike<FaceApiDetectionWithDescriptor[]>;
+          }
+        ).withAgeAndGender()
+      : await withDescriptors) as FaceApiDetectionWithDescriptor[];
+    return detections;
   }
 
   private async ensureModelsLoaded(): Promise<void> {
@@ -300,6 +384,55 @@ export class KycFaceMatchService implements OnModuleDestroy {
     }
     this.logger.log(`KYC face match models loaded from ${modelDir}`);
   }
+}
+
+function descriptionFromDetections(
+  detections: FaceApiDetectionWithDescriptor[],
+): KycJpegFaceDescription | null {
+  const usable = detections.filter(
+    (detection) =>
+      detection.detection.score >= KYC_HEAD_MOVEMENT_MIN_FRAME_FACE_CONFIDENCE &&
+      detection.landmarks &&
+      detection.descriptor?.length,
+  );
+  if (!usable.length) return null;
+
+  const best = usable.reduce((top, current) =>
+    current.detection.score > top.detection.score ? current : top,
+  );
+  const landmarks = best.landmarks ? poseLandmarksFromFaceApi(best.landmarks) : null;
+  if (!landmarks) return null;
+
+  return {
+    descriptor: Float32Array.from(best.descriptor),
+    landmarks,
+    detectionScore: best.detection.score,
+    foregroundFaceCount: countForegroundFaces(usable),
+  };
+}
+
+function poseLandmarksFromFaceApi(
+  landmarks: FaceApiLandmarks,
+): SelfieFaceDetectionInput['landmarks'] | null {
+  const leftEye = landmarks.getLeftEye();
+  const rightEye = landmarks.getRightEye();
+  const nose = landmarks.getNose();
+  const mouth = landmarks.getMouth();
+  if (!leftEye.length || !rightEye.length || !nose.length || !mouth.length) return null;
+
+  const noseTip = nose[Math.min(3, nose.length - 1)]!;
+  return {
+    leftEye: centerPoint(leftEye),
+    rightEye: centerPoint(rightEye),
+    noseTip: { x: noseTip.x, y: noseTip.y },
+    mouthCenter: centerPoint(mouth),
+  };
+}
+
+function centerPoint(points: Array<{ x: number; y: number }>): { x: number; y: number } {
+  const x = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+  const y = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+  return { x, y };
 }
 
 /**

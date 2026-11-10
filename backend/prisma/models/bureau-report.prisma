@@ -14,6 +14,8 @@ model BureauReport {
   responseStatus        String?  @map("response_status") @db.VarChar(64)
   /// Full parsed vendor JSON envelope (bounded by DB / app limits).
   rawPayload            Json?    @map("raw_payload")
+  /// Precomputed Credit Assessment export feature cells (LOS Bureau Report dump). Avoids re-parsing `raw_payload` on download.
+  assessmentExportSnapshot Json? @map("assessment_export_snapshot")
   dummyFetched          Boolean? @default(false) @map("dummy_fetched")
   /// Integration that pulled this report (`Tenacio`, `Surepass`, `CIBIL07`).
   vendorName            String?  @map("vendor_name") @db.VarChar(80)
@@ -26,6 +28,8 @@ model BureauReport {
 
   @@index([customerId, createdAt])
   @@index([createdAt])
+  /// Date-range bureau export: `WHERE created_at BETWEEN ? AND ? ORDER BY id DESC`.
+  @@index([createdAt, id])
   @@index([cibilScore])
   @@index([highestDpd])
   @@map("bureau_report")

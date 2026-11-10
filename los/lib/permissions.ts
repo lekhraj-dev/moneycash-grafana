@@ -18,6 +18,7 @@ export const LOS_PERMISSIONS = {
   APPLICATIONS_EXPORT: 'applications.export',
   APPLICATIONS_GENERATE_LOAN_DOCUMENTS: 'applications.generate_loan_documents',
   APPLICATIONS_DECIDE: 'applications.decide',
+  APPLICATIONS_APPROVE_AUTO_APPROVED: 'applications.approve_auto_approved',
   APPLICATIONS_RETRY_STEPS: 'applications.retry_steps',
   APPLICATIONS_RECHECK_BANK: 'applications.recheck_bank',
   APPLICATIONS_BULK_DISBURSALS: 'applications.bulk_disbursals',

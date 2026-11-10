@@ -574,8 +574,9 @@ function KycSelfieContent() {
               <div className="rounded-2xl border border-[rgba(18,36,79,0.12)] bg-white/90 p-4">
                 <p className="m-0 text-sm font-semibold text-brand-navy">Head movement check</p>
                 <p className="m-0 mt-1 text-sm text-brand-muted">
-                  Your selfie matches your Aadhaar photo. Last step — record a short clip: slowly turn
-                  your head left and right or nod up and down, while looking at the camera.
+                  Your selfie matches your Aadhaar photo. Last step — the same person must stay in frame
+                  for the whole recording. Slowly turn your head left and right or nod up and down, while
+                  looking at the camera.
                 </p>
               </div>
             ) : null}

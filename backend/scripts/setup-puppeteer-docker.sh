@@ -18,6 +18,7 @@ mkdir -p "$APP_DIR/.cache"
     apt-get update -qq
     apt-get install -y -qq \
       chromium \
+      ffmpeg \
       ca-certificates fonts-liberation fonts-noto-core fonts-noto-color-emoji fonts-indic \
       libasound2 libatk-bridge2.0-0 libatk1.0-0 libcairo2 libcups2 \
       libdbus-1-3 libdrm2 libgbm1 libglib2.0-0 libgtk-3-0 libnspr4 libnss3 \

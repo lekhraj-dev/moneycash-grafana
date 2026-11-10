@@ -27,10 +27,16 @@ export function losStatusPillStyles(code: string): { bg: string; text: string; r
   if (c === 'DISBURSAL_FAILED' || c === 'KYC_FAILED' || c === 'PENNYDROP_FAILED') {
     return { bg: 'rgba(231,95,95,0.14)', text: '#8d3434', ring: 'rgba(231,95,95,0.28)' };
   }
-  if (c === 'DISBURSAL_INPROCESS' || c === 'IN_REVIEW' || c === 'UNDER_REVIEW' || c === 'INTERNAL_ERROR') {
+  if (
+    c === 'DISBURSAL_INPROCESS' ||
+    c === 'IN_REVIEW' ||
+    c === 'UNDER_REVIEW' ||
+    c === 'AUTO_APPROVED' ||
+    c === 'INTERNAL_ERROR'
+  ) {
     return { bg: 'rgba(255,197,25,0.18)', text: '#6b4e00', ring: 'rgba(245,158,11,0.35)' };
   }
-  if (c === 'CONVERTED' || c.includes('APPROVED') || c === 'DISBURSED') {
+  if (c === 'CONVERTED' || c === 'APPROVED' || c === 'DISBURSED') {
     return { bg: 'rgba(29,157,112,0.14)', text: '#14523a', ring: 'rgba(29,157,112,0.32)' };
   }
   if (c.includes('REJECT') || c.includes('DECLIN') || c.includes('CANCEL')) {

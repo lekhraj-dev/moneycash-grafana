@@ -5,23 +5,13 @@ import { usePathname } from 'next/navigation';
 import { useJourneyProgressOptional } from '@/components/journey/journey-progress-context';
 import { useCustomerSession } from '@/components/providers/customer-session-provider';
 import { isCustomerPortalSignedIn } from '@/lib/api/customer-session';
-import {
-  buildCustomerJourneyProgress,
-  CUSTOMER_JOURNEY_PROGRESS_STEPS,
-} from '@/lib/customer-journey-progress';
+import { buildCustomerJourneyProgress } from '@/lib/customer-journey-progress';
 
-const JOURNEY_STEPS = CUSTOMER_JOURNEY_PROGRESS_STEPS.map((s) => s.shortLabel);
-const STEP_COUNT = JOURNEY_STEPS.length;
-
-/**
- * Path → stage index for guests / deep links.
- * Thank-you is not a progress dot — maps to the final OTP stage (100%).
- */
+/** Pre-eSign path → stage index for guests / deep links (Mobile=0 … eSign=9). */
 function getStepIndexFromPathname(pathname: string): number {
   const p = pathname || '';
-  const last = STEP_COUNT - 1;
   if (p.includes('/thank-you-interest') || p.includes('/thank-you') || p.includes('/active-loan')) {
-    return last;
+    return 9;
   }
   if (p.includes('/references')) return 8;
   if (p.includes('/bank-details')) return 7;
@@ -46,19 +36,26 @@ export function JourneySpeedometer({ compact = false }: { compact?: boolean }) {
 
   const pathStep = getStepIndexFromPathname(pathname);
   const m = journey.completed;
+  const stepCount = Math.max(1, journey.steps.length);
   const currentFromSession = journey.steps.findIndex((s) => s.state === 'current');
+  const shortLabels = journey.steps.map((s) => s.shortLabel);
 
   /** Guests: 0% until OTP succeeds; stage dots follow URL (usually Onboarding). */
   let progress = journey.percent;
-  let stepIndex = currentFromSession >= 0 ? currentFromSession : STEP_COUNT - 1;
+  let stepIndex = currentFromSession >= 0 ? currentFromSession : stepCount - 1;
 
   if (
     pathname.includes('/thank-you-interest') ||
     pathname.includes('/thank-you') ||
     pathname.includes('/active-loan')
   ) {
-    progress = 100;
-    stepIndex = STEP_COUNT - 1;
+    // Thank-you / active loan: show current post-eSign stage (not forced 100% until disbursed).
+    if (pathname.includes('/active-loan') || journey.steps.every((s) => s.state === 'done')) {
+      progress = 100;
+      stepIndex = stepCount - 1;
+    } else {
+      stepIndex = currentFromSession >= 0 ? currentFromSession : Math.min(9, stepCount - 1);
+    }
   } else if (!isCustomerPortalSignedIn(session)) {
     progress = 0;
     stepIndex = pathStep;
@@ -69,12 +66,12 @@ export function JourneySpeedometer({ compact = false }: { compact?: boolean }) {
     }
     /** Onboarding form: fill the current step's share while completing profile after mobile verify. */
     if ((pathname.includes('/onboarding') || pathname.includes('/email-verify')) && journeyInline && m === 1) {
-      const stepShare = 100 / STEP_COUNT;
+      const stepShare = 100 / stepCount;
       progress = Math.round(m * stepShare + journeyInline.completion01 * stepShare);
     }
   }
 
-  const stepText = JOURNEY_STEPS[stepIndex];
+  const stepText = shortLabels[Math.min(stepIndex, shortLabels.length - 1)] ?? 'Mobile';
 
   // Semicircle gauge only (no text inside SVG — avoids overlap with hub / needle).
   const cx = 90;
@@ -171,13 +168,13 @@ export function JourneySpeedometer({ compact = false }: { compact?: boolean }) {
 
       {compact ? null : (
       <div className="flex max-w-full flex-wrap items-start justify-center gap-x-3 gap-y-2 px-1 pt-0.5 sm:gap-x-3 sm:px-2">
-        {JOURNEY_STEPS.map((step, i) => {
+        {shortLabels.map((step, i) => {
           const stepState = journey.steps[i]?.state;
           const failed = stepState === 'failed';
           const done = !failed && (stepState === 'done' || i < stepIndex);
           const active = !failed && i === stepIndex;
           return (
-            <div key={step} className="flex flex-col items-center gap-1">
+            <div key={`${step}-${i}`} className="flex flex-col items-center gap-1">
               <div
                 className={`w-1.5 h-1.5 rounded-full transition-all duration-500 ${
                   failed

@@ -14,5 +14,5 @@ export const SMS_TEMPLATE_ID = {
   UNDER_REVIEW: '1007403812823956210',
   INTERNAL_ERROR: '1007451652989283798',
   /** Promotional reminder to open or resume the loan application on moneycash.in. */
-  RESUME_APPLICATION: '1077094180',
+  RESUME_APPLICATION: '1077094180021594343',
 } as const;

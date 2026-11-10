@@ -3,7 +3,7 @@
 import { sendApplicationCustomerMessage } from '@/lib/api';
 import { useState } from 'react';
 
-/** Must match the DLT promotional template seeded as template id 1077094180. */
+/** Must match the DLT promotional template seeded as template id 1077094180021594343c x/dgfgofqwdvcgg. */
 const CUSTOMER_MESSAGE =
   'Click on www.moneycash.in to apply for the loan or to access your existing loan application.Thanks & Regards,MoneyCash';
 
