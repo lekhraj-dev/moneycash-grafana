@@ -128,6 +128,10 @@ export function KycPhotoGallery({
       aadhaarPhotoUrl: string | null;
       livenessVideoUrl?: string | null;
     };
+    livenessSummary?: {
+      identityMatchPassed?: boolean | null;
+      activeLivenessReason?: string | null;
+    } | null;
     updatedAt: string;
   };
   authToken: string | null;
@@ -162,9 +166,18 @@ export function KycPhotoGallery({
   }
 
   const mediaCount = [aadhaarSrc, selfieSrc, livenessVideoSrc].filter(Boolean).length;
+  const identityFailed = row.livenessSummary?.identityMatchPassed === false;
+  const identityReason =
+    row.livenessSummary?.activeLivenessReason?.trim() ||
+    'The person in the liveness video does not match the selfie.';
 
   return (
     <>
+      {identityFailed ? (
+        <p className="m-0 rounded-[10px] border border-[rgba(220,38,38,0.35)] bg-[rgba(254,242,242,0.95)] px-3 py-2.5 text-[0.84rem] leading-[1.45] text-[#991b1b]">
+          {identityReason}
+        </p>
+      ) : null}
       <div
         className={cx(
           'grid gap-3',

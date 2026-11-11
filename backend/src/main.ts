@@ -119,6 +119,17 @@ async function bootstrap() {
     compression({
       threshold: 1024,
       level: 6,
+      // Already-compressed binaries (xlsx/zip/pdf) must not be re-gzipped — that can
+      // desync Content-Length vs body when a proxy truncates the stream.
+      filter: (req, res) => {
+        const type = String(res.getHeader('Content-Type') ?? '');
+        if (
+          /spreadsheetml|octet-stream|zip|pdf|image\/|video\/|audio\//i.test(type)
+        ) {
+          return false;
+        }
+        return compression.filter(req, res);
+      },
     })
   );
 

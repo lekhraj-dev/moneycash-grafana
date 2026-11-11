@@ -15,6 +15,7 @@
 //   models/lead.prisma          — Lead + LeadDetail + UTMs + VendorApiLog (+ BureauReport in bureau-report.prisma)
 //   models/application.prisma   — Application + sub-aggregates
 //   models/entity-note.prisma   — LOS agent journey notes (lead / application / loan)
+//   models/post-bre-skip-mobile.prisma — mobiles that skip production post-BRE
 //   models/user.prisma          — LOS UserRole + User
 //   models/post-bre-skip-mobile.prisma — mobiles that skip production post-BRE
 //

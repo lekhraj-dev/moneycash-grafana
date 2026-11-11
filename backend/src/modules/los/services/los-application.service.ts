@@ -37,6 +37,7 @@ import {
   pickCustomerAadhaarForLos,
 } from '../../../common/kyc/customer-aadhaar-for-application.util';
 import { KycCompletionService } from '../../../common/kyc/kyc-completion.service';
+import { KycLivenessVideoIdentityService } from '../../../common/kyc/kyc-liveness-video-identity.service';
 import { maskAadhaarNumber } from '../../../common/kyc/aadhaar-xml-otp.util';
 import { appendPhotoCacheBuster } from '../../../common/kyc/kyc-photo-url.util';
 import { buildLivenessVendorSummary } from '../../../common/kyc/kyc-liveness-summary.util';
@@ -408,6 +409,10 @@ const APPLICATION_DUMP_STAGE_ORDER = [
   { id: 'bank', label: 'Bank details' },
   { id: 'refs', label: 'References' },
   { id: 'esign', label: 'eSign' },
+  { id: 'autoApproved', label: 'Auto Approved' },
+  { id: 'review', label: 'Review' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'disbursed', label: 'Disbursed' },
 ] as const;
 
 function dumpApplicationStageLabel(input: {
@@ -433,6 +438,7 @@ function dumpApplicationStageLabel(input: {
   panVerified: number;
   bureauFetched: number;
   nameMatchPendingReview?: boolean;
+  isAutoApproved?: boolean;
 }): string {
   const leadRejected = input.leadStatusCode.toUpperCase() === 'REJECTED';
   const appRejected = input.statusCode.toUpperCase().includes('REJECT');
@@ -460,7 +466,18 @@ function dumpApplicationStageLabel(input: {
   const digilockerDone = aadhaarDone && (selfieDone || input.kycStatus === 1);
   const livenessDone = input.livenessPassed === true || (input.kycStatus === 1 && input.kycCompletedAt != null);
 
-  const doneById = {
+  const status = input.statusCode.toUpperCase();
+  const esignDone = Boolean(input.loanDocumentsAcceptedAt);
+  const isAutoPath = Boolean(input.isAutoApproved) || status === 'AUTO_APPROVED';
+  const approvedDone =
+    status === 'APPROVED' ||
+    status === 'DISBURSAL_INPROCESS' ||
+    status === 'DISBURSAL_FAILED' ||
+    status === 'DISBURSED' ||
+    Boolean(input.disbursedAt);
+  const disbursedDone = status === 'DISBURSED' || Boolean(input.disbursedAt);
+
+  const doneById: Record<string, boolean> = {
     profile: Boolean(input.fullName?.trim()),
     credit: input.panVerified === PAN_VERIFIED.VERIFIED && input.bureauFetched === BUREAU_FETCHED.SUCCESS,
     loan: Boolean(input.selectedLoanAmount),
@@ -470,10 +487,21 @@ function dumpApplicationStageLabel(input: {
     livenessKyc: livenessDone,
     bank: Boolean(input.bankAccountNumber || input.disbursedAt) && !input.nameMatchPendingReview,
     refs: input.referencesCount >= 2,
-    esign: Boolean(input.loanDocumentsAcceptedAt),
-  } as const;
+    esign: esignDone,
+    autoApproved: isAutoPath,
+    review: approvedDone,
+    approved: approvedDone,
+    disbursed: disbursedDone,
+  };
 
-  const active = APPLICATION_DUMP_STAGE_ORDER.find((stage) => !doneById[stage.id]);
+  const active = APPLICATION_DUMP_STAGE_ORDER.find((stage) => {
+    if (stage.id === 'autoApproved') return esignDone && isAutoPath && !doneById.autoApproved;
+    if (stage.id === 'review') return esignDone && !isAutoPath && !doneById.review;
+    if (stage.id === 'approved' || stage.id === 'disbursed') {
+      return esignDone && !doneById[stage.id];
+    }
+    return !doneById[stage.id];
+  });
   return active?.label ?? input.statusLabel;
 }
 
@@ -513,7 +541,7 @@ const DOCUMENT_PILE_STAGES = new Set([
 
 const TERMINAL_QUEUE_STATUSES = ['DISBURSED', 'CANCELLED', 'ACTIVE', 'DISBURSAL_INPROCESS'];
 const READY_QUEUE_STATUSES = ['APPROVED', 'DISBURSAL_FAILED'];
-const NEEDS_QUEUE_STATUSES = ['IN_REVIEW', 'UNDER_REVIEW', 'INTERNAL_ERROR'];
+const NEEDS_QUEUE_STATUSES = ['IN_REVIEW', 'UNDER_REVIEW', 'AUTO_APPROVED', 'INTERNAL_ERROR'];
 
 type AadhaarFlagRow = {
   customer_id: bigint;
@@ -565,6 +593,7 @@ function applicationQueuePile(app: {
   if (
     code === 'IN_REVIEW' ||
     code === 'UNDER_REVIEW' ||
+    code === 'AUTO_APPROVED' ||
     code === 'INTERNAL_ERROR' ||
     app.nameMatchPendingReview ||
     app.aadhaarNameMatchPendingReview
@@ -617,6 +646,7 @@ export class LosApplicationService {
     private readonly loanDocs: LoanDocumentApplicationService,
     private readonly cibilCreditAssessment: CibilCreditAssessmentService,
     private readonly kycCompletion: KycCompletionService,
+    private readonly livenessVideoIdentity: KycLivenessVideoIdentityService,
     private readonly losCheckCibil: LosCheckCibilService,
     private readonly pennyDropVendors: PennyDropVendorService,
     private readonly sms: SmsService,
@@ -758,6 +788,8 @@ export class LosApplicationService {
         ),
         statusCode: application.applicationStatus.name,
         statusLabel: displayName(application.applicationStatus.name, application.applicationStatus.displayName),
+        autoApprovedAt: application.autoApprovedAt?.toISOString() ?? null,
+        isAutoApproved: application.autoApprovedAt != null,
         nameMatchPendingReview: isBankNameMatchReviewPending({
           statusName: application.applicationStatus.name,
           statusNote: application.applicationStatusNote,
@@ -1523,6 +1555,25 @@ export class LosApplicationService {
       }
     }
 
+    if (application.kyc?.livenessPassed) {
+      await this.livenessVideoIdentity.recheckPassedClipIfNeeded(application.id);
+      const freshKyc = await this.prisma.client.applicationKyc.findUnique({
+        where: { applicationId: application.id },
+        select: {
+          livenessPassed: true,
+          livenessVendorJson: true,
+          kycStatus: true,
+          kycCompletedAt: true,
+        },
+      });
+      if (freshKyc && application.kyc) {
+        application.kyc.livenessPassed = freshKyc.livenessPassed;
+        application.kyc.livenessVendorJson = freshKyc.livenessVendorJson;
+        application.kyc.kycStatus = freshKyc.kycStatus;
+        application.kyc.kycCompletedAt = freshKyc.kycCompletedAt;
+      }
+    }
+
     const selfieRelativePath = application.kyc?.livenessSelfiePath?.trim() || null;
     const aadhaarPhotoRelativePath = customerKyc?.aadhaarPhotoPath?.trim() || null;
     const livenessVideoRelativePath = await resolveLivenessVideoRelativePath({
@@ -1608,6 +1659,8 @@ export class LosApplicationService {
       emailVerifiedAt: application.details?.emailVerifiedAt?.toISOString() ?? null,
       statusCode: application.applicationStatus.name,
       statusLabel: displayName(application.applicationStatus.name, application.applicationStatus.displayName),
+      autoApprovedAt: application.autoApprovedAt?.toISOString() ?? null,
+      isAutoApproved: application.autoApprovedAt != null,
       nameMatchPendingReview: isBankNameMatchReviewPending({
         statusName: application.applicationStatus.name,
         statusNote: application.applicationStatusNote,

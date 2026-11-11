@@ -27,6 +27,7 @@ import { OtpTypeRepository } from '../../infrastructure/repositories/otp-type.re
 import { SettingsRepository } from '../../infrastructure/repositories/settings.repository';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import type { AcceptLoanDocumentsDto } from '../dto/accept-loan-documents.dto';
+import { AutoApproveService } from '../../../../common/loan/auto-approve.service';
 import { LoanDocumentApplicationService } from '../services/loan-document-application.service';
 
 /**
@@ -47,6 +48,7 @@ export class AcceptLoanDocumentsUseCase {
     private readonly otpRequests: OtpRequestRepository,
     private readonly settingsRepository: SettingsRepository,
     private readonly sms: SmsService,
+    private readonly autoApprove: AutoApproveService,
   ) {}
 
   async execute(req: Request, dto: AcceptLoanDocumentsDto) {
@@ -158,6 +160,15 @@ export class AcceptLoanDocumentsUseCase {
 
     await this.sendSanctionedLetterEmail(ctx, lead.id);
     await this.notifyIfBankVerificationFailed(app.id, customer.mobileNumber, lead.id);
+
+    try {
+      await this.autoApprove.evaluateAndApply(app.id);
+    } catch (err) {
+      this.logger.error(
+        `Auto-approve evaluation failed for application ${app.uuid}`,
+        err instanceof Error ? err.stack : err,
+      );
+    }
 
     return { success: true, acceptedAt: acceptedAt.toISOString() };
   }

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -49,6 +50,8 @@ import { resolveRepaymentDueDateUtc } from '../../../common/loan/repayment-due-d
 import { RedisService } from '../../../common/redis/redis.service';
 import { LoanDocumentApplicationService } from '../../auth/application/services/loan-document-application.service';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { LOS_PERMISSIONS } from '../auth/los-permissions.catalog';
+import { LosPermissionService } from '../auth/los-permission.service';
 
 const DISBURSE_LOCK_TTL_SEC = 180;
 const PENDING_URN_TTL_SEC = 24 * 60 * 60;
@@ -108,9 +111,13 @@ export class LosDisbursementService {
     private readonly emailService: EmailService,
     private readonly easebuzzWire: EasebuzzWireService,
     private readonly redis: RedisService,
+    private readonly losPermissions: LosPermissionService,
   ) {}
 
-  async approveApplication(applicationUuid: string) {
+  async approveApplication(
+    applicationUuid: string,
+    opts?: { roleId?: number },
+  ) {
     const application = await this.loadApplicationForDecision(applicationUuid);
 
     const statusName = application.applicationStatus.name;
@@ -160,6 +167,20 @@ export class LosDisbursementService {
             ? 'Bank name match is still pending credit review. Approve the name match first.'
             : `Cannot approve an application in ${statusName} status.`,
       );
+    }
+
+    if (opts?.roleId != null) {
+      const { keys } = await this.losPermissions.getRolePermissions(opts.roleId);
+      const granted = new Set(keys);
+      if (statusName === APPLICATION_STATUS.AUTO_APPROVED) {
+        if (!granted.has(LOS_PERMISSIONS.APPLICATIONS_APPROVE_AUTO_APPROVED)) {
+          throw new ForbiddenException(
+            'You do not have permission to approve auto-approved applications.',
+          );
+        }
+      } else if (!granted.has(LOS_PERMISSIONS.APPLICATIONS_DECIDE)) {
+        throw new ForbiddenException('You do not have permission to perform this action.');
+      }
     }
 
     // DigiLocker re-download / early liveness return can leave face step done but kyc_status=0.

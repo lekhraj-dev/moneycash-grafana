@@ -1,6 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  buildAssessmentExportSnapshot,
+  persistAssessmentExportSnapshots,
+} from './assessment-export-snapshot';
 import { computeCibilAssessmentSignals, type CibilAssessmentSignals } from './cibil-bureau-rules.parser';
 import { runCibilCreditAssessment, type CibilCreditAssessmentResult } from './cibil-credit-assessment.engine';
 
@@ -44,6 +48,7 @@ export class CibilCreditAssessmentService {
     const result = runCibilCreditAssessment(signals);
 
     await this.persist(bureauReportId, signals, result);
+    await this.persistAssessmentExportSnapshot(bureauReportId, riskScore, rawPayload);
 
     this.logger.log(
       `CIBIL credit assessment (bureauReportId=${bureauReportId.toString()}): category=${result.category} ` +
@@ -52,6 +57,26 @@ export class CibilCreditAssessmentService {
     );
 
     return { ...result, bureauReportId, signals };
+  }
+
+  /** Keeps the Bureau Report dump snapshot in sync when assessment re-parses the payload. */
+  private async persistAssessmentExportSnapshot(
+    bureauReportId: bigint,
+    riskScore: number | null,
+    rawPayload: unknown,
+  ): Promise<void> {
+    try {
+      const snapshot = buildAssessmentExportSnapshot(rawPayload, riskScore);
+      await persistAssessmentExportSnapshots(this.prisma.client, [
+        { id: bureauReportId, snapshot },
+      ]);
+    } catch (err) {
+      this.logger.warn(
+        `Assessment export snapshot skipped (bureauReportId=${bureauReportId.toString()}): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   /** Reads the persisted assessment for a bureau report, if one has been computed. */

@@ -351,6 +351,7 @@ export class LosDashboardService {
       APPLICATION_STATUS.DRAFT,
       APPLICATION_STATUS.IN_REVIEW,
       APPLICATION_STATUS.UNDER_REVIEW,
+      APPLICATION_STATUS.AUTO_APPROVED,
     ]);
     const approvedCount = countByAppCode([APPLICATION_STATUS.APPROVED]);
     const disbursedCount = countByAppCode([APPLICATION_STATUS.DISBURSED]);
@@ -374,11 +375,13 @@ export class LosDashboardService {
                 ? 'Loan sanctioned'
                 : app.kyc?.kycStatus === 1
                   ? 'KYC cleared'
-                  : app.applicationStatus.name === APPLICATION_STATUS.UNDER_REVIEW
-                    ? 'Bank name under review'
-                    : app.applicationStatus.name === APPLICATION_STATUS.IN_REVIEW
-                      ? 'Credit review queue'
-                      : 'Application updated';
+                  : app.applicationStatus.name === APPLICATION_STATUS.AUTO_APPROVED
+                    ? 'Auto-approved queue'
+                    : app.applicationStatus.name === APPLICATION_STATUS.UNDER_REVIEW
+                      ? 'Bank name under review'
+                      : app.applicationStatus.name === APPLICATION_STATUS.IN_REVIEW
+                        ? 'Credit review queue'
+                        : 'Application updated';
 
       return {
         id: app.uuid,

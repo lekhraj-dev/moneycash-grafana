@@ -10,6 +10,9 @@ import { useCustomerSession } from '@/components/providers/customer-session-prov
 import { isBankVerificationRetryExhausted } from '@/lib/api/customer-session';
 import { LoanLandingShell } from '@/components/home/loan-landing-shell';
 
+/** Cap when the bank has no per-bank limit on file. */
+const ACCOUNT_NUMBER_MAX_LENGTH = 18;
+
 const DETAIL_LABELS: Record<string, string> = {
   bankName: 'Bank name',
   ifsc: 'IFSC',
@@ -85,6 +88,8 @@ export default function BankDetailsPage() {
   const [ifscLookup, setIfscLookup] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [ifscDetails, setIfscDetails] = useState<Record<string, unknown> | null>(null);
   const [ifscLookupNote, setIfscLookupNote] = useState('');
+  /** Longest valid account number for the looked-up bank; null until the lookup returns or when unknown. */
+  const [bankMaxAccountLength, setBankMaxAccountLength] = useState<number | null>(null);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -100,6 +105,20 @@ export default function BankDetailsPage() {
 
   const normalizedAccount = accountNumber.replace(/\D/g, '');
   const normalizedConfirmAccount = confirmAccountNumber.replace(/\D/g, '');
+  const accountMaxLength = bankMaxAccountLength ?? ACCOUNT_NUMBER_MAX_LENGTH;
+  const bankDisplayName =
+    ifscDetails && typeof ifscDetails.bankName === 'string' && ifscDetails.bankName.trim()
+      ? ifscDetails.bankName.trim()
+      : 'this bank';
+  // Derived (not event-driven) so it holds whichever of account number / IFSC is entered first.
+  // Never trim what the customer typed: an extra digit can be anywhere, so they must fix it themselves.
+  const accountTooLong =
+    normalizedAccount.length > accountMaxLength || normalizedConfirmAccount.length > accountMaxLength;
+  const accountTooLongMessage = accountTooLong
+    ? bankMaxAccountLength !== null
+      ? `Account number for ${bankDisplayName} can have at most ${bankMaxAccountLength} digits. Please check and correct it.`
+      : `Account number can have at most ${ACCOUNT_NUMBER_MAX_LENGTH} digits. Please check and correct it.`
+    : null;
   const accountsMatch =
     normalizedAccount.length >= 9 &&
     normalizedConfirmAccount.length >= 9 &&
@@ -152,6 +171,7 @@ export default function BankDetailsPage() {
   });
 
   useEffect(() => {
+    setBankMaxAccountLength(null);
     if (!isValidIfscCode(normalizedIfsc)) {
       setIfscLookup('idle');
       setIfscDetails(null);
@@ -186,6 +206,9 @@ export default function BankDetailsPage() {
             return;
           }
           setIfscDetails(out.details);
+          setBankMaxAccountLength(
+            typeof out.maxAccountLength === 'number' && out.maxAccountLength > 0 ? out.maxAccountLength : null,
+          );
           setIfscLookup('ok');
         } catch (e) {
           if (cancelled) return;
@@ -210,6 +233,7 @@ export default function BankDetailsPage() {
     accountHolderDisplay.length >= 2 &&
     accountsMatch &&
     /^\d{9,18}$/.test(normalizedAccount) &&
+    !accountTooLong &&
     isValidIfscCode(normalizedIfsc) &&
     ifscLookup === 'ok' &&
     ifscDetails !== null;
@@ -219,6 +243,10 @@ export default function BankDetailsPage() {
     setIfscTouched(true);
     if (ifscValidationError) {
       setError(ifscValidationError);
+      return;
+    }
+    if (accountTooLongMessage) {
+      setError(accountTooLongMessage);
       return;
     }
     if (!canSubmit) {
@@ -237,6 +265,12 @@ export default function BankDetailsPage() {
   }
 
   async function confirmAndVerify() {
+    // Last guard before the vendor call: never send an account number longer than the bank allows.
+    if (accountTooLongMessage) {
+      setConfirmOpen(false);
+      setError(accountTooLongMessage);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -377,13 +411,16 @@ export default function BankDetailsPage() {
               <input
                 className="w-full h-[52px] rounded-xl border border-slate-200 bg-white px-4 text-[0.95rem] font-bold text-brand-navy focus:ring-2 focus:ring-brand-blue/20 outline-none transition-all tracking-widest"
                 type="password"
-                placeholder="9-18 digit number"
+                placeholder={`9-${accountMaxLength} digit number`}
                 value={accountNumber}
-                onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, '').slice(0, 18))}
+                onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, '').slice(0, ACCOUNT_NUMBER_MAX_LENGTH))}
                 inputMode="numeric"
                 autoComplete="off"
                 disabled={retryLimitReached}
               />
+              {accountTooLongMessage ? (
+                <p className="mt-1.5 ml-1 text-[0.75rem] font-semibold text-red-600">{accountTooLongMessage}</p>
+              ) : null}
             </div>
             <div>
               <label className="block text-[0.7rem] font-bold text-slate-400 uppercase tracking-wider mb-2 ml-1">
@@ -399,7 +436,7 @@ export default function BankDetailsPage() {
                 type="text"
                 placeholder="Re-enter account number"
                 value={confirmAccountNumber}
-                onChange={(e) => setConfirmAccountNumber(e.target.value.replace(/\D/g, '').slice(0, 18))}
+                onChange={(e) => setConfirmAccountNumber(e.target.value.replace(/\D/g, '').slice(0, ACCOUNT_NUMBER_MAX_LENGTH))}
                 inputMode="numeric"
                 disabled={retryLimitReached}
               />

@@ -13,6 +13,7 @@ import { isBankNameMatchReviewPending } from '../../../../common/constants/bank.
 import { isAadhaarNameMismatchPendingReview } from '../../../../common/kyc/aadhaar-vendor-parse.util';
 import { sessionAadhaarAllowsSkip } from '../../../../common/kyc/customer-aadhaar-for-application.util';
 import { KycCompletionService } from '../../../../common/kyc/kyc-completion.service';
+import { KycLivenessVideoIdentityService } from '../../../../common/kyc/kyc-liveness-video-identity.service';
 import {
   formatLeadDetailForPortal,
   isLeadEmailVerifiedForPortal,
@@ -58,6 +59,7 @@ export class GetCustomerSessionUseCase {
     private readonly postBureauOffer: PostBureauOfferService,
     private readonly vendorInternalError: VendorInternalErrorService,
     private readonly kycCompletion: KycCompletionService,
+    private readonly livenessVideoIdentity: KycLivenessVideoIdentityService,
   ) {}
 
   async execute(req: Request): Promise<CustomerSessionResult> {
@@ -89,6 +91,10 @@ export class GetCustomerSessionUseCase {
         bankNameReviewPending: false,
         bankVerificationFailed: false,
         aadhaarNameReviewPending: false,
+        applicationStatus: null,
+        isAutoApproved: false,
+        applicationApproved: false,
+        disbursed: false,
       },
       preApprovedAmountInr: null,
       loanSelection: null,
@@ -222,6 +228,13 @@ export class GetCustomerSessionUseCase {
           })) ?? application;
       }
     }
+    if (application && (await this.livenessVideoIdentity.recheckPassedClipIfNeeded(application.id))) {
+      application =
+        (await fetchLatestApplicationKycSnapshot(this.prisma.client, {
+          leadId: leadRow.id,
+          customerId: customer.id,
+        })) ?? application;
+    }
 
     const emailVerified = isLeadEmailVerifiedForPortal(
       statusName,
@@ -250,6 +263,7 @@ export class GetCustomerSessionUseCase {
               updatedAt: true,
               preApprovedLoanAmount: true,
               applicationStatusNote: true,
+              autoApprovedAt: true,
               applicationStatus: { select: { name: true } },
               details: {
                 select: {
@@ -430,6 +444,16 @@ export class GetCustomerSessionUseCase {
     const referencesCompleted = leadReferences.length >= 2;
 
     const applicationStatusName = applicationExtras?.applicationStatus.name ?? null;
+    const isAutoApproved = Boolean(applicationExtras?.autoApprovedAt) ||
+      applicationStatusName === APPLICATION_STATUS.AUTO_APPROVED;
+    const applicationApproved =
+      applicationStatusName === APPLICATION_STATUS.APPROVED ||
+      applicationStatusName === APPLICATION_STATUS.DISBURSAL_INPROCESS ||
+      applicationStatusName === APPLICATION_STATUS.DISBURSAL_FAILED ||
+      applicationStatusName === APPLICATION_STATUS.DISBURSED ||
+      Boolean(loanAccount);
+    const disbursed =
+      applicationStatusName === APPLICATION_STATUS.DISBURSED || Boolean(loanAccount);
     const bankNameReviewPending = isBankNameMatchReviewPending({
       statusName: applicationStatusName,
       statusNote: applicationExtras?.applicationStatusNote,
@@ -558,6 +582,10 @@ export class GetCustomerSessionUseCase {
         bankNameReviewPending,
         bankVerificationFailed,
         aadhaarNameReviewPending,
+        applicationStatus: applicationStatusName,
+        isAutoApproved,
+        applicationApproved,
+        disbursed,
       },
       preApprovedAmountInr:
         preApprovedAmountInr != null && preApprovedAmountInr > 0 ? preApprovedAmountInr : null,

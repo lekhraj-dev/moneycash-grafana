@@ -6,6 +6,7 @@ import { VendorApiModule } from '../../common/vendor/vendor-api.module';
 import { LoanDocumentsModule } from '../../common/loan-documents/loan-documents.module';
 import { AadhaarXmlOtpStore } from '../../common/kyc/aadhaar-xml-otp.store';
 import { DigilockerSessionStore } from '../../common/kyc/digilocker-session.store';
+import { AutoApproveService } from '../../common/loan/auto-approve.service';
 import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
 import { KycDigilockerDownloadFailureService } from '../../common/kyc/kyc-digilocker-download-failure.service';
 import { KycIdentityRejectionService } from '../../common/kyc/kyc-identity-rejection.service';
@@ -140,6 +141,7 @@ import { RequiredCustomerSessionGuard } from './presentation/guards/required-cus
     KycIdentityRejectionService,
     KycDigilockerDownloadFailureService,
     KycCompletionService,
+    AutoApproveService,
     ServeDigilockerAadhaarPhotoUseCase,
     ServeKycSelfiePhotoUseCase,
     GetLoanDocumentsUseCase,

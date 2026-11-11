@@ -32,7 +32,7 @@ export class PanNsdlCacheService {
   ) {}
 
   /**
-   * Recurring customers with `customer.pan_nsdl_cache_id` skip Tenacio.
+   * Recurring customers with `customer.pan_nsdl_cache_id` skip the vendor call.
    * Everyone else looks up pan+name+DOB; miss calls NSDL and inserts only
    * when pan is valid and DOB matches.
    */

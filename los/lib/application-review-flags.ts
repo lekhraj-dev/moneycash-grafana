@@ -27,6 +27,15 @@ export function buildReviewFlags(row: LosApplicationDetails, bureauPan?: string 
       title: applicationRejectionHeadline(row),
       detail: buildApplicationWorkspaceAlertText(row) ?? 'This application has been rejected and cannot proceed.',
     });
+  } else if (row.isAutoApproved || row.statusCode.toUpperCase() === 'AUTO_APPROVED') {
+    flags.push({
+      icon: '✓',
+      title: 'Auto-approved',
+      detail:
+        row.statusCode.toUpperCase() === 'AUTO_APPROVED'
+          ? 'eSign auto-approve gates passed. An agent with Approve auto-approved permission can promote this to Approved.'
+          : 'This case passed eSign auto-approve gates (flag retained after later status changes).',
+    });
   } else if (row.nameMatchPendingReview || row.statusCode.toUpperCase() === 'UNDER_REVIEW') {
     const score = row.bankAccountAttempts?.[0]?.nameMatchScore;
     flags.push({

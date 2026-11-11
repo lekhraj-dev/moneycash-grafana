@@ -233,7 +233,12 @@ export function readHeadMovementSnapshot(block: unknown): HeadMovementSnapshot {
 
 /** Vendor-JSON block merged into `application_kyc.liveness_vendor_json` under `activeLiveness`. */
 export function toPersistedHeadMovement(
-  inspection: HeadMovementInspection,
+  inspection: HeadMovementInspection & {
+    identityMatchPassed?: boolean | null;
+    identityBestFrontalDistance?: number | null;
+    identityFramesCompared?: number | null;
+    identityFramesMatched?: number | null;
+  },
   videoPath: string | null,
 ): Record<string, unknown> {
   const checkedAt = new Date().toISOString();
@@ -245,6 +250,10 @@ export function toPersistedHeadMovement(
     videoPath,
     headMovementScore: inspection.score,
     minScoreRequired: inspection.minScoreRequired,
+    identityMatchPassed: inspection.identityMatchPassed ?? null,
+    identityBestFrontalDistance: inspection.identityBestFrontalDistance ?? null,
+    identityFramesCompared: inspection.identityFramesCompared ?? null,
+    identityFramesMatched: inspection.identityFramesMatched ?? null,
     aggregates: {
       headTurnLeftDetected: inspection.headTurnLeftDetected,
       headTurnRightDetected: inspection.headTurnRightDetected,

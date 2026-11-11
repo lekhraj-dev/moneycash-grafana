@@ -99,6 +99,14 @@ export type CustomerSessionResponse =
         bankVerificationFailed?: boolean;
         /** Aadhaar name vs application is waiting for credit; journey continues; thank-you uses KYC follow-up copy. */
         aadhaarNameReviewPending?: boolean;
+        /** Current application status code (e.g. IN_REVIEW, AUTO_APPROVED, APPROVED, DISBURSED). */
+        applicationStatus?: string | null;
+        /** True when the application entered AUTO_APPROVED (retained after APPROVED/DISBURSED). */
+        isAutoApproved?: boolean;
+        /** True when status is APPROVED or a later disbursement status. */
+        applicationApproved?: boolean;
+        /** True when status is DISBURSED (loan created). */
+        disbursed?: boolean;
       };
       /** Post-BRE pre-approved ceiling; set after bureau pass. */
       preApprovedAmountInr: number | null;

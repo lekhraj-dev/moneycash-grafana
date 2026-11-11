@@ -19,7 +19,7 @@ import { SmsService } from '../../../common/sms/sms.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { formatLosPersonName } from '../format-los-person-name';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
-import { TENACIO_SERVICE_PAN_NAME_DOB } from '../../../common/vendor/tenacio/tenacio-client.service';
+import { panNsdlVendorServiceNames } from '../../../common/vendor/pan-nsdl-snapshot.util';
 import { resolveCibilVendorDisplayName } from '../../../common/vendor/cibil-vendor.util';
 import {
   exportNumberRangeBounds,
@@ -76,13 +76,7 @@ function bureauFetchedStatusLabel(code: number): string {
   }
 }
 
-function panNsdlServiceNames(): string[] {
-  return [...new Set(
-    [(process.env.TENACIO_PAN_NSDL_SERVICE ?? '').trim(), TENACIO_SERVICE_PAN_NAME_DOB].filter(Boolean),
-  )];
-}
-
-/** Reads Tenacio NSDL `data.nameMatch` from a stored vendor_api_log payload. */
+/** Reads PAN NSDL `data.nameMatch` from a stored vendor_api_log payload. */
 function extractNsdlNameMatch(payload: unknown): boolean | null {
   if (!payload || typeof payload !== 'object') return null;
   const root = payload as Record<string, unknown>;
@@ -596,7 +590,7 @@ export class LosLeadService {
           orderBy: { createdAt: 'desc' },
         },
         vendorApiLogs: {
-          where: { serviceName: { in: panNsdlServiceNames() } },
+          where: { serviceName: { in: panNsdlVendorServiceNames() } },
           orderBy: [{ respondedAt: 'desc' }, { id: 'desc' }],
           take: 1,
           select: { responsePayload: true },

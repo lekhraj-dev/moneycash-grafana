@@ -577,4 +577,42 @@ export class SettingsRepository implements OnModuleInit {
   async loadMinPayAmountInr(): Promise<number> {
     return readMinPayAmountInr(this.prisma.client);
   }
+
+  /** Thresholds for post-eSign AUTO_APPROVED evaluation. */
+  async loadAutoApproveSettings(): Promise<{
+    enabled: boolean;
+    selfieQualityMin: number;
+    aadhaarFaceMatchMin: number;
+    activeLivenessMin: number;
+    requireNameMatch: boolean;
+    requireDobMatch: boolean;
+  }> {
+    const metas = [
+      SettingKey.AUTO_APPROVE_ENABLED,
+      SettingKey.AUTO_APPROVE_SELFIE_QUALITY_MIN,
+      SettingKey.AUTO_APPROVE_AADHAAR_FACE_MATCH_MIN,
+      SettingKey.AUTO_APPROVE_ACTIVE_LIVENESS_MIN,
+      SettingKey.AUTO_APPROVE_REQUIRE_NAME_MATCH,
+      SettingKey.AUTO_APPROVE_REQUIRE_DOB_MATCH,
+    ] as const;
+    const rows = await this.prisma.client.setting.findMany({
+      where: { key: { in: metas.map((m) => m.key) }, isActive: true },
+      select: { key: true, value: true },
+    });
+    const map = new Map(rows.map((r) => [r.key, r.value]));
+    const pick = (meta: { key: string; default: string }) =>
+      map.get(meta.key)?.trim() || meta.default;
+    const pickScore = (meta: { key: string; default: string }) => {
+      const parsed = Number.parseFloat(pick(meta));
+      return Number.isFinite(parsed) ? parsed : Number.parseFloat(meta.default);
+    };
+    return {
+      enabled: parseBool(pick(SettingKey.AUTO_APPROVE_ENABLED), true),
+      selfieQualityMin: pickScore(SettingKey.AUTO_APPROVE_SELFIE_QUALITY_MIN),
+      aadhaarFaceMatchMin: pickScore(SettingKey.AUTO_APPROVE_AADHAAR_FACE_MATCH_MIN),
+      activeLivenessMin: pickScore(SettingKey.AUTO_APPROVE_ACTIVE_LIVENESS_MIN),
+      requireNameMatch: parseBool(pick(SettingKey.AUTO_APPROVE_REQUIRE_NAME_MATCH), true),
+      requireDobMatch: parseBool(pick(SettingKey.AUTO_APPROVE_REQUIRE_DOB_MATCH), true),
+    };
+  }
 }

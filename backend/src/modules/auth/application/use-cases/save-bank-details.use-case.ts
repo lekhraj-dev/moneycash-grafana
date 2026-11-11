@@ -24,6 +24,14 @@ export class SaveBankDetailsUseCase {
       }
     }
 
+    const accountDigits = dto.accountNumber.replace(/\D/g, '');
+    const accountLimit = await this.banks.findMaxAccountLengthByIfsc(dto.ifscCode);
+    if (accountLimit && accountDigits.length > accountLimit.maxLength) {
+      throw new BadRequestException(
+        `Account number is too long for ${accountLimit.bankName}. It can have at most ${accountLimit.maxLength} digits.`,
+      );
+    }
+
     const session = req.customerSession;
     if (!session) {
       throw new UnauthorizedException('Sign in with mobile OTP before continuing.');

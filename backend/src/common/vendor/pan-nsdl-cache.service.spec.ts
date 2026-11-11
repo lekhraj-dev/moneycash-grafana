@@ -29,8 +29,7 @@ function cacheRow(overrides: Partial<PanNsdlCacheRow> = {}): PanNsdlCacheRow {
     fullName: 'RAMESH VERMA',
     dateOfBirth: new Date(Date.UTC(1990, 4, 12)),
     nsdlResponse: {
-      status: 'success',
-      success: true,
+      status: true,
       data: { panStatus: 'valid', dobMatch: true, nameMatch: true, category: 'Individual' },
     },
     nameVerified: true,
@@ -62,7 +61,7 @@ function makeService(opts: {
       vendorCalls.count += 1;
       return {
         ...verifiedVendor,
-        vendorBody: opts.vendor?.vendorBody ?? { status: 'success', success: true, data: {} },
+        vendorBody: opts.vendor?.vendorBody ?? { status: true, data: {} },
         configured: true,
         skipReason: null,
         httpStatus: 200,
@@ -110,7 +109,7 @@ describe('PanNsdlCacheService.resolveForCustomer', () => {
     const { service, attached, vendorCalls } = makeService({
       vendor: {
         ...verifiedVendor,
-        vendorBody: { status: 'success', success: true, data: { panStatus: 'valid', dobMatch: true } },
+        vendorBody: { status: true, data: { panStatus: 'valid', dobMatch: true } },
       },
     });
     const result = await service.resolveForCustomer({
@@ -137,7 +136,7 @@ describe('PanNsdlCacheService.resolveForCustomer', () => {
         category: 'Individual',
         vendorRequestId: null,
         note: 'dob mismatch',
-        vendorBody: { status: 'success', success: true, data: { panStatus: 'valid', dobMatch: false } },
+        vendorBody: { status: true, data: { panStatus: 'valid', dobMatch: false } },
       },
     });
     const result = await service.resolveForCustomer({

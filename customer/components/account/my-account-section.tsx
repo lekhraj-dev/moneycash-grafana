@@ -24,7 +24,6 @@ import {
 } from '@/lib/api/customer-session';
 import {
   buildCustomerJourneyProgress,
-  CUSTOMER_JOURNEY_PROGRESS_STEPS,
   type CustomerJourneyProgressStep,
 } from '@/lib/customer-journey-progress';
 import { isCustomerSessionRequiredMessage } from '@/lib/customer-session-required';
@@ -265,6 +264,10 @@ const STEP_HINT: Record<CustomerJourneyProgressStep['key'], string> = {
   bank: 'Add the account where we should send the loan.',
   references: 'Share two people we can contact if needed.',
   esign: 'eSign your loan documents to finish.',
+  autoApproved: 'Your application was auto-approved. Disbursement follows credit confirmation.',
+  review: 'Our team is reviewing your application.',
+  approved: 'Your loan is approved and ready for disbursement.',
+  disbursed: 'Your loan has been disbursed.',
 };
 
 function JourneyTracker({ steps }: { steps: CustomerJourneyProgressStep[] }) {
@@ -275,8 +278,7 @@ function JourneyTracker({ steps }: { steps: CustomerJourneyProgressStep[] }) {
         const failed = step.state === 'failed';
         const current = step.state === 'current';
         const last = index === steps.length - 1;
-        const stepNumber =
-          CUSTOMER_JOURNEY_PROGRESS_STEPS.findIndex((s) => s.key === step.key) + 1;
+        const stepNumber = index + 1;
         return (
           <li key={step.key} className="relative flex gap-3">
             <div className="flex h-full w-8 shrink-0 flex-col items-center self-stretch">

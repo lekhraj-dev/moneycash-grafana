@@ -12,6 +12,8 @@ model Application {
   applicationStatusId   Int       @map("application_status_id") @db.SmallInt
   preApprovedLoanAmount Decimal?  @map("pre_approved_loan_amount") @db.Decimal(12, 2)
   applicationStatusNote String?   @map("application_status_note") @db.VarChar(256)
+  /// Set when the application first enters AUTO_APPROVED; kept after APPROVED/DISBURSED for reporting.
+  autoApprovedAt        DateTime? @map("auto_approved_at") @db.DateTime(3)
   rejectionReasonId     Int?      @map("rejection_reason_id") @db.SmallInt
   createdAt             DateTime  @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt             DateTime  @updatedAt @map("updated_at") @db.DateTime(3)

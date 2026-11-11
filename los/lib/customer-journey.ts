@@ -55,11 +55,14 @@ export function buildLeadIntakeJourney(lead: LosLeadDetails): JourneyStep[] {
   const profileDone = Boolean(lead.profile?.fullName?.trim() && lead.profile?.dateOfBirth);
   const panCode = lead.panVerified ?? PAN_VERIFIED.NOT_CHECKED;
   const panDone = panCode === PAN_VERIFIED.VERIFIED;
+  // NSDL "not verified" is red even while retries remain. A verified PAN never failed; the
+  // note/reason text (e.g. "Bureau PAN mismatch") belongs to a later step.
   const panFailed = Boolean(
-    rejected &&
+    !panDone &&
       (panCode === PAN_VERIFIED.NOT_VERIFIED ||
-        lead.rejectionReason?.code.includes('PAN') ||
-        lead.leadStatusNote?.toLowerCase().includes('pan')),
+        (rejected &&
+          (lead.rejectionReason?.code.includes('PAN') ||
+            lead.leadStatusNote?.toLowerCase().includes('pan')))),
   );
   const bureauCode = lead.bureauFetched ?? BUREAU_FETCHED.NOT_FETCHED;
   const bureauDone = bureauCode === BUREAU_FETCHED.SUCCESS;
@@ -217,7 +220,19 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
     row.lead.leadStatusNote?.trim() ??
     (leadRejected ? row.lead.statusLabel : appRejected ? row.statusLabel : undefined);
 
-  const doneById = {
+  const statusCode = row.statusCode.toUpperCase();
+  const isAutoPath = Boolean(row.isAutoApproved) || statusCode === 'AUTO_APPROVED';
+  const approvedDone =
+    statusCode === 'APPROVED' ||
+    statusCode === 'DISBURSAL_INPROCESS' ||
+    statusCode === 'DISBURSAL_FAILED' ||
+    statusCode === 'DISBURSED' ||
+    Boolean(row.loanAccount);
+  const disbursedDone = statusCode === 'DISBURSED' || Boolean(row.loanAccount?.disbursedAt);
+  const autoApprovedDone = isAutoPath;
+  const reviewDone = approvedDone;
+
+  const doneById: Record<string, boolean> = {
     profile: profileDone,
     credit: panDone && bureauDone,
     loan: loanDone,
@@ -228,8 +243,12 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
     bank: bankDone,
     refs: refsDone,
     esign: letterAccepted,
-  } as const;
-  const failedById = {
+    autoApproved: autoApprovedDone,
+    review: reviewDone,
+    approved: approvedDone,
+    disbursed: disbursedDone,
+  };
+  const failedById: Record<string, boolean> = {
     profile: false,
     credit: rejected && !bureauDone,
     loan: false,
@@ -240,7 +259,11 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
     bank: bankFailed || nameReviewPending,
     refs: false,
     esign: false,
-  } as const;
+    autoApproved: false,
+    review: false,
+    approved: false,
+    disbursed: false,
+  };
   const detailById: Partial<Record<(typeof APPLICATION_JOURNEY_STAGES)[number]['id'], string | undefined>> = {
     credit:
       row.bureauReport?.cibilScore != null
@@ -257,9 +280,13 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
         : undefined,
     refs: refsDone ? `${row.referencesCount} saved` : undefined,
     esign: letterAccepted ? 'Verified' : undefined,
+    autoApproved: autoApprovedDone ? 'Gates passed' : undefined,
+    review: letterAccepted && !isAutoPath && !approvedDone ? 'Credit queue' : undefined,
+    approved: approvedDone ? row.statusLabel : undefined,
+    disbursed: disbursedDone ? 'Loan live' : undefined,
   };
   const bankAttempts = row.bankAccountAttempts ?? [];
-  const atById: Record<(typeof APPLICATION_JOURNEY_STAGES)[number]['id'], string | null | undefined> = {
+  const atById: Partial<Record<(typeof APPLICATION_JOURNEY_STAGES)[number]['id'], string | null | undefined>> = {
     profile: row.lead.profileSavedAt,
     credit: row.lead.bureauFetchedAt ?? row.bureauReport?.fetchedAt ?? row.lead.panVerifiedAt,
     // The application row is created when the offer is generated; loan selection has no own timestamp.
@@ -271,14 +298,25 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
     bank: bankAttempts.find((attempt) => attempt.status)?.createdAt ?? bankAttempts[0]?.createdAt,
     refs: row.referencesSavedAt,
     esign: row.loanDocuments.acceptedAt,
+    autoApproved: row.autoApprovedAt ?? null,
+    review: null,
+    approved: approvedDone ? row.updatedAt : null,
+    disbursed: row.loanAccount?.disbursedAt ?? row.disbursement?.disbursedAt ?? null,
   };
 
-  const steps: JourneyStep[] = APPLICATION_JOURNEY_STAGES.map((stage) =>
+  const stageIdsForRow = APPLICATION_JOURNEY_STAGES.filter((stage) => {
+    if (stage.id === 'autoApproved') return letterAccepted && isAutoPath;
+    if (stage.id === 'review') return letterAccepted && !isAutoPath;
+    if (stage.id === 'approved' || stage.id === 'disbursed') return letterAccepted;
+    return true;
+  });
+
+  const steps: JourneyStep[] = stageIdsForRow.map((stage) =>
     step(
       stage.id,
       stage.label,
-      doneById[stage.id],
-      failedById[stage.id],
+      doneById[stage.id] ?? false,
+      failedById[stage.id] ?? false,
       detailById[stage.id],
       atById[stage.id],
     ),
@@ -338,6 +376,7 @@ export type ApplicationListStageInput = {
   bureauFetched: number;
   nameMatchPendingReview?: boolean;
   aadhaarNameMatchPendingReview?: boolean;
+  isAutoApproved?: boolean;
 };
 
 /** Active journey stage for application list rows (matches application review hero). */
@@ -380,7 +419,17 @@ export function resolveApplicationStageLabel(input: ApplicationListStageInput): 
   const bankDone = Boolean(input.bankAccountNumber || input.disbursedAt) && !input.nameMatchPendingReview;
   const refsDone = input.referencesCount >= 2;
 
-  const doneById = {
+  const status = input.statusCode.toUpperCase();
+  const isAutoPath = Boolean(input.isAutoApproved) || status === 'AUTO_APPROVED';
+  const approvedDone =
+    status === 'APPROVED' ||
+    status === 'DISBURSAL_INPROCESS' ||
+    status === 'DISBURSAL_FAILED' ||
+    status === 'DISBURSED' ||
+    Boolean(input.disbursedAt);
+  const disbursedDone = status === 'DISBURSED' || Boolean(input.disbursedAt);
+
+  const doneById: Record<string, boolean> = {
     profile: profileDone,
     credit: panDone && bureauDone,
     loan: loanDone,
@@ -391,9 +440,20 @@ export function resolveApplicationStageLabel(input: ApplicationListStageInput): 
     bank: bankDone,
     refs: refsDone,
     esign: letterAccepted,
-  } as const;
+    autoApproved: isAutoPath,
+    review: approvedDone,
+    approved: approvedDone,
+    disbursed: disbursedDone,
+  };
 
-  const active = APPLICATION_JOURNEY_STAGES.find((stage) => !doneById[stage.id]);
+  const active = APPLICATION_JOURNEY_STAGES.find((stage) => {
+    if (stage.id === 'autoApproved') return letterAccepted && isAutoPath && !doneById.autoApproved;
+    if (stage.id === 'review') return letterAccepted && !isAutoPath && !doneById.review;
+    if (stage.id === 'approved' || stage.id === 'disbursed') {
+      return letterAccepted && !doneById[stage.id];
+    }
+    return !doneById[stage.id];
+  });
   return active?.label ?? input.statusLabel;
 }
 
