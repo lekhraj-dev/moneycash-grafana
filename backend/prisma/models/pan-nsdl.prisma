@@ -2,7 +2,7 @@
 // PAN NSDL CACHE
 // ============================================================
 //
-// Success-only cache of Tenacio NSDL PAN checks. A row exists only when
+// Success-only cache of PAN NSDL checks (Credostack; older rows came from Tenacio). A row exists only when
 // NSDL confirmed panStatus=valid AND dobMatch=true. Failures, timeouts,
 // and DOB/PAN mismatches are never stored. Product journey rules (e.g.
 // category Individual) still run on the cached payload.

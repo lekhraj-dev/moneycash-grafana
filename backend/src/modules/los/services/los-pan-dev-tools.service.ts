@@ -4,7 +4,7 @@ import { PanVerificationService } from '../../../common/vendor/pan-verification.
 import type { NsdlPanVerificationDto } from '../dto/nsdl-pan-verification.dto';
 
 export type NsdlPanVerificationDryRunResult = {
-  vendor: 'Tenacio NSDL';
+  vendor: 'Credostack PAN NSDL';
   configured: boolean;
   skipReason: string | null;
   structureValid: boolean;
@@ -40,7 +40,7 @@ function panVerifiedStatusLabel(code: number): string {
 }
 
 /**
- * LOS developer tools: live Tenacio NSDL PAN name/DOB verification.
+ * LOS developer tools: live Credostack PAN NSDL name/DOB verification.
  * Calls are audited via `vendor_api_log` (leadId is null — not tied to a lead).
  */
 @Injectable()
@@ -61,7 +61,7 @@ export class LosPanDevToolsService {
     });
 
     return {
-      vendor: 'Tenacio NSDL',
+      vendor: 'Credostack PAN NSDL',
       configured: vendor.configured,
       skipReason: vendor.skipReason,
       structureValid: structure.valid,

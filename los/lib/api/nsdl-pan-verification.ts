@@ -8,7 +8,7 @@ export type LosNsdlPanVerificationInput = {
 };
 
 export type LosNsdlPanVerificationResult = {
-  vendor: 'Tenacio NSDL';
+  vendor: 'Credostack PAN NSDL';
   configured: boolean;
   skipReason: string | null;
   structureValid: boolean;
@@ -26,7 +26,7 @@ export type LosNsdlPanVerificationResult = {
   vendorBody: unknown | null;
 };
 
-/** Live Tenacio NSDL PAN name/DOB verification (developer tool; does not update a lead). */
+/** Live Credostack PAN NSDL name/DOB verification (developer tool; does not update a lead). */
 export async function runNsdlPanVerification(
   token: string,
   input: LosNsdlPanVerificationInput,

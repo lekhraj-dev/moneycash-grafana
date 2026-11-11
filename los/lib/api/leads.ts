@@ -121,7 +121,7 @@ export type LosLeadDetails = {
   statusLabel: string;
   panVerified: number;
   panVerifiedLabel: string;
-  /** Tenacio NSDL `nameMatch` from the latest PAN vendor_api_log for this lead. */
+  /** PAN NSDL `nameMatch` from the latest PAN vendor_api_log for this lead. */
   panNameMatch: boolean | null;
   bureauFetched: number;
   bureauFetchedLabel: string;
@@ -436,7 +436,7 @@ export type LosApplicationDetails = {
     panVerified: number;
     profile: LosLeadDetails['profile'];
   };
-  /** Latest Tenacio NSDL PAN check for this lead, else the customer PAN NSDL cache. */
+  /** Latest PAN NSDL check for this lead, else the customer PAN NSDL cache. */
   panNsdl?: {
     fullName: string | null;
     panNumber: string | null;

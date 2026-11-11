@@ -45,7 +45,7 @@ const MAX_REQUEST_PATH_AUDIT_CHARS = 65_535;
 export type VendorApiCallOptions<TBody = unknown> = {
   /** Logical vendor name (audit), e.g. `'Tenacio'`. */
   providerName: string;
-  /** Logical service identifier (audit), e.g. `'pan-name-dob'`. */
+  /** Logical service identifier (audit), e.g. `'pan-nsdl'`. */
   serviceName: string;
   method: VendorHttpMethod;
   /**
@@ -54,7 +54,7 @@ export type VendorApiCallOptions<TBody = unknown> = {
    */
   baseUrl?: string;
   /**
-   * Path appended to `baseUrl`, e.g. `pan-name-dob`. Ignored when `absoluteUrl` is set.
+   * Path appended to `baseUrl`, e.g. `pan-nsdl/verify`. Ignored when `absoluteUrl` is set.
    */
   path?: string;
   /**
@@ -112,22 +112,22 @@ export type VendorApiCallResult<TResponse> = {
  * NOT fail the upstream API call.
  *
  * Designed to be the low-level primitive that domain-specific clients
- * (e.g. `TenacioClientService`) compose on top of. Keep this thin — vendor
+ * (e.g. `CredostackPennyDropService`) compose on top of. Keep this thin — vendor
  * quirks belong in the domain client, not here.
  *
  * Example:
  * ```ts
  * const result = await this.vendorApi.request({
- *   providerName: 'Tenacio',
- *   serviceName: 'pan-name-dob',
+ *   providerName: 'Credostack',
+ *   serviceName: 'pan-nsdl',
  *   method: 'POST',
- *   baseUrl: process.env.VENDOR_HOST!,
- *   path: 'pan-name-dob',
+ *   baseUrl: process.env.CREDOSTACK_URL!,
+ *   path: 'pan-nsdl/verify',
  *   headers: {
- *     'client-id': process.env.TENACIO_CLIENT_ID!,
- *     'x-api-key': process.env.TENACIO_API_KEY!,
+ *     'X-Client-Code': process.env.CREDOSTACK_CLIENT_CODE!,
+ *     'X-Api-Key': process.env.CREDOSTACK_API_KEY!,
  *   },
- *   body: { input: { panNumber, consent: true } },
+ *   body: { panNumber, name, dob, consent: true },
  *   leadId: lead.id,
  * });
  * // Or pass `absoluteUrl` instead of `baseUrl` + `path` for a fixed bureau URL.
