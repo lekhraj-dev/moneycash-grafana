@@ -83,6 +83,8 @@ describe('PanVerificationService (Credostack PAN NSDL)', () => {
       dob: '1990-05-12',
       consent: true,
     });
+    assert.equal(call.leadId, input.leadId);
+    assert.equal(call.skipInternalErrorEscalation, true);
     assert.equal(out.panVerifiedStatus, PAN_VERIFIED.VERIFIED);
     assert.equal(out.vendorRequestId, 'cs-req-1');
     assert.equal(out.note, null);

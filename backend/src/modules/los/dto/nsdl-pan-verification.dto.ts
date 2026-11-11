@@ -8,9 +8,12 @@ export class NsdlPanVerificationDto {
   @Matches(/^[A-Za-z]{5}\d{4}[A-Za-z]$/, { message: 'panNumber must be a valid PAN (e.g. ABCDE1234F)' })
   panNumber!: string;
 
-  @ApiProperty({ example: 'Rahul Sharma', description: 'Full name as per PAN' })
+  @ApiProperty({
+    example: 'Rahul Sharma',
+    description: 'Full name as per PAN. Credostack accepts 2–85 characters.',
+  })
   @IsString()
-  @Length(2, 120)
+  @Length(2, 85)
   fullName!: string;
 
   @ApiProperty({ example: '1990-05-15', description: 'Date of birth as YYYY-MM-DD' })

@@ -84,7 +84,7 @@ export function NsdlPanVerificationPanel() {
               type="text"
               required
               minLength={2}
-              maxLength={120}
+              maxLength={85}
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               className={INPUT_CLASS}

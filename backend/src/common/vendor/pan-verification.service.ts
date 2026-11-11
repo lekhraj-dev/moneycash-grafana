@@ -195,6 +195,8 @@ export class PanVerificationService {
           consent: input.consent ?? true,
         },
         leadId: input.leadId,
+        // Outages stay retryable NOT_CHECKED. A 5xx must not mark the lead INTERNAL_ERROR.
+        skipInternalErrorEscalation: true,
       });
 
       if (!result.ok || !result.body) {
