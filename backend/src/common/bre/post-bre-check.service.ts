@@ -738,16 +738,23 @@ export class PostBreCheckService {
   }
 
   async run(input: PostBreCheckInput): Promise<PostBreCheckResult> {
-    const [bureauRow, lead] = await Promise.all([
-      this.findLatestBureauReportForLead(input.leadId),
-      this.prisma.client.lead.findUnique({
-        where: { id: input.leadId },
-        select: {
-          leadDetail: { select: { panNumber: true, dateOfBirth: true } },
-          customer: { select: { mobileNumber: true } },
-        },
-      }),
-    ]);
+    const lead = await this.prisma.client.lead.findUnique({
+      where: { id: input.leadId },
+      select: {
+        leadDetail: { select: { panNumber: true, dateOfBirth: true } },
+        customer: { select: { mobileNumber: true } },
+      },
+    });
+
+    const mobileNumber = lead?.customer?.mobileNumber?.trim() ?? '';
+    if (mobileNumber && (await this.isActiveSkipMobile(mobileNumber))) {
+      this.logger.log(
+        `Post-BRE skipped for allowlisted mobile (leadId=${input.leadId.toString()}, mobile=${mobileNumber}).`,
+      );
+      return { passed: true, rejectReason: null, rejectionReasonCode: null, cibilScore: null };
+    }
+
+    const bureauRow = await this.findLatestBureauReportForLead(input.leadId);
 
     if (bureauRow?.rawPayload != null && lead != null) {
       const identityCheck = this.checkBureauIdentity(bureauRow.rawPayload, lead);
@@ -1094,6 +1101,15 @@ export class PostBreCheckService {
       rejectReason: `Bureau phone mismatch: application mobile ${applicantMobile} does not match bureau-reported number(s) ${reportedNumbers}.`,
       detail: `Bureau phone mismatch: application mobile ${applicantMobile} does not match bureau-reported number(s) ${reportedNumbers}.`,
     };
+  }
+
+  /** True when this mobile is on the active post-BRE skip list. */
+  private async isActiveSkipMobile(mobileNumber: string): Promise<boolean> {
+    const row = await this.prisma.client.postBreSkipMobile.findFirst({
+      where: { mobileNumber, isActive: true },
+      select: { id: true },
+    });
+    return row != null;
   }
 
   private async findLatestBureauReportForLead(leadId: bigint): Promise<{

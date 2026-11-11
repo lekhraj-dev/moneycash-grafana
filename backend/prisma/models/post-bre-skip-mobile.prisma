@@ -1,0 +1,26 @@
+// ============================================================
+// POST-BRE SKIP MOBILES
+// ============================================================
+//
+// Mobiles on this list skip production post-BRE and are treated as a pass.
+// Bureau fetch and the later offer calculation still run. Removals are
+// soft-deletes so the audit of who added and removed a number is kept.
+
+model PostBreSkipMobile {
+  id              Int       @id @default(autoincrement())
+  mobileNumber    String    @unique @map("mobile_number") @db.Char(10)
+  reason          String?   @db.VarChar(500)
+  isActive        Boolean   @default(true) @map("is_active")
+  addedByUserId   BigInt    @map("added_by_user_id") @db.UnsignedBigInt
+  addedAt         DateTime  @default(now()) @map("added_at") @db.DateTime(3)
+  removedByUserId BigInt?   @map("removed_by_user_id") @db.UnsignedBigInt
+  removedAt       DateTime? @map("removed_at") @db.DateTime(3)
+
+  addedBy   User  @relation("PostBreSkipMobileAddedBy", fields: [addedByUserId], references: [id])
+  removedBy User? @relation("PostBreSkipMobileRemovedBy", fields: [removedByUserId], references: [id])
+
+  @@index([isActive, addedAt])
+  @@index([addedByUserId])
+  @@index([removedByUserId])
+  @@map("post_bre_skip_mobile")
+}

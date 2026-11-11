@@ -1,4 +1,4 @@
-import { NOC_LENDER_LOGO_FILE } from '../constants/loan-document.constants';
+import { lenderProfileFor } from '../constants/loan-document.constants';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -105,7 +105,11 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export async function renderNocLetterHtml(values: NocLetterTemplateValues): Promise<string> {
+export async function renderNocLetterHtml(
+  values: NocLetterTemplateValues,
+  lender?: string | null,
+): Promise<string> {
+  const profile = lenderProfileFor(lender);
   const templatePath = path.join(
     process.cwd(),
     'assets',
@@ -115,12 +119,20 @@ export async function renderNocLetterHtml(values: NocLetterTemplateValues): Prom
   );
   let html = await readFile(templatePath, 'utf8');
 
-  const logoPath = path.join(process.cwd(), 'assets', 'loan-documents', NOC_LENDER_LOGO_FILE);
+  const logoPath = path.join(process.cwd(), 'assets', 'loan-documents', profile.logoFile);
   const logoBytes = await readFile(logoPath);
   const logoSrc = `data:image/png;base64,${logoBytes.toString('base64')}`;
+  const contactLine = `${profile.email} • ${profile.website}`;
 
   const map: Record<string, string> = {
     __LENDER_LOGO_SRC__: logoSrc,
+    __NOC_PAGE_TITLE__: escapeHtml(`No Objection Certificate — ${profile.brandName}`),
+    __LENDER_CONTACT_LINE__: escapeHtml(contactLine),
+    __LENDER_LOGO_ALT__: escapeHtml(profile.brandName),
+    __NOC_LETTERHEAD_NAME__: escapeHtml(profile.nocLetterheadName),
+    __NOC_LENDER_ADDRESS__: escapeHtml(profile.nocAddress),
+    __NOC_LENDER_LEGAL_NAME__: escapeHtml(profile.nocLegalName),
+    __LENDER_SUPPORT_EMAIL__: escapeHtml(profile.email),
     __LETTER_NO__: escapeHtml(values.letterNo),
     __DATE_OF_ISSUANCE__: escapeHtml(values.dateOfIssuance),
     __BORROWER_NAME__: escapeHtml(values.borrowerName),

@@ -136,6 +136,7 @@ const navGroups: { section: string; color: string; items: NavItem[] }[] = [
     items: [
       { href: '/eligibility-criteria/pre-bre', label: 'Pre BRE', icon: 'eligibility' },
       { href: '/eligibility-criteria/post-bre', label: 'Post BRE', icon: 'eligibility' },
+      { href: '/eligibility-criteria/post-bre-skip', label: 'Skip Post BRE', icon: 'eligibility' },
       { href: '/eligibility-criteria/credit-limit-eligibility-check', label: 'Credit Limit Tier', icon: 'eligibility' },
       { href: '/eligibility-criteria/negative-pincode', label: 'Negative Pincode', icon: 'eligibility' },
       { href: '/eligibility-criteria/negative-city', label: 'Negative City', icon: 'eligibility' },
@@ -217,6 +218,7 @@ const BREADCRUMBS: Record<string, string> = {
   '/eligibility-criteria/negative-state': 'Negative State',
   '/eligibility-criteria/pre-bre': 'Pre BRE',
   '/eligibility-criteria/post-bre': 'Post BRE',
+  '/eligibility-criteria/post-bre-skip': 'Skip Post BRE',
   '/developer-tools': 'Developer Tool',
   '/developer-tools/pre-bre-check': 'Pre BRE Check',
   '/developer-tools/post-bureau-check': 'Post BRE Check',

@@ -778,6 +778,7 @@ export class LosDisbursementService {
             keyFactPdfRelativePath: true,
             keyFactDisbursementPdfRelativePath: true,
             loanAgreementPdfRelativePath: true,
+            kfsLender: true,
             reasonForLoan: { select: { name: true } },
           },
         },

@@ -22,6 +22,8 @@ export type LoanDocumentMergeInput = {
   /** Captured when the customer accepts loan documents (OTP verified). */
   acceptanceIpAddress?: string | null;
   acceptanceSignedAt?: Date | string | null;
+  /** Sanction cum KFS letterhead. Missing means Zonex. */
+  kfsLender?: 'AASRA' | 'ZONEX' | null;
   /** NBFC PKCS#7 stamp — set when generating the execution (signed) PDF. */
   lenderDscSignerName?: string | null;
   lenderDscSignedAt?: Date | string | null;

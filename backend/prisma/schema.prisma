@@ -16,6 +16,7 @@
 //   models/application.prisma   — Application + sub-aggregates
 //   models/entity-note.prisma   — LOS agent journey notes (lead / application / loan)
 //   models/user.prisma          — LOS UserRole + User
+//   models/post-bre-skip-mobile.prisma — mobiles that skip production post-BRE
 //
 // Multi-file is enabled by `schema: 'prisma'` (directory, not file) in
 // `prisma.config.ts` — required by Prisma 7 (see issue prisma/prisma#28673).
