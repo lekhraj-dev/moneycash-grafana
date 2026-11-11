@@ -1,11 +1,10 @@
 import {
   DLA_NAME,
-  LENDER_NAME,
+  lenderProfileFor,
   LSP_NAME,
   NBFC_ADDRESS,
   NBFC_EMAIL,
   NBFC_NAME,
-  PAYABLE_TO,
   RECOVERY_AGENT_NAME,
 } from '../constants/loan-document.constants';
 import { sanctionLetterLoanPurpose } from '../constants/loanReason.constants';
@@ -65,6 +64,7 @@ export function buildLoanDocumentReplacements(input: LoanDocumentMergeInput): Re
   const address = addressParts.join(', ').toUpperCase();
   const borrowerName = (input.fullName?.trim() ?? '').toUpperCase();
   const purposeOfLoan = sanctionLetterLoanPurpose(input.loanPurpose);
+  const lender = lenderProfileFor(input.kfsLender);
 
   const loanAmount = toNumber(input.loanAmountInr);
   const processingFeeAmount = toNumber(input.processingFeeAmountInr);
@@ -109,11 +109,11 @@ export function buildLoanDocumentReplacements(input: LoanDocumentMergeInput): Re
     NBFC_NAME: NBFC_NAME,
     NBFC_ADDRESS: NBFC_ADDRESS,
     NBFC_EMAIL: NBFC_EMAIL,
-    LENDER_NAME: LENDER_NAME,
+    LENDER_NAME: lender.name,
     LSP_NAME: LSP_NAME,
     DLA_NAME: DLA_NAME,
     RECOVERY_AGENT_NAME: RECOVERY_AGENT_NAME,
-    PAYABLE_TO: PAYABLE_TO,
+    PAYABLE_TO: lender.payableTo,
   };
 }
 

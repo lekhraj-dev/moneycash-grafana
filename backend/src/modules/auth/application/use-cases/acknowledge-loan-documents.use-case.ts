@@ -62,7 +62,8 @@ export class AcknowledgeLoanDocumentsUseCase {
       UPDATE application_detail
       SET
         loan_documents_reviewed_at = ${reviewedAt},
-        loan_documents_reviewed_ip = ${ip ?? null}
+        loan_documents_reviewed_ip = ${ip ?? null},
+        kfs_lender = CASE WHEN kfs_lender = 'AASRA' THEN 'AASRA' ELSE 'ZONEX' END
       WHERE application_id = ${app.id}
     `;
 

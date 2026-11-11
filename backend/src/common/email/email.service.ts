@@ -373,21 +373,22 @@ export class EmailService {
   async sendNocLetterEmail(
     to: string,
     attachments: EmailAttachment[],
-    audit?: Pick<SendEmailAuditContext, 'leadId'>,
+    audit?: Pick<SendEmailAuditContext, 'leadId'> & { supportEmail?: string },
   ): Promise<void> {
+    const supportEmail = audit?.supportEmail?.trim() || 'support@aasrafincorp.com';
     const subject = 'Your MoneyCash loan closure / NOC letter';
     const text = [
       'Your MoneyCash loan has been fully repaid and closed.',
       '',
       'Attached is your No Objection Certificate (loan closure letter) for your records.',
       '',
-      'If you have any questions, please contact support@aasrafincorp.com.',
+      `If you have any questions, please contact ${supportEmail}.`,
     ].join('\n');
 
     const html = `
       <p>Your MoneyCash loan has been <strong>fully repaid and closed</strong>.</p>
       <p>Attached is your <strong>No Objection Certificate (loan closure letter)</strong> for your records.</p>
-      <p style="color:#555;font-size:0.85em;">If you have any questions, please contact support@aasrafincorp.com.</p>
+      <p style="color:#555;font-size:0.85em;">If you have any questions, please contact ${supportEmail}.</p>
     `.trim();
 
     await this.sendEmail({

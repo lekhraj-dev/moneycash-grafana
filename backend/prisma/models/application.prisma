@@ -65,6 +65,8 @@ model ApplicationDetail {
   /// Customer agreed to loan docs on /loan-documents (no OTP). OTP acceptance is loanDocumentsAcceptedAt.
   loanDocumentsReviewedAt      DateTime?              @map("loan_documents_reviewed_at") @db.DateTime(3)
   loanDocumentsReviewedIp      String?                @map("loan_documents_reviewed_ip") @db.VarChar(45)
+  /// Sanction cum KFS letterhead. AASRA when the KYC-letter checkbox was already saved; ZONEX otherwise.
+  kfsLender                    KfsLender              @default(ZONEX) @map("kfs_lender")
   pennyDropAttempts            Int                    @default(0) @map("penny_drop_attempts") @db.SmallInt
   pennyDropVendorJson          Json?                  @map("penny_drop_vendor_json")
   /// Easebuzz unique_request_number for the latest disbursement payout.

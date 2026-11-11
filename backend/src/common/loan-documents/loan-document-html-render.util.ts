@@ -1,6 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { LOAN_DOCUMENT_HTML_TEMPLATE, LENDER_LOGO_FILE } from '../constants/loan-document.constants';
+import {
+  lenderProfileFor,
+  loanDocumentTemplateText,
+  LOAN_DOCUMENT_HTML_TEMPLATE,
+  type LenderDocumentProfile,
+} from '../constants/loan-document.constants';
 import {
   DEFAULT_PENAL_CHARGE_CONFIG,
   formatPenalChargeDisplay,
@@ -48,10 +53,30 @@ function injectOnScreenPreviewStyles(html: string): string {
   const css = `
 html, body { background: #fff !important; }
 .page-wrapper { padding: 8px 4px 28px !important; }
-.document { box-shadow: none !important; border-radius: 0 !important; max-width: 100% !important; }
+.document { box-shadow: none !important; border-radius: 0 !important; max-width: 100% !important; overflow: visible !important; }
 .doc-section { padding: 22px 16px 18px !important; }
 table { width: 100% !important; max-width: 100% !important; }
 img { max-width: 100% !important; height: auto !important; }
+.letterhead { align-items: flex-start !important; gap: 12px !important; }
+.letterhead-logo {
+  height: 52px !important;
+  width: auto !important;
+  max-width: 42% !important;
+  max-height: 52px !important;
+  object-fit: contain;
+  flex: 0 1 auto;
+}
+.letterhead-info { flex: 1 1 0; min-width: 0 !important; }
+.lh-company, .lh-address, .lh-sub, .lh-partner, .lh-email {
+  max-width: 100% !important;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .letterhead { flex-direction: column !important; }
+  .letterhead-logo { max-width: 168px !important; }
+  .letterhead-info { max-width: 100% !important; text-align: left !important; }
+  .lh-address { margin-left: 0 !important; }
+}
 `;
   return html.replace('</style>', `${css}\n</style>`);
 }
@@ -73,6 +98,14 @@ function injectPrintFieldStyles(html: string): string {
 .page-wrapper { padding: 0 !important; }
 `;
   return html.replace('</style>', `${css}\n</style>`);
+}
+
+/** Fills every `__KEY__` token from the lender profile (shared LSP/product text stays the same). */
+function fillTemplateText(html: string, profile: LenderDocumentProfile): string {
+  return Object.entries(loanDocumentTemplateText(profile)).reduce(
+    (result, [key, value]) => result.replaceAll(`__${key}__`, () => escapeHtml(value)),
+    html,
+  );
 }
 
 /** Replace the text of every `<span data-{attr}>…</span>` marker (values repeat across clauses). */
@@ -116,6 +149,7 @@ export async function renderLoanDocumentHtml(
   options: LoanDocumentRenderOptions = {},
 ): Promise<string> {
   const section = options.section ?? 'sanction-kfs';
+  const profile = lenderProfileFor(merge.kfsLender);
   const templatePath = path.join(loanDocumentTemplatesDir(), LOAN_DOCUMENT_HTML_TEMPLATE);
   let html = await readFile(templatePath, 'utf8');
 
@@ -123,6 +157,7 @@ export async function renderLoanDocumentHtml(
   html = stripPageBreakMarkers(html);
   html = stripExternalFonts(html);
   html = stripClientScripts(html);
+  html = fillTemplateText(html, profile);
   html = injectPrintFieldStyles(html);
   if (options.onScreenPreview) {
     html = injectOnScreenPreviewStyles(html);
@@ -170,14 +205,14 @@ export async function renderLoanDocumentHtml(
     }
   }
 
-  html = await injectLenderDscLogo(html);
+  html = await injectLenderDscLogo(html, profile.logoFile);
 
   return html;
 }
 
-async function injectLenderDscLogo(html: string): Promise<string> {
+async function injectLenderDscLogo(html: string, logoFile: string): Promise<string> {
   try {
-    const logoPath = path.join(process.cwd(), 'assets', 'loan-documents', LENDER_LOGO_FILE);
+    const logoPath = path.join(process.cwd(), 'assets', 'loan-documents', logoFile);
     const logoBytes = await readFile(logoPath);
     const dataUri = `data:image/png;base64,${logoBytes.toString('base64')}`;
     return html

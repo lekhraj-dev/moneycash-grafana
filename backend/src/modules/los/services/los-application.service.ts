@@ -127,6 +127,7 @@ const loanDocumentApplicationSelect = {
       keyFactDisbursementPdfRelativePath: true,
       keyFactDisbursementEsigned: true,
       loanAgreementPdfRelativePath: true,
+      kfsLender: true,
       selectedLoanAmount: true,
       interestRate: true,
       processingFeePercentage: true,
@@ -2323,6 +2324,7 @@ export class LosApplicationService {
     const existingKeyFact = this.loanDocs.relativePathForType(docType, docCtx);
     const keyFactExists =
       Boolean(existingKeyFact?.trim()) && (await this.kycFiles.exists(existingKeyFact!.trim()));
+    const keepAcceptedAasraPdf = docCtx.details?.kfsLender === 'AASRA' && keyFactExists;
 
     if (!keyFactExists) {
       await this.loanDocs.ensurePdf(
@@ -2337,7 +2339,7 @@ export class LosApplicationService {
         false,
       );
       generated.push(docType);
-    } else if (!digitallySignAcceptance) {
+    } else if (!digitallySignAcceptance && !keepAcceptedAasraPdf) {
       // Pre-acceptance refresh: write a new uniquely named file; keep the prior object in storage.
       await this.loanDocs.ensurePdf(
         docType,
@@ -3191,6 +3193,7 @@ function toLoanDocumentContext(
       keyFactPdfRelativePath: string | null;
       keyFactDisbursementPdfRelativePath?: string | null;
       loanAgreementPdfRelativePath: string | null;
+      kfsLender?: 'AASRA' | 'ZONEX' | null;
       selectedLoanAmount: { toString(): string } | null;
       interestRate: { toString(): string } | null;
       processingFeePercentage: { toString(): string } | null;

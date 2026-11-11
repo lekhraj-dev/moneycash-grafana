@@ -233,7 +233,7 @@ export function LoanDocumentScrollPanel({
               <div className="relative bg-white">
                 <iframe
                   ref={iframeRef}
-                  title={title}
+                  aria-label={title}
                   srcDoc={html}
                   sandbox="allow-same-origin"
                   className="block w-full border-0 bg-white"
