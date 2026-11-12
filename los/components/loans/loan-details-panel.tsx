@@ -975,6 +975,7 @@ export function LoanDetailsPanel({ loanUuid }: { loanUuid: string }) {
                   </span>
                   <LosStatusPill code={row.loanStatusCode} label={row.loanStatusLabel} />
                   <ContactChip>App · {row.applicationStatusLabel}</ContactChip>
+                  <ContactChip>NBFC · {row.nbfcName ?? '—'}</ContactChip>
                 </div>
 
                 <h1 className="m-0 mt-1 text-[1.2rem] font-extrabold leading-tight tracking-[-0.03em] text-brand-navy">
@@ -1160,6 +1161,7 @@ export function LoanDetailsPanel({ loanUuid }: { loanUuid: string }) {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Loan number" value={row.loanNumber} mono copyValue={row.loanNumber} />
               <Field label="Application no." value={row.applicationNumber} mono copyValue={row.applicationNumber} />
+              <Field label="NBFC" value={row.nbfcName ?? '—'} />
               <Field label="Interest rate" value={`${row.interestRate}% / day`} />
               <Field
                 label="Tenure"

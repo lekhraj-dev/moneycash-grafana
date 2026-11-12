@@ -13,6 +13,9 @@ export type LosLead = {
   cibilScore: number | null;
   customerType: string;
   customerTypeLabel: string;
+  /** Sanction-letter lender on the latest application, when one exists. */
+  kfsLender: 'AASRA' | 'ZONEX' | null;
+  nbfcName: string | null;
   panVerified: number;
   panVerifiedLabel: string;
   rejectionReason: { code: string; label: string } | null;
@@ -52,6 +55,9 @@ export type LosApplication = {
   /** 'NEW' (no prior repaid loan) or 'RECURRING' (has a fully repaid loan under a different lead). */
   customerType: string;
   customerTypeLabel: string;
+  /** Sanction-letter lender (`application_detail.kfs_lender`). */
+  kfsLender: 'AASRA' | 'ZONEX' | null;
+  nbfcName: string | null;
   eligibleLoanAmount: string | null;
   selectedLoanAmount: string | null;
   repayDate: string | null;
@@ -133,6 +139,9 @@ export type LosLeadDetails = {
   rejectionReason: { code: string; label: string } | null;
   sourceName: string | null;
   sourceType: string | null;
+  /** Latest application's sanction-letter lender. */
+  kfsLender: 'AASRA' | 'ZONEX' | null;
+  nbfcName: string | null;
   attributionChannel: 'MARKETING' | 'ORGANIC' | 'REPEAT';
   ownerSource: string | null;
   latestSource: string | null;
@@ -185,6 +194,8 @@ export type LosLeadDetails = {
     statusLabel: string;
     loanAmount: string | null;
     loanTenure: number | null;
+    kfsLender: 'AASRA' | 'ZONEX' | null;
+    nbfcName: string | null;
     createdAt: string;
     updatedAt: string;
   }>;
@@ -320,6 +331,9 @@ export type LosApplicationDetails = {
   emailVerifiedAt: string | null;
   statusCode: string;
   statusLabel: string;
+  /** Sanction-letter lender (`application_detail.kfs_lender`). */
+  kfsLender: 'AASRA' | 'ZONEX' | null;
+  nbfcName: string | null;
   /** ISO timestamp when the case first entered AUTO_APPROVED; kept after APPROVED/DISBURSED. */
   autoApprovedAt?: string | null;
   isAutoApproved?: boolean;

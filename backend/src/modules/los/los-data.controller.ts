@@ -96,6 +96,12 @@ export class ExportLoansQueryDto {
   @MaxLength(40)
   customerType?: string;
 
+  /** Comma-separated `AASRA`/`ZONEX` (`application_detail.kfs_lender`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  nbfc?: string;
+
   /** `from|to` date-range value (see `parseExportDatetimeRange`). */
   @IsOptional()
   @IsString()
@@ -188,6 +194,12 @@ export class ExportApplicationsQueryDto {
   @IsString()
   @MaxLength(40)
   customerType?: string;
+
+  /** Comma-separated `AASRA`/`ZONEX` (`application_detail.kfs_lender`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  nbfc?: string;
 
   /** `min|max` number range (see `parseExportNumberRange`). */
   @IsOptional()
@@ -317,6 +329,12 @@ export class ExportLeadsQueryDto {
   @IsString()
   @MaxLength(40)
   customerType?: string;
+
+  /** Comma-separated `AASRA`/`ZONEX` (`application_detail.kfs_lender`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  nbfc?: string;
 
   @IsOptional()
   @IsString()
