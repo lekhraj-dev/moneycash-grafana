@@ -5,7 +5,7 @@ import { DatetimeRangeFilter } from '@/components/ui/datetime-range-filter';
 import { MultiSelectFilter } from '@/components/ui/multi-select-filter';
 import { NumberRangeFilter } from '@/components/ui/number-range-filter';
 import { SuggestFilter } from '@/components/ui/suggest-filter';
-import { formatDatetimeRangeLabel, matchesDateRange, matchesDatetimeRange, parseDatetimeRange } from '@/lib/datetime-range';
+import { formatDatetimeRangeLabel, getIstParts, istYmd, matchesDateRange, matchesDatetimeRange, parseDatetimeRange } from '@/lib/datetime-range';
 import { formatMultiSelectLabel, matchesMultiSelect, parseMultiSelect } from '@/lib/multi-select';
 import { formatNumberRangeLabel, matchesNumberRange, parseNumberRange, type NumberRangePreset } from '@/lib/number-range';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -604,7 +604,8 @@ export function queueFilterChipLabel<T, K extends string>(column: DataTableColum
   if (filter.type === 'multi-select') return formatMultiSelectLabel(parseMultiSelect(value), filter.options, value);
   if (filter.type === 'datetime-range' || filter.type === 'date-range') {
     const parsed = parseDatetimeRange(value);
-    return parsed ? formatDatetimeRangeLabel(parsed) : value;
+    const maxYmd = filter.type === 'datetime-range' ? istYmd(getIstParts()) : undefined;
+    return parsed ? formatDatetimeRangeLabel(parsed, new Date(), maxYmd) : value;
   }
   if (filter.type === 'number-range') {
     const parsed = parseNumberRange(value);

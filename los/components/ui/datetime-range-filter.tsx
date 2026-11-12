@@ -4,10 +4,12 @@ import { cx } from '@/lib/cx';
 import {
   DATETIME_RANGE_PRESETS,
   WEEKDAY_LABELS,
+  capDatetimeRange,
   datetimeRangeFromPreset,
   formatDatetimeRangeLabel,
   formatMonthYear,
   getIstParts,
+  istYmd,
   matchingDatetimeRangePreset,
   monthGrid,
   normalizeDatetimeRange,
@@ -42,6 +44,7 @@ function MonthCalendar({
   fromYmd,
   toYmd,
   todayYmd,
+  maxYmd,
   hoverYmd,
   pendingEnd,
   onDayClick,
@@ -52,6 +55,8 @@ function MonthCalendar({
   fromYmd: string;
   toYmd: string;
   todayYmd: string;
+  /** Dates after this YYYY-MM-DD cannot be selected. */
+  maxYmd?: string;
   hoverYmd: string | null;
   pendingEnd: boolean;
   onDayClick: (ymd: string) => void;
@@ -78,9 +83,10 @@ function MonthCalendar({
         ))}
         {cells.map((cell, index) => {
           if (!cell) return <span key={`empty-${year}-${month}-${index}`} className="h-8" />;
-          const isStart = cell.ymd === rangeFrom;
-          const isEnd = cell.ymd === rangeTo;
-          const inSpan = ymdInRange(cell.ymd, rangeFrom, rangeTo);
+          const isFuture = Boolean(maxYmd && cell.ymd > maxYmd);
+          const isStart = !isFuture && cell.ymd === rangeFrom;
+          const isEnd = !isFuture && cell.ymd === rangeTo;
+          const inSpan = !isFuture && ymdInRange(cell.ymd, rangeFrom, rangeTo);
           const isToday = cell.ymd === todayYmd;
           const isSingle = rangeFrom === rangeTo;
           const prev = cells[index - 1]?.ymd;
@@ -91,19 +97,26 @@ function MonthCalendar({
             <button
               key={cell.ymd}
               type="button"
+              disabled={isFuture}
+              aria-disabled={isFuture || undefined}
               onClick={() => onDayClick(cell.ymd)}
               onMouseEnter={() => onDayHover(cell.ymd)}
               onMouseLeave={() => onDayHover(null)}
               className={cx(
-                'relative h-8 text-[0.75rem] font-semibold transition-colors',
-                inSpan && !isStart && !isEnd ? 'bg-[rgba(20,150,243,0.1)] text-brand-blue' : '',
-                inSpan && isRowStart && !isStart ? 'rounded-l-full' : '',
-                inSpan && isRowEnd && !isEnd ? 'rounded-r-full' : '',
-                isStart || isEnd ? 'z-[1] text-white' : 'text-brand-navy hover:bg-[rgba(20,150,243,0.08)]',
-                isSingle && isStart ? 'rounded-full' : '',
-                isStart && !isSingle ? 'rounded-l-full' : '',
-                isEnd && !isSingle && !isStart ? 'rounded-r-full' : '',
-                isToday && !isStart && !isEnd ? 'ring-1 ring-inset ring-[rgba(20,150,243,0.45)] rounded-[8px]' : '',
+                'relative h-8 text-[0.75rem] font-semibold',
+                isFuture
+                  ? 'cursor-not-allowed text-[rgba(94,103,130,0.38)]'
+                  : cx(
+                      'transition-colors',
+                      inSpan && !isStart && !isEnd ? 'bg-[rgba(20,150,243,0.1)] text-brand-blue' : '',
+                      inSpan && isRowStart && !isStart ? 'rounded-l-full' : '',
+                      inSpan && isRowEnd && !isEnd ? 'rounded-r-full' : '',
+                      isStart || isEnd ? 'z-[1] text-white' : 'text-brand-navy hover:bg-[rgba(20,150,243,0.08)]',
+                      isSingle && isStart ? 'rounded-full' : '',
+                      isStart && !isSingle ? 'rounded-l-full' : '',
+                      isEnd && !isSingle && !isStart ? 'rounded-r-full' : '',
+                      isToday && !isStart && !isEnd ? 'ring-1 ring-inset ring-[rgba(20,150,243,0.45)] rounded-[8px]' : '',
+                    ),
               )}
             >
               {(isStart || isEnd) ? (
@@ -152,6 +165,10 @@ export function DatetimeRangeFilter({
   });
   const labelId = useId();
   const rightView = shiftMonth(leftView.year, leftView.month, 1);
+  const todayYmd = useMemo(() => istYmd(getIstParts()), [open]);
+  // Event timestamps (fetched, created, disbursed) cannot be in the future.
+  // Whole-day filters such as due date and repay-by still allow later dates.
+  const maxYmd = dateOnly ? undefined : todayYmd;
 
   useEffect(() => {
     setMounted(true);
@@ -159,17 +176,17 @@ export function DatetimeRangeFilter({
 
   const commit = useCallback(
     (next: DatetimeRangeValue, close = false) => {
-      const normalized = normalizeDatetimeRange(next);
+      const normalized = normalizeDatetimeRange(capDatetimeRange(next, maxYmd));
       setDraft(normalized);
       onChange(serializeDatetimeRange(normalized));
       if (close) setOpen(false);
     },
-    [onChange],
+    [maxYmd, onChange],
   );
 
   const openPanel = useCallback(() => {
     const current = parseDatetimeRange(value);
-    const next = current ?? datetimeRangeFromPreset('today');
+    const next = capDatetimeRange(current ?? datetimeRangeFromPreset('today', new Date(), maxYmd), maxYmd);
     const parts = parseYmd(next.fromYmd) ?? getIstParts();
     setDraft(next);
     setPendingEnd(false);
@@ -177,7 +194,7 @@ export function DatetimeRangeFilter({
     setLeftView({ year: parts.year, month: parts.month });
     setDual(window.innerWidth >= DUAL_BREAKPOINT);
     setOpen(true);
-  }, [value]);
+  }, [maxYmd, value]);
 
   const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;
@@ -230,16 +247,12 @@ export function DatetimeRangeFilter({
     };
   }, [open, updatePosition]);
 
-  const todayYmd = useMemo(() => {
-    const parts = getIstParts();
-    return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
-  }, [open]);
-
-  const activePreset = matchingDatetimeRangePreset(draft);
-  const triggerLabel = parsed ? formatDatetimeRangeLabel(parsed) : placeholder;
+  const activePreset = matchingDatetimeRangePreset(draft, new Date(), maxYmd);
+  const triggerLabel = parsed ? formatDatetimeRangeLabel(parsed, new Date(), maxYmd) : placeholder;
   const heading = title ?? placeholder;
 
   function handleDayClick(ymd: string) {
+    if (maxYmd && ymd > maxYmd) return;
     if (!pendingEnd) {
       setDraft({ fromYmd: ymd, fromHm: draft.fromHm || '00:00', toYmd: ymd, toHm: draft.toHm || '23:59' });
       setPendingEnd(true);
@@ -256,6 +269,13 @@ export function DatetimeRangeFilter({
     setDraft(next);
   }
 
+  const nextMonthView = shiftMonth(leftView.year, leftView.month, 1);
+  const nextYearView = shiftMonth(leftView.year, leftView.month, 12);
+  const monthStart = (year: number, month: number) =>
+    `${year}-${String(month).padStart(2, '0')}-01`;
+  const canNextMonth = !maxYmd || monthStart(nextMonthView.year, nextMonthView.month) <= maxYmd;
+  const canNextYear = !maxYmd || monthStart(nextYearView.year, nextYearView.month) <= maxYmd;
+
   const presetList = (
     <div className={cx('flex gap-1.5', dual ? 'w-[148px] shrink-0 flex-col' : 'mb-3 flex-wrap')}>
       {DATETIME_RANGE_PRESETS.map((preset) => {
@@ -265,7 +285,7 @@ export function DatetimeRangeFilter({
             key={preset.id}
             type="button"
             onClick={() => {
-              const next = datetimeRangeFromPreset(preset.id);
+              const next = datetimeRangeFromPreset(preset.id, new Date(), maxYmd);
               const parts = parseYmd(next.fromYmd) ?? getIstParts();
               setLeftView({ year: parts.year, month: parts.month });
               setPendingEnd(false);
@@ -288,7 +308,7 @@ export function DatetimeRangeFilter({
   );
 
   const navButtonClass =
-    'grid h-8 w-8 place-items-center rounded-[8px] border border-[rgba(23,44,113,0.12)] bg-white text-brand-navy hover:border-[rgba(20,150,243,0.28)]';
+    'grid h-8 w-8 place-items-center rounded-[8px] border border-[rgba(23,44,113,0.12)] bg-white text-brand-navy hover:border-[rgba(20,150,243,0.28)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[rgba(23,44,113,0.12)]';
 
   const panel = open && mounted ? (
     <div
@@ -308,7 +328,7 @@ export function DatetimeRangeFilter({
             {heading}
           </p>
           <p className="m-0 mt-0.5 text-[0.78rem] font-bold text-brand-navy">
-            {formatDatetimeRangeLabel(draft)}
+            {formatDatetimeRangeLabel(draft, new Date(), maxYmd)}
             {draft.fromHm !== '00:00' || draft.toHm !== '23:59'
               ? ''
               : pendingEnd
@@ -352,6 +372,7 @@ export function DatetimeRangeFilter({
                 onClick={() => setLeftView((prev) => shiftMonth(prev.year, prev.month, 1))}
                 className={navButtonClass}
                 aria-label="Next month"
+                disabled={!canNextMonth}
               >
                 ›
               </button>
@@ -360,6 +381,7 @@ export function DatetimeRangeFilter({
                 onClick={() => setLeftView((prev) => shiftMonth(prev.year, prev.month, 12))}
                 className={navButtonClass}
                 aria-label="Next year"
+                disabled={!canNextYear}
               >
                 »
               </button>
@@ -373,6 +395,7 @@ export function DatetimeRangeFilter({
               fromYmd={draft.fromYmd}
               toYmd={draft.toYmd}
               todayYmd={todayYmd}
+              maxYmd={maxYmd}
               hoverYmd={hoverYmd}
               pendingEnd={pendingEnd}
               onDayClick={handleDayClick}
@@ -385,6 +408,7 @@ export function DatetimeRangeFilter({
                 fromYmd={draft.fromYmd}
                 toYmd={draft.toYmd}
                 todayYmd={todayYmd}
+                maxYmd={maxYmd}
                 hoverYmd={hoverYmd}
                 pendingEnd={pendingEnd}
                 onDayClick={handleDayClick}
@@ -404,9 +428,11 @@ export function DatetimeRangeFilter({
                 <input
                   type="date"
                   value={draft.fromYmd}
+                  max={maxYmd}
                   onChange={(event) => {
-                    if (!event.target.value) return;
-                    setDraft((prev) => ({ ...prev, fromYmd: event.target.value }));
+                    const next = event.target.value;
+                    if (!next || (maxYmd && next > maxYmd)) return;
+                    setDraft((prev) => ({ ...prev, fromYmd: next }));
                     setPendingEnd(false);
                   }}
                   className={INPUT_CLASS}
@@ -431,9 +457,11 @@ export function DatetimeRangeFilter({
                 <input
                   type="date"
                   value={draft.toYmd}
+                  max={maxYmd}
                   onChange={(event) => {
-                    if (!event.target.value) return;
-                    setDraft((prev) => ({ ...prev, toYmd: event.target.value }));
+                    const next = event.target.value;
+                    if (!next || (maxYmd && next > maxYmd)) return;
+                    setDraft((prev) => ({ ...prev, toYmd: next }));
                     setPendingEnd(false);
                   }}
                   className={INPUT_CLASS}
