@@ -93,6 +93,29 @@ export function lenderProfileFor(code: string | null | undefined): LenderDocumen
   return code === KFS_LENDER.AASRA ? AASRA_LENDER_PROFILE : ZONEX_LENDER_PROFILE;
 }
 
+/** Brand shown in LOS. Null when the record has no sanction-letter lender yet. */
+export function nbfcPartnerFromCode(code: string | null | undefined): {
+  kfsLender: KfsLenderCode | null;
+  nbfcName: string | null;
+} {
+  if (code !== KFS_LENDER.AASRA && code !== KFS_LENDER.ZONEX) {
+    return { kfsLender: null, nbfcName: null };
+  }
+  return { kfsLender: code, nbfcName: lenderProfileFor(code).brandName };
+}
+
+/** Comma-separated `AASRA` / `ZONEX` from the LOS NBFC column filter. Unknown tokens are dropped. */
+export function kfsLenderCodesFromFilter(raw: string | undefined): KfsLenderCode[] | null {
+  const parts = (raw ?? '')
+    .split(',')
+    .map((part) => part.trim().toUpperCase())
+    .filter((part) => part.length > 0);
+  const codes = parts.filter(
+    (part): part is KfsLenderCode => part === KFS_LENDER.AASRA || part === KFS_LENDER.ZONEX,
+  );
+  return codes.length > 0 ? codes : null;
+}
+
 /** Lender / LSP details per RBI Digital Lending Guidelines — Sanction Letter KFS fields. Defaults are Zonex. */
 export const LENDER_NAME = ZONEX_LENDER_PROFILE.name;
 export const LENDER_LEGAL_NAME = ZONEX_LENDER_PROFILE.legalName;

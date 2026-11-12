@@ -14,6 +14,7 @@ import {
 import { CIBIL_SCORE_RANGE_FILTER } from '@/lib/constants/cibil-score-filter';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
+import { NBFC_PARTNER_FILTER_OPTIONS } from '@/lib/nbfc-partner';
 import { ManualDisbursalUploadButton } from '@/components/applications/manual-disbursal-upload-button';
 import {
   checkDisbursementStatus,
@@ -546,6 +547,19 @@ export function ApplicationsPanel() {
         matches: (row, value) => row.customerType === value,
       },
       render: (row) => <CustomerTypeBadge label={row.customerTypeLabel} />,
+    },
+    {
+      key: 'nbfc',
+      label: 'NBFC',
+      sortable: false,
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.kfsLender ?? '',
+      filter: {
+        type: 'multi-select',
+        placeholder: 'NBFC',
+        options: [...NBFC_PARTNER_FILTER_OPTIONS],
+      },
+      render: (row) => row.nbfcName ?? '—',
     },
     {
       key: 'reason',

@@ -18,6 +18,7 @@ import { formatCibilScoreLabel, isDisplayedNtcCibilScore } from '@/lib/applicati
 import { getLosToken as getToken } from '@/lib/auth';
 import { formatPersonName } from '@/lib/format-person-name';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
+import { NBFC_PARTNER_FILTER_OPTIONS } from '@/lib/nbfc-partner';
 import { rejectionReasonDisplayLabel } from '@/lib/rejection-reason-label';
 import { MarkInternalTestingButton, useCanMarkInternalTesting } from '@/components/shared/mark-internal-testing-button';
 import Link from 'next/link';
@@ -370,6 +371,19 @@ export function LeadsPanel() {
         matches: (row, value) => row.customerType === value,
       },
       render: (lead) => <CustomerTypeBadge label={lead.customerTypeLabel} />,
+    },
+    {
+      key: 'nbfc',
+      label: 'NBFC',
+      sortable: false,
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.kfsLender ?? '',
+      filter: {
+        type: 'multi-select',
+        placeholder: 'NBFC',
+        options: [...NBFC_PARTNER_FILTER_OPTIONS],
+      },
+      render: (lead) => lead.nbfcName ?? '—',
     },
     {
       key: 'pan-verified',
