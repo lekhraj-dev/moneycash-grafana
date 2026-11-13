@@ -26,12 +26,15 @@ describe('easebuzzRepayLoanLookupKeys', () => {
   });
 
   it('reads EasyCollect udf1/txnid as the public loan number', () => {
-    const keys = easebuzzRepayLoanLookupKeys(
-      { udf1: LOAN_NUMBER, txnid: LOAN_NUMBER, udf2: 'Due 10-09-2026', udf3: '30000' },
-      null,
-    );
-    assert.deepEqual(keys.uuids, []);
-    assert.deepEqual(keys.publicIds, [LOAN_NUMBER]);
+    const loanNumbers = [LOAN_NUMBER, 'MCA2026K7M2Q'];
+    for (const loanNumber of loanNumbers) {
+      const keys = easebuzzRepayLoanLookupKeys(
+        { udf1: loanNumber, txnid: loanNumber, udf2: 'Due 10-09-2026', udf3: '30000' },
+        null,
+      );
+      assert.deepEqual(keys.uuids, []);
+      assert.deepEqual(keys.publicIds, [loanNumber]);
+    }
   });
 });
 

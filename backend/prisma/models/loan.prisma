@@ -12,7 +12,7 @@ model LoanAccount {
   uuid                 String    @unique @default(uuid()) @db.Char(36)
   applicationId        BigInt    @unique @map("application_id") @db.UnsignedBigInt
   customerId           BigInt    @map("customer_id") @db.UnsignedBigInt
-  /// Public loan reference — same value as `lead.lead_id` / `application.application_number` (e.g. APP2026K7M2Q).
+  /// Public loan reference — same value as `lead.lead_id` / `application.application_number`. New ids use MCA (e.g. MCA2026K7M2Q); stored ids may start with APP.
   loanNumber           String    @unique @map("loan_number") @db.VarChar(12)
   loanAccountNumber    String    @unique @map("loan_account_number") @db.VarChar(30)
   principalAmount      Decimal   @map("principal_amount") @db.Decimal(12, 2)

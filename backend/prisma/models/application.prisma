@@ -5,7 +5,7 @@
 model Application {
   id                    BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   uuid                  String    @unique @default(uuid()) @db.Char(36)
-  /// Public alphanumeric reference (exactly 12 chars, e.g. APP2026K7M2Q). Same value as `lead.lead_id`; becomes loan_number at disbursement.
+  /// Public alphanumeric reference (exactly 12 chars). New ids use MCA (e.g. MCA2026K7M2Q); stored ids may start with APP. Same value as `lead.lead_id`; becomes loan_number at disbursement.
   applicationNumber     String    @unique @map("application_number") @db.VarChar(12)
   customerId            BigInt    @map("customer_id") @db.UnsignedBigInt
   leadId                BigInt    @map("lead_id") @db.UnsignedBigInt
