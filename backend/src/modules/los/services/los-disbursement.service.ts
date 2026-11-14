@@ -7,11 +7,12 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { KfsLender, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import {
   APPLICATION_STATUS,
 } from '../../../common/constants/application.constants';
+import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { isBankNameMatchReviewPending } from '../../../common/constants/bank.constants';
 import { isAadhaarNameMismatchPendingReview } from '../../../common/kyc/aadhaar-vendor-parse.util';
 import {
@@ -44,6 +45,8 @@ import { computeFeeAmountsFromLoanDetail } from '../../../common/loan/loan-disbu
 import {
   buildManualDisbursalTransferJson,
   isManualBankDisbursal,
+  isRejectedCaseDisbursal,
+  REJECTED_CASE_DISBURSAL_SOURCE,
 } from '../../../common/loan/manual-disbursal.util';
 import { computeTenureDays, decimalToNumber, istCalendarDateUtc } from '../../../common/loan/loan-calculation.util';
 import { resolveRepaymentDueDateUtc } from '../../../common/loan/repayment-due-date.util';
@@ -87,6 +90,93 @@ export type DisbursalStatusCheckOutcome =
   | 'status_unavailable'
   | 'already_disbursed'
   | 'no_transfer';
+
+/** 12:00 IST, used as the disbursed time for a back-dated rejected-case disbursal. */
+const NOON_IST_UTC_MS = (6 * 60 + 30) * 60 * 1000;
+const MAX_REJECTED_CASE_DISBURSALS = 50;
+
+const REJECTED_CASE_APPLICATION_STATUSES = new Set<string>([
+  APPLICATION_STATUS.REJECTED,
+  APPLICATION_STATUS.KYC_FAILED,
+  APPLICATION_STATUS.PENNYDROP_FAILED,
+]);
+
+const ALREADY_APPROVED_APPLICATION_STATUSES = new Set<string>([
+  APPLICATION_STATUS.APPROVED,
+  APPLICATION_STATUS.AUTO_APPROVED,
+  APPLICATION_STATUS.DISBURSAL_FAILED,
+]);
+
+export type RejectedCaseDisbursalKfsEmail = 'sent' | 'failed' | 'not_requested';
+
+export type RejectedCaseDisbursalRow = {
+  applicationNumber: string;
+  outcome: 'disbursed' | 'skipped';
+  message: string | null;
+  loanNumber: string | null;
+  kfsEmail: RejectedCaseDisbursalKfsEmail;
+  kfsMessage: string | null;
+};
+
+export type RejectedCaseDisbursalResult = {
+  nbfc: 'AASRA' | 'ZONEX';
+  disbursedAt: string;
+  utr: string;
+  sendSanctionKfs: boolean;
+  summary: { total: number; disbursed: number; skipped: number };
+  rows: RejectedCaseDisbursalRow[];
+};
+
+function uniqueApplicationNumbers(values: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of values) {
+    for (const part of value.split(/[\s,]+/)) {
+      const id = part.trim().toUpperCase();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+/** Today is stored as now; an earlier calendar day is stored at noon IST, matching the bank-file upload. */
+function disbursedAtFromCalendarDate(disbursedDate: string, now = new Date()): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(disbursedDate);
+  if (!match) throw new BadRequestException('Disbursed date must be YYYY-MM-DD.');
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day
+  ) {
+    throw new BadRequestException('Disbursed date is not a real calendar date.');
+  }
+  const today = istCalendarDateUtc(now);
+  if (calendar.getTime() > today.getTime()) {
+    throw new BadRequestException('Disbursed date is in the future.');
+  }
+  if (calendar.getTime() === today.getTime()) return now;
+  return new Date(calendar.getTime() + NOON_IST_UTC_MS);
+}
+
+function skippedRejectedDisbursal(
+  applicationNumber: string,
+  message: string,
+): RejectedCaseDisbursalRow {
+  return {
+    applicationNumber,
+    outcome: 'skipped',
+    message,
+    loanNumber: null,
+    kfsEmail: 'not_requested',
+    kfsMessage: null,
+  };
+}
 
 /**
  * URNs are `{applicationNumber}{timestamp}` (legacy: `MCASH{applicationNumber}`); vendor-log
@@ -1152,6 +1242,424 @@ export class LosDisbursementService {
     return { outcome: 'disbursed', netAmountInr: netAmount, loanNumber };
   }
 
+  /**
+   * Marks rejected applications disbursed from money already paid outside Easebuzz.
+   * One NBFC, disbursed date, and UTR apply to every application number. Creates the
+   * loan account, moves the lead to CONVERTED, and optionally emails the Sanction cum KFS.
+   */
+  async disburseRejectedApplications(input: {
+    applicationNumbers: string[];
+    nbfc: 'AASRA' | 'ZONEX';
+    disbursedDate: string;
+    utr: string;
+    sendSanctionKfs: boolean;
+    recordedByEmail: string;
+  }): Promise<RejectedCaseDisbursalResult> {
+    const utr = input.utr.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9/-]{5,49}$/.test(utr)) {
+      throw new BadRequestException('UTR must be 6–50 letters, digits, or hyphens.');
+    }
+    const disbursedAt = disbursedAtFromCalendarDate(input.disbursedDate);
+    const applicationNumbers = uniqueApplicationNumbers(input.applicationNumbers);
+    if (applicationNumbers.length === 0) {
+      throw new BadRequestException('Enter at least one application number.');
+    }
+    if (applicationNumbers.length > MAX_REJECTED_CASE_DISBURSALS) {
+      throw new BadRequestException(
+        `At most ${MAX_REJECTED_CASE_DISBURSALS} application numbers can be disbursed at once.`,
+      );
+    }
+
+    const [disbursedStatus, activeLoanStatus, convertedLeadStatus] = await Promise.all([
+      this.prisma.client.applicationStatus.findFirst({
+        where: { name: APPLICATION_STATUS.DISBURSED, isActive: true },
+        select: { id: true },
+      }),
+      this.prisma.client.loanStatus.findFirst({
+        where: { name: LOAN_STATUS.ACTIVE, isActive: true },
+        select: { id: true },
+      }),
+      this.prisma.client.leadStatus.findFirst({
+        where: { name: LEAD_STATUS.CONVERTED, isActive: true },
+        select: { id: true },
+      }),
+    ]);
+    if (!disbursedStatus) throw new NotFoundException('DISBURSED application status is not configured.');
+    if (!activeLoanStatus) throw new NotFoundException('ACTIVE loan status is not configured.');
+    if (!convertedLeadStatus) throw new NotFoundException('CONVERTED lead status is not configured.');
+
+    const rows: RejectedCaseDisbursalRow[] = [];
+    for (const applicationNumber of applicationNumbers) {
+      rows.push(
+        await this.disburseOneRejectedApplication({
+          applicationNumber,
+          nbfc: input.nbfc,
+          disbursedAt,
+          utr,
+          sendSanctionKfs: input.sendSanctionKfs,
+          recordedByEmail: input.recordedByEmail,
+          disbursedStatusId: disbursedStatus.id,
+          activeLoanStatusId: activeLoanStatus.id,
+          convertedLeadStatusId: convertedLeadStatus.id,
+        }),
+      );
+    }
+
+    const disbursed = rows.filter((row) => row.outcome === 'disbursed').length;
+    return {
+      nbfc: input.nbfc,
+      disbursedAt: disbursedAt.toISOString(),
+      utr,
+      sendSanctionKfs: input.sendSanctionKfs,
+      summary: { total: rows.length, disbursed, skipped: rows.length - disbursed },
+      rows,
+    };
+  }
+
+  private async disburseOneRejectedApplication(input: {
+    applicationNumber: string;
+    nbfc: 'AASRA' | 'ZONEX';
+    disbursedAt: Date;
+    utr: string;
+    sendSanctionKfs: boolean;
+    recordedByEmail: string;
+    disbursedStatusId: number;
+    activeLoanStatusId: number;
+    convertedLeadStatusId: number;
+  }): Promise<RejectedCaseDisbursalRow> {
+    const { applicationNumber } = input;
+    if (!/^[A-Z0-9]{12}$/.test(applicationNumber)) {
+      return skippedRejectedDisbursal(applicationNumber, 'Application number must be 12 letters or digits.');
+    }
+
+    try {
+      const application = await this.prisma.client.application.findUnique({
+        where: { applicationNumber },
+        select: {
+          id: true,
+          uuid: true,
+          applicationNumber: true,
+          customerId: true,
+          leadId: true,
+          applicationStatus: { select: { name: true } },
+          loanAccount: { select: { id: true } },
+          details: {
+            select: {
+              selectedLoanAmount: true,
+              interestRate: true,
+              processingFeePercentage: true,
+              gstPercentage: true,
+              expectedRepaymentDays: true,
+              expectedRepaymentDate: true,
+              bankAccountNumber: true,
+              ifscCode: true,
+              loanDocumentsAcceptedAt: true,
+              loanDocumentsReviewedAt: true,
+            },
+          },
+          lead: { select: { leadStatus: { select: { name: true } } } },
+        },
+      });
+      if (!application) {
+        return skippedRejectedDisbursal(applicationNumber, 'Application not found.');
+      }
+
+      const statusName = application.applicationStatus.name;
+      const leadStatusName = application.lead.leadStatus.name;
+      if (application.loanAccount) {
+        return skippedRejectedDisbursal(
+          applicationNumber,
+          statusName === APPLICATION_STATUS.DISBURSED
+            ? 'Already disbursed.'
+            : `A loan account already exists but the application is ${statusName}.`,
+        );
+      }
+      if (leadStatusName === LEAD_STATUS.BLACKLISTED) {
+        return skippedRejectedDisbursal(applicationNumber, 'Lead is blacklisted.');
+      }
+      if (statusName === APPLICATION_STATUS.DISBURSAL_INPROCESS) {
+        return skippedRejectedDisbursal(
+          applicationNumber,
+          'An Easebuzz payout is still in process. Run Check disbursal status first.',
+        );
+      }
+      if (statusName === APPLICATION_STATUS.DISBURSED) {
+        return skippedRejectedDisbursal(applicationNumber, 'Already disbursed.');
+      }
+      if (ALREADY_APPROVED_APPLICATION_STATUSES.has(statusName)) {
+        return skippedRejectedDisbursal(
+          applicationNumber,
+          `Application is ${statusName}; only rejected cases can be marked disbursed here.`,
+        );
+      }
+      const rejectedCase =
+        leadStatusName === LEAD_STATUS.REJECTED || REJECTED_CASE_APPLICATION_STATUSES.has(statusName);
+      if (!rejectedCase) {
+        return skippedRejectedDisbursal(
+          applicationNumber,
+          `Application is ${statusName} and the lead is ${leadStatusName}; only rejected cases can be marked disbursed.`,
+        );
+      }
+
+      const details = application.details;
+      const storedAccount = details?.bankAccountNumber?.replace(/\s/g, '').toUpperCase() ?? '';
+      const storedIfsc = details?.ifscCode?.trim().toUpperCase() ?? '';
+      const gaps: string[] = [];
+      if (decimalToNumber(details?.selectedLoanAmount) == null) gaps.push('selected loan amount');
+      if (decimalToNumber(details?.interestRate) == null) gaps.push('interest rate');
+      if (decimalToNumber(details?.processingFeePercentage) == null) gaps.push('processing fee');
+      if (decimalToNumber(details?.gstPercentage) == null) gaps.push('GST');
+      if (!storedAccount) gaps.push('bank account');
+      if (!storedIfsc) gaps.push('IFSC');
+      if (!details || gaps.length > 0) {
+        return skippedRejectedDisbursal(
+          applicationNumber,
+          gaps.length > 0 ? `Missing ${gaps.join(', ')}.` : 'Loan selection is incomplete.',
+        );
+      }
+
+      const repayDate = await resolveRepaymentDueDateUtc(this.prisma.client, input.disbursedAt);
+      const tenureDays = computeTenureDays(istCalendarDateUtc(input.disbursedAt), repayDate);
+      const fees = computeFeeAmountsFromLoanDetail(
+        { ...details, expectedRepaymentDate: repayDate, expectedRepaymentDays: tenureDays },
+        input.disbursedAt,
+      );
+      const principal = decimalToNumber(details.selectedLoanAmount);
+      const interestRate = decimalToNumber(details.interestRate);
+      if (
+        principal == null ||
+        interestRate == null ||
+        fees.disburseAmount == null ||
+        fees.interestAmount == null ||
+        !(tenureDays > 0)
+      ) {
+        return skippedRejectedDisbursal(applicationNumber, 'Unable to compute loan amounts for this disbursed date.');
+      }
+
+      const lockKey = `los:disburse:${application.uuid}`;
+      const lockToken = randomUUID();
+      const acquired = await this.redis.client.set(lockKey, lockToken, 'EX', DISBURSE_LOCK_TTL_SEC, 'NX');
+      if (acquired !== 'OK') {
+        return skippedRejectedDisbursal(
+          applicationNumber,
+          'Another disbursement action is running for this application. Try again shortly.',
+        );
+      }
+
+      let loanNumber: string | null = null;
+      try {
+        loanNumber = await this.writeRejectedCaseDisbursal({
+          application,
+          details,
+          statusName,
+          principal,
+          interestRate,
+          netAmount: fees.disburseAmount,
+          interestAmount: fees.interestAmount,
+          tenureDays,
+          repayDate,
+          disbursedAt: input.disbursedAt,
+          utr: input.utr,
+          nbfc: input.nbfc,
+          recordedByEmail: input.recordedByEmail,
+          disbursedStatusId: input.disbursedStatusId,
+          activeLoanStatusId: input.activeLoanStatusId,
+          convertedLeadStatusId: input.convertedLeadStatusId,
+        });
+      } finally {
+        await this.releaseDisburseLock(lockKey, lockToken);
+      }
+
+      await this.clearPendingUrn(application.uuid);
+      const row: RejectedCaseDisbursalRow = {
+        applicationNumber,
+        outcome: 'disbursed',
+        message: null,
+        loanNumber,
+        kfsEmail: 'not_requested',
+        kfsMessage: null,
+      };
+      if (!input.sendSanctionKfs) return row;
+
+      try {
+        const reloaded = await this.loadApplicationForDecision(application.uuid);
+        const emailResult = await this.emailFinalSanctionLetter(reloaded);
+        row.kfsEmail = emailResult.emailed ? 'sent' : 'failed';
+        row.kfsMessage = emailResult.reason;
+      } catch (error) {
+        row.kfsEmail = 'failed';
+        row.kfsMessage = error instanceof Error ? error.message : 'Could not email the sanction letter.';
+      }
+      return row;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not mark this application disbursed.';
+      this.logger.error(
+        `[rejected-disburse] ${applicationNumber}: ${message}`,
+        error instanceof Error ? error.stack : error,
+      );
+      return skippedRejectedDisbursal(applicationNumber, message);
+    }
+  }
+
+  private async writeRejectedCaseDisbursal(input: {
+    application: {
+      id: bigint;
+      uuid: string;
+      applicationNumber: string;
+      customerId: bigint;
+      leadId: bigint;
+    };
+    details: {
+      bankAccountNumber: string | null;
+      ifscCode: string | null;
+      loanDocumentsAcceptedAt: Date | null;
+      loanDocumentsReviewedAt: Date | null;
+    };
+    statusName: string;
+    principal: number;
+    interestRate: number;
+    netAmount: number;
+    interestAmount: number;
+    tenureDays: number;
+    repayDate: Date;
+    disbursedAt: Date;
+    utr: string;
+    nbfc: 'AASRA' | 'ZONEX';
+    recordedByEmail: string;
+    disbursedStatusId: number;
+    activeLoanStatusId: number;
+    convertedLeadStatusId: number;
+  }): Promise<string> {
+    const loanNumber = resolveLoanAccountNumberAtDisbursement(input.application.applicationNumber);
+    const now = new Date();
+    const loanUuid = randomUUID();
+    const note = `Disbursed from rejected case by ${input.recordedByEmail}; UTR ${input.utr}`.slice(0, 256);
+    const kfsLender = input.nbfc === 'AASRA' ? KfsLender.AASRA : KfsLender.ZONEX;
+    const gatewayTransferJson = {
+      source: REJECTED_CASE_DISBURSAL_SOURCE,
+      status: 'success',
+      nbfc: input.nbfc,
+      utr: input.utr,
+      amount: input.netAmount,
+      transfer_date: input.disbursedAt.toISOString(),
+      recordedBy: input.recordedByEmail,
+      recordedAt: now.toISOString(),
+      beneficiary_account_number: input.details.bankAccountNumber,
+      beneficiary_account_ifsc: input.details.ifscCode,
+    };
+    const totalRepayment = input.principal + input.interestAmount;
+
+    await this.prisma.client.$transaction(
+      async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: bigint; status_name: string }>>`
+          SELECT a.id, s.name AS status_name
+          FROM application a
+          INNER JOIN application_status s ON s.id = a.application_status_id
+          WHERE a.id = ${input.application.id}
+          FOR UPDATE
+        `;
+        const row = locked[0];
+        if (!row) throw new NotFoundException('Application not found.');
+        if (row.status_name !== input.statusName) {
+          throw new ConflictException(`Application status changed to ${row.status_name}; not marked disbursed.`);
+        }
+        const existingLoan = await tx.loanAccount.findUnique({
+          where: { applicationId: input.application.id },
+          select: { id: true },
+        });
+        if (existingLoan) {
+          throw new ConflictException('A loan account already exists for this application.');
+        }
+
+        await tx.$executeRaw`
+          INSERT INTO loan_account (
+            uuid,
+            application_id,
+            customer_id,
+            loan_number,
+            loan_account_number,
+            principal_amount,
+            net_disbursed_amount,
+            interest_rate,
+            interest_amount,
+            total_repayment_amount,
+            disbursed_at,
+            loan_maturity_date,
+            utr,
+            gateway_transfer_json,
+            bank_account_number,
+            ifsc_code,
+            loan_status_id,
+            closed_at,
+            created_at,
+            updated_at
+          ) VALUES (
+            ${loanUuid},
+            ${input.application.id},
+            ${input.application.customerId},
+            ${loanNumber},
+            ${loanNumber},
+            ${input.principal.toFixed(2)},
+            ${input.netAmount.toFixed(2)},
+            ${input.interestRate.toFixed(2)},
+            ${input.interestAmount.toFixed(2)},
+            ${totalRepayment.toFixed(2)},
+            ${input.disbursedAt},
+            ${input.repayDate},
+            ${input.utr},
+            ${JSON.stringify(gatewayTransferJson)},
+            ${input.details.bankAccountNumber},
+            ${input.details.ifscCode},
+            ${input.activeLoanStatusId},
+            ${null},
+            ${now},
+            ${now}
+          )
+        `;
+
+        await tx.application.update({
+          where: { id: input.application.id },
+          data: {
+            applicationStatusId: input.disbursedStatusId,
+            rejectionReasonId: null,
+            applicationStatusNote: note,
+          },
+        });
+        await tx.applicationDetail.update({
+          where: { applicationId: input.application.id },
+          data: {
+            kfsLender,
+            expectedRepaymentDays: input.tenureDays,
+            expectedRepaymentDate: input.repayDate,
+            disbursementUniqueRequestNumber: null,
+            ...(input.details.loanDocumentsAcceptedAt
+              ? {}
+              : {
+                  loanDocumentsAcceptedAt: now,
+                  ...(input.details.loanDocumentsReviewedAt ? {} : { loanDocumentsReviewedAt: now }),
+                }),
+          },
+        });
+        await tx.lead.update({
+          where: { id: input.application.leadId },
+          data: {
+            leadStatusId: input.convertedLeadStatusId,
+            rejectionReasonId: null,
+            leadStatusNote: null,
+            isActive: true,
+          },
+        });
+      },
+      { timeout: 20_000 },
+    );
+
+    this.logger.log(
+      `[rejected-disburse] app=${input.application.uuid} loan=${loanNumber} net=${input.netAmount.toFixed(2)} ` +
+        `disbursedAt=${input.disbursedAt.toISOString()} nbfc=${input.nbfc} by=${input.recordedByEmail}`,
+    );
+    return loanNumber;
+  }
+
   private async checkDisbursementStatusLocked(applicationUuid: string) {
     const application = await this.loadApplicationForDecision(applicationUuid);
     const statusName = application.applicationStatus.name;
@@ -1451,7 +1959,19 @@ export class LosDisbursementService {
       select: { id: true, utr: true, gatewayTransferJson: true },
     });
 
-    // Paid by bank file upload: any stored Easebuzz URN is the earlier failed attempt.
+    // Paid outside Easebuzz: any stored URN is an earlier attempt and must not flip this loan.
+    if (loan && isRejectedCaseDisbursal(loan.gatewayTransferJson)) {
+      return {
+        success: true as const,
+        applicationUuid,
+        statusCode: statusName,
+        outcome: 'already_disbursed' as DisbursalStatusCheckOutcome,
+        message: 'Disbursed from a rejected case; no Easebuzz transfer to check.',
+        loan: null,
+        paymentGateway: 'easebuzz' as const,
+        transfer: null,
+      };
+    }
     if (loan && isManualBankDisbursal(loan.gatewayTransferJson)) {
       return {
         success: true as const,
@@ -1617,13 +2137,13 @@ export class LosDisbursementService {
 
   private async emailFinalSanctionLetter(
     application: Awaited<ReturnType<LosDisbursementService['loadApplicationForDecision']>>,
-  ): Promise<void> {
+  ): Promise<{ emailed: boolean; reason: string | null }> {
     const email = application.details?.emailId?.trim();
     if (!email) {
       this.logger.warn(
         `[disburse] No email on application ${application.uuid}; skipping final sanction letter.`,
       );
-      return;
+      return { emailed: false, reason: 'No email on the application.' };
     }
 
     try {
@@ -1663,7 +2183,7 @@ export class LosDisbursementService {
         this.logger.warn(
           `[disburse] SMTP not configured; skipping final sanction letter to ${maskEmail(email)}.`,
         );
-        return;
+        return { emailed: false, reason: 'Email is not configured.' };
       }
 
       const content = await this.kycFiles.readBytes(rel);
@@ -1676,11 +2196,16 @@ export class LosDisbursementService {
       this.logger.log(
         `Final (revised) sanction letter emailed to ${maskEmail(email)} for application ${application.uuid}.`,
       );
+      return { emailed: true, reason: null };
     } catch (error) {
       this.logger.error(
         `Failed to email final sanction letter for application ${application.uuid}`,
         error instanceof Error ? error.stack : error,
       );
+      return {
+        emailed: false,
+        reason: error instanceof Error ? error.message : 'Could not email the sanction letter.',
+      };
     }
   }
 }

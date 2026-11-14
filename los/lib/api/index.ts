@@ -30,6 +30,7 @@ export * from './cic-reports';
 export * from './cibil-pull-summary';
 export * from './reject-record';
 export * from './disbursement';
+export * from './rejected-disbursal';
 export * from './kyc-enable-re-kyc';
 export * from './kyc-enable-aadhaar-reattempt';
 export * from './grant-penny-drop-attempt';

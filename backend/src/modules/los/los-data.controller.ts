@@ -32,6 +32,7 @@ import { RejectWorkspaceRecordDto } from './dto/reject-workspace-record.dto';
 import { WaiveLoanChargesDto } from './dto/waive-loan-charges.dto';
 import { CreateEntityNoteDto } from './dto/create-entity-note.dto';
 import { ManualDisbursalExportDto } from './dto/manual-disbursal-export.dto';
+import { RejectedCaseDisbursalDto } from './dto/rejected-case-disbursal.dto';
 import { LosLeadService } from './services/los-lead.service';
 import { LosApplicationService } from './services/los-application.service';
 import { LosPennyDropRecheckService } from './services/los-penny-drop-recheck.service';
@@ -961,6 +962,25 @@ export class LosDataController {
       file,
       dryRun: dryRun !== 'false',
       uploadedByEmail: req.losUser.email,
+    });
+  }
+
+  @Post('applications/rejected-disbursal')
+  @HttpCode(HttpStatus.OK)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_BULK_DISBURSALS)
+  @ApiOperation({
+    summary: 'Mark rejected applications disbursed from a payout already made',
+    description:
+      'Creates a loan account for each rejected application number using its selected amount, interest, and bank details. No Easebuzz payout is sent. The same NBFC, disbursed date, and UTR are stored on every loan. The lead is set to CONVERTED so the application list shows Disbursed. When sendSanctionKfs is true, the Sanction cum KFS for that NBFC is emailed; a mail failure is reported on the row and does not undo the loan.',
+  })
+  rejectedCaseDisbursal(@Req() req: LosRequest, @Body() body: RejectedCaseDisbursalDto) {
+    return this.losDisbursement.disburseRejectedApplications({
+      applicationNumbers: body.applicationNumbers,
+      nbfc: body.nbfc,
+      disbursedDate: body.disbursedDate,
+      utr: body.utr,
+      sendSanctionKfs: body.sendSanctionKfs,
+      recordedByEmail: req.losUser.email,
     });
   }
 

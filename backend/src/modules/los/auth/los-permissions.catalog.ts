@@ -87,7 +87,7 @@ export const LOS_PERMISSION_CATALOG: readonly LosPermissionDefinition[] = [
   { key: P.APPLICATIONS_APPROVE_AUTO_APPROVED, module: 'Applications', label: 'Approve auto-approved', description: 'Promote AUTO_APPROVED applications to APPROVED after eSign auto-approve gates passed.', defaultGrant: 'admin' },
   { key: P.APPLICATIONS_RETRY_STEPS, module: 'Applications', label: 'Grant KYC / bank retries', description: 'Enable re-KYC and Aadhaar re-attempts, and grant customers a penny-drop re-attempt.', defaultGrant: 'admin' },
   { key: P.APPLICATIONS_RECHECK_BANK, module: 'Applications', label: 'Recheck bank details', description: 'Re-run penny drop on the last submitted bank account (Recheck button).', defaultGrant: 'team_lead' },
-  { key: P.APPLICATIONS_BULK_DISBURSALS, module: 'Applications', label: 'Bulk disbursal tools', description: 'Bulk disbursal status checks and manual disbursal download / upload.', defaultGrant: 'admin' },
+  { key: P.APPLICATIONS_BULK_DISBURSALS, module: 'Applications', label: 'Bulk disbursal tools', description: 'Bulk disbursal status checks, manual disbursal download / upload, and marking rejected cases disbursed.', defaultGrant: 'admin' },
 
   { key: P.CIBIL_CHECK, module: 'Credit Bureau', label: 'Check CIBIL score', description: 'Pull CIBIL and run production post-BRE from LOS.', defaultGrant: 'admin' },
   { key: P.RECORDS_MARK_INTERNAL_TESTING, module: 'Leads & Applications', label: 'Mark internal testing', description: 'Flag a lead or application as internal testing.', defaultGrant: 'admin' },

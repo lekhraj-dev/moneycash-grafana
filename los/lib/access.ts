@@ -16,6 +16,7 @@ const LOS_PATH_PERMISSIONS: readonly (readonly [prefix: string, permission: LosP
   ['/roles', LOS_PERMISSIONS.ROLES_MANAGE],
   ['/masters', LOS_PERMISSIONS.MASTERS_MANAGE],
   ['/eligibility-criteria', LOS_PERMISSIONS.BRE_MANAGE],
+  ['/developer-tools/rejected-disbursal', LOS_PERMISSIONS.APPLICATIONS_BULK_DISBURSALS],
   ['/developer-tools', LOS_PERMISSIONS.DEVELOPER_TOOLS_ACCESS],
 ];
 
