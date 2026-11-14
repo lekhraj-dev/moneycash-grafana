@@ -53,6 +53,7 @@ import { LosBureauReportService } from './services/los-bureau-report.service';
 import { LosLeadReportService } from './services/los-lead-report.service';
 import { LosTransactionReportService } from './services/los-transaction-report.service';
 import { LosCicReportService } from './services/los-cic-report.service';
+import { LosCibilPullSummaryService } from './services/los-cibil-pull-summary.service';
 import { LosCheckCibilService } from './services/los-check-cibil.service';
 import { AutoApproveService } from '../../common/loan/auto-approve.service';
 import {
@@ -631,6 +632,30 @@ function describeCicReportsExportFilters(query: ExportCicReportsQueryDto): strin
   );
 }
 
+/**
+ * CIBIL pull summary. `pulledAt` is a required ISO `from|to` datetime range (IST).
+ * `provider` narrows the vendor name. Each row is one provider's hit totals.
+ */
+export class ExportCibilPullSummaryQueryDto {
+  @IsOptional() @IsString() @MaxLength(40) pulledAt?: string;
+  @IsOptional() @IsString() @MaxLength(100) provider?: string;
+}
+
+export class ListCibilPullSummaryQueryDto extends ExportCibilPullSummaryQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) pageSize?: number;
+  @IsOptional() @IsString() @MaxLength(40) sortBy?: string;
+  @IsOptional() @IsIn(['asc', 'desc']) sortDir?: 'asc' | 'desc';
+}
+
+function describeCibilPullSummaryExportFilters(query: ExportCibilPullSummaryQueryDto): string | null {
+  return joinExportFilterSummary(
+    Object.entries(query).map(([key, value]) =>
+      value ? `${key} ${cleanExportFilterValue(value, 60)}` : null,
+    ),
+  );
+}
+
 @ApiTags('LOS Data')
 @Controller('los')
 @UseGuards(LosAuthGuard, LosPermissionGuard)
@@ -653,6 +678,7 @@ export class LosDataController {
     private readonly losLeadReport: LosLeadReportService,
     private readonly losTransactionReport: LosTransactionReportService,
     private readonly losCicReport: LosCicReportService,
+    private readonly losCibilPullSummary: LosCibilPullSummaryService,
     private readonly losCheckCibil: LosCheckCibilService,
     private readonly autoApprove: AutoApproveService,
   ) {}
@@ -807,6 +833,40 @@ export class LosDataController {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     await this.losCicReport.exportCicReportsWorkbook(query, res);
+  }
+
+  @Get('cibil-pull-summary')
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_VIEW)
+  @ApiOperation({
+    summary: 'CIBIL pull summary by day and provider for a date range',
+    description:
+      'One row per Asia/Kolkata calendar day in the range, for each provider. Days with no pulls are included as zeros. HTTP 400–499 and HTTP 500+ are separate. Successful is HTTP 200 with a fetched bureau report. Unsuccessful is HTTP 200 without a fetched report.',
+  })
+  cibilPullSummary(@Query() query: ListCibilPullSummaryQueryDto) {
+    return this.losCibilPullSummary.listCibilPullSummary(query);
+  }
+
+  @Get('cibil-pull-summary/export')
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_EXPORT)
+  @ApiOperation({
+    summary: 'Download the CIBIL pull summary as an Excel workbook (.xlsx)',
+    description: 'Requires a pulled-at date range. One row per day and provider, including days with no pulls.',
+  })
+  async cibilPullSummaryExport(
+    @Query() query: ExportCibilPullSummaryQueryDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const filename = buildFilteredExportFilename(
+      'CIBIL pull summary',
+      describeCibilPullSummaryExportFilters(query),
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    await this.losCibilPullSummary.exportCibilPullSummaryWorkbook(query, res);
   }
 
   @Get('leads/new')
