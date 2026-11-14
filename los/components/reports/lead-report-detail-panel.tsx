@@ -203,6 +203,18 @@ export function LeadReportDetailPanel({ leadUuid }: { leadUuid: string }) {
                   { label: 'Purpose of loan', value: row.purposeOfLoan ?? '—' },
                   { label: 'Loan offer amount', value: formatReviewInr(row.loanOfferAmount) },
                   { label: 'Loan selected amount', value: formatReviewInr(row.loanSelectedAmount) },
+                  { label: 'Loan amount', value: formatReviewInr(row.principalAmount) },
+                  { label: 'Net disbursed', value: formatReviewInr(row.netDisbursedAmount) },
+                  { label: 'Interest', value: row.loanUuid ? formatReviewInr(row.interestAmount) : '—' },
+                  { label: 'Overdue days', value: row.overdueDays == null ? '—' : String(row.overdueDays) },
+                  { label: 'Overdue amount', value: formatReviewInr(row.overdueAmount) },
+                  { label: 'Total payable', value: formatReviewInr(row.totalPayableAmount) },
+                  { label: 'Waived amount', value: formatReviewInr(row.waivedAmount) },
+                  { label: 'Total paid', value: formatReviewInr(row.totalPaidAmount) },
+                  { label: 'Remaining amount', value: formatReviewInr(row.remainingAmount) },
+                  ...(row.settlementAmount != null
+                    ? [{ label: 'Settlement amount', value: formatReviewInr(row.settlementAmount) }]
+                    : []),
                   { label: 'Tenure', value: formatTenure(row.expectedRepaymentDays) },
                   { label: 'Interest rate', value: formatPercent(row.interestRate) },
                   { label: 'Processing fee', value: formatPercent(row.processingFeePercent) },
@@ -246,6 +258,19 @@ export function LeadReportDetailPanel({ leadUuid }: { leadUuid: string }) {
                   { label: 'Repayment status', value: <StatusBadge code={row.repaymentStatusCode} label={row.repaymentStatusLabel} /> },
                   { label: 'Created', value: formatReviewDateTime(row.createdAt) },
                   { label: 'Updated', value: formatReviewDateTime(row.updatedAt) },
+                ]}
+              />
+            </SectionCard>
+
+            <SectionCard eyebrow="Application" title="References">
+              <DetailGrid
+                rows={[
+                  { label: 'Reference 1 name', value: row.reference1Name ? formatPersonName(row.reference1Name) : '—' },
+                  { label: 'Reference 1 relation', value: row.reference1Relation ?? '—' },
+                  { label: 'Reference 1 mobile', value: row.reference1Mobile ?? '—' },
+                  { label: 'Reference 2 name', value: row.reference2Name ? formatPersonName(row.reference2Name) : '—' },
+                  { label: 'Reference 2 relation', value: row.reference2Relation ?? '—' },
+                  { label: 'Reference 2 mobile', value: row.reference2Mobile ?? '—' },
                 ]}
               />
             </SectionCard>
