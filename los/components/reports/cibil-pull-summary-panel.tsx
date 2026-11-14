@@ -12,6 +12,7 @@ import {
   getCibilPullSummary,
   type LosCibilPullSummaryRow,
 } from '@/lib/api';
+import { addIstDays, getIstParts, istYmd } from '@/lib/datetime-range';
 import { LOS_PERMISSIONS } from '@/lib/permissions';
 import { getLosToken } from '@/lib/auth';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -71,15 +72,17 @@ export function CibilPullSummaryPanel() {
     unsuccessful: number;
   } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [pendingClassification, setPendingClassification] = useState(0);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   const rangeActive = Boolean(debouncedFilters.pulledAt?.trim());
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (quiet = false) => {
     if (!debouncedFilters.pulledAt?.trim()) {
       setRows([]);
       setTotal(0);
       setSummary(null);
+      setPendingClassification(0);
       setFetchError(null);
       return;
     }
@@ -88,8 +91,10 @@ export function CibilPullSummaryPanel() {
       setFetchError('Session expired — please log in again.');
       return;
     }
-    setLoading(true);
-    setFetchError(null);
+    if (!quiet) {
+      setLoading(true);
+      setFetchError(null);
+    }
     try {
       const result = await getCibilPullSummary(token, {
         page,
@@ -102,19 +107,34 @@ export function CibilPullSummaryPanel() {
       setRows(result.items);
       setTotal(result.total);
       setSummary(result.summary);
+      setPendingClassification(result.pendingClassification ?? 0);
+      if (quiet) setFetchError(null);
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Failed to load the CIBIL pull summary');
-      setRows([]);
-      setTotal(0);
-      setSummary(null);
+      if (!quiet) {
+        setRows([]);
+        setTotal(0);
+        setSummary(null);
+        setPendingClassification(0);
+      }
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }, [page, pageSize, sort, debouncedFilters]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (pendingClassification <= 0) return;
+    const timer = window.setInterval(() => {
+      void load(true);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [pendingClassification, load]);
+
+  const yesterday = addIstDays(istYmd(getIstParts()), -1);
 
   const columns = useMemo<DataTableColumn<LosCibilPullSummaryRow>[]>(
     () => [
@@ -124,7 +144,7 @@ export function CibilPullSummaryPanel() {
         headerClassName: 'min-w-[150px] whitespace-nowrap',
         getFilterValue: (row) => row.date,
         getSortValue: (row) => row.date,
-        filter: { type: 'date-range', placeholder: 'Required date range' },
+        filter: { type: 'date-range', placeholder: 'Through yesterday', maxDate: yesterday },
         render: (row) => formatDate(row.date),
       },
       {
@@ -177,7 +197,7 @@ export function CibilPullSummaryPanel() {
         render: (row) => row.unsuccessful.toLocaleString('en-IN'),
       },
     ],
-    [],
+    [yesterday],
   );
 
   return (
@@ -194,13 +214,21 @@ export function CibilPullSummaryPanel() {
 
       <p className="text-[0.82rem] leading-snug text-brand-muted">
         One row per day and provider, from the first date through the last, including days with no pulls.
-        Successful is HTTP 200 with a bureau report fetched. Unsuccessful is HTTP 200 where the report was
+        Dates run through yesterday. Today and later dates are not available. Successful is HTTP 200 with a
+        bureau report fetched. Unsuccessful is HTTP 200 where the report was
         not fetched. HTTP 400–499 and HTTP 500+ are separate. Timeouts and other statuses stay in Total hits only.
       </p>
 
       {!rangeActive && !loading ? (
         <p className="rounded-[10px] border border-[rgba(245,158,11,0.35)] bg-[rgba(245,158,11,0.08)] px-4 py-3 text-[0.88rem] text-[#92400e]">
-          Set a <strong>Date</strong> range to list every day in that period.
+          Set a <strong>Date</strong> range through yesterday to list every day in that period.
+        </p>
+      ) : null}
+
+      {pendingClassification > 0 ? (
+        <p className="rounded-[10px] border border-[rgba(245,158,11,0.35)] bg-[rgba(245,158,11,0.08)] px-4 py-3 text-[0.88rem] text-[#92400e]">
+          Classifying older pulls ({pendingClassification.toLocaleString('en-IN')} left). Successful and
+          unsuccessful counts fill in on this page. Download once they stop changing.
         </p>
       ) : null}
 

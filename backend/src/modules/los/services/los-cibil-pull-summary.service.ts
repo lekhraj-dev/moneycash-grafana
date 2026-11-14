@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Response } from 'express';
+import { selectCibilFetchedCountsSql } from '../../../common/vendor/cibil-report-fetched.sql';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import { parseExportDatetimeRange, requireAtLeastOneExportFilter } from '../../../common/xlsx/export-row-filter.util';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -9,7 +10,6 @@ import type {
   ListCibilPullSummaryQueryDto,
 } from '../los-data.controller';
 import {
-  addCibilPullHttpStatusCounts,
   addCibilPullSummaryCounts,
   eachIstDate,
   emptyCibilPullSummaryCounts,
@@ -18,13 +18,13 @@ import {
 } from './cibil-pull-summary.util';
 
 /**
- * HTTP 200 rows are classified in the database and only the day/provider
- * totals come back. Walking every bureau JSON into Node (about 36k pulls for
- * a busy month) runs long enough that the gateway returns an HTML error
- * without CORS headers, which the browser shows as a network error.
+ * A missing closed day is classified with read-only queries, then stored once.
+ * The page request only reads the snapshot, so it stays inside Cloudflare's
+ * ~100 second limit. `vendor_api_log` is never updated.
  */
-const HTTP_200_CHUNK = 120;
-const HTTP_200_CONCURRENCY = 8;
+const BACKFILL_CHUNK = 15;
+
+const CLOSED_DAY_MESSAGE = 'The CIBIL pull summary is available through yesterday.';
 
 export const CIBIL_PULL_SUMMARY_HEADERS = [
   'Date',
@@ -55,6 +55,10 @@ const SORT_KEYS = new Set([
 
 @Injectable()
 export class LosCibilPullSummaryService {
+  private readonly logger = new Logger(LosCibilPullSummaryService.name);
+  private readonly backfillQueued = new Set<string>();
+  private backfillTail: Promise<void> = Promise.resolve();
+
   constructor(private readonly prisma: PrismaService) {}
 
   async listCibilPullSummary(query: ListCibilPullSummaryQueryDto) {
@@ -74,10 +78,11 @@ export class LosCibilPullSummaryService {
           dateStart: null,
           dateEnd: null,
         },
+        pendingClassification: 0,
       };
     }
 
-    const rows = await this.aggregate(query, range);
+    const { rows, pendingClassification } = await this.aggregate(query, range);
     const sorted = sortSummaryRows(rows, query.sortBy, query.sortDir);
     const total = sorted.length;
     const start = (page - 1) * pageSize;
@@ -93,19 +98,33 @@ export class LosCibilPullSummaryService {
         dateStart: range.dateStart,
         dateEnd: range.dateEnd,
       },
+      pendingClassification,
     };
   }
 
   async exportCibilPullSummaryWorkbook(
     query: ExportCibilPullSummaryQueryDto,
     res: Response,
+    filename: string,
   ): Promise<void> {
     requireAtLeastOneExportFilter(
       [query.pulledAt],
       'Apply a date range before downloading the CIBIL pull summary.',
     );
     const range = this.parseRange(query.pulledAt);
-    const rows = sortSummaryRows(await this.aggregate(query, range), 'pulledAt', 'asc');
+    const { rows: aggregated, pendingClassification } = await this.aggregate(query, range);
+    if (pendingClassification > 0) {
+      throw new ConflictException(
+        `Older CIBIL pulls are still being classified (${pendingClassification.toLocaleString('en-IN')} left). Download again once the successful and unsuccessful counts finish updating.`,
+      );
+    }
+    const rows = sortSummaryRows(aggregated, 'pulledAt', 'asc');
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
 
     await streamXlsxWorkbook(res, {
       sheetName: 'CIBIL pull summary',
@@ -151,109 +170,204 @@ export class LosCibilPullSummaryService {
     if (!parsed) {
       throw new BadRequestException('Apply a date range before loading the CIBIL pull summary.');
     }
-    return {
-      ...parsed,
-      dateStart: formatIstCalendarDate(parsed.start),
-      dateEnd: formatIstCalendarDate(parsed.end),
-    };
+    const dateStart = formatIstCalendarDate(parsed.start);
+    const dateEnd = formatIstCalendarDate(parsed.end);
+    const today = formatIstCalendarDate(new Date());
+    if (dateStart >= today || dateEnd >= today) {
+      throw new BadRequestException(CLOSED_DAY_MESSAGE);
+    }
+    return { ...parsed, dateStart, dateEnd };
   }
 
   private async aggregate(
     query: ExportCibilPullSummaryQueryDto,
-    range: { start: Date; end: Date; dateStart: string; dateEnd: string },
-  ): Promise<CibilPullSummaryRow[]> {
-    const where = this.pullWhere(query, range);
-    const statusGroups = await this.prisma.read.$queryRaw<StatusCountRow[]>(Prisma.sql`
-      SELECT
-        ${PULLED_ON} AS pulled_on,
-        provider_name AS provider_name,
-        http_status AS http_status,
-        COUNT(*) AS hits
-      FROM vendor_api_log
-      WHERE ${where}
-      GROUP BY ${PULLED_ON}, provider_name, http_status
-    `);
-
-    const byDay = new Map<string, CibilPullSummaryCounts>();
+    range: { dateStart: string; dateEnd: string },
+  ): Promise<{ rows: CibilPullSummaryRow[]; pendingClassification: number }> {
+    const days = eachIstDate(range.dateStart, range.dateEnd);
+    const savedDayList = await this.savedDays(range.dateStart, range.dateEnd);
+    const saved = new Set(savedDayList);
+    const byDay = await this.savedProviderCounts(range.dateStart, range.dateEnd, query.provider);
     const providers = new Set<string>();
-    for (const group of statusGroups) {
-      const providerName = group.provider_name.trim() || 'Unknown';
-      const day = normalizeSqlDate(group.pulled_on);
-      if (!day) continue;
-      providers.add(providerName);
-      const key = dayKey(day, providerName);
-      const counts = byDay.get(key) ?? emptyCibilPullSummaryCounts();
-      addCibilPullHttpStatusCounts(counts, toNullableInt(group.http_status), toCount(group.hits));
-      byDay.set(key, counts);
-    }
+    for (const key of byDay.keys()) providers.add(providerFromKey(key));
 
-    const idRows = await this.prisma.read.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
+    const pendingDays: string[] = [];
+    let pendingClassification = 0;
+    for (const day of days) {
+      if (saved.has(day)) continue;
+      pendingClassification += await this.countHttp200(day);
+      pendingDays.push(day);
+    }
+    if (pendingDays.length > 0) this.scheduleDayBuild(pendingDays);
+
+    return {
+      rows: expandDailyRows(range.dateStart, range.dateEnd, [...providers], byDay),
+      pendingClassification,
+    };
+  }
+
+  /** Classifies missing days one at a time, then stores each day once it is complete. */
+  private scheduleDayBuild(days: string[]): void {
+    const queued = days.filter((day) => !this.backfillQueued.has(day));
+    if (queued.length === 0) return;
+    for (const day of queued) this.backfillQueued.add(day);
+    this.backfillTail = this.backfillTail
+      .then(async () => {
+        for (const day of queued) {
+          try {
+            await this.storeDay(day);
+          } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : String(err);
+            this.logger.warn(`CIBIL pull day ${day} was not saved: ${message}`);
+          } finally {
+            this.backfillQueued.delete(day);
+          }
+        }
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`CIBIL pull classification failed: ${message}`);
+      });
+  }
+
+  private async countHttp200(day: string): Promise<number> {
+    const rows = await this.prisma.client.$queryRaw<Array<{ pending: unknown }>>(Prisma.sql`
+      SELECT COUNT(*) AS pending
+      FROM vendor_api_log
+      WHERE ${this.dayWhere(istDayBounds(day))}
+        AND http_status = 200
+    `);
+    return toCount(rows[0]?.pending);
+  }
+
+  /** Reads HTTP 200 bodies in small slices and returns successful / unsuccessful totals. */
+  private async classifyHttp200(day: string): Promise<Map<string, { successful: number; unsuccessful: number }>> {
+    const idRows = await this.prisma.client.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
       SELECT id
       FROM vendor_api_log
-      WHERE ${where}
+      WHERE ${this.dayWhere(istDayBounds(day))}
         AND http_status = 200
       ORDER BY id
     `);
-    const chunks: bigint[][] = [];
-    for (let index = 0; index < idRows.length; index += HTTP_200_CHUNK) {
-      chunks.push(idRows.slice(index, index + HTTP_200_CHUNK).map((row) => row.id));
-    }
-
-    for (let index = 0; index < chunks.length; index += HTTP_200_CONCURRENCY) {
-      const wave = chunks.slice(index, index + HTTP_200_CONCURRENCY);
-      const groups = await Promise.all(wave.map((ids) => this.countFetchedChunk(ids)));
-      for (const row of groups.flat()) {
-        const providerName = row.provider_name.trim() || 'Unknown';
-        const day = normalizeSqlDate(row.pulled_on);
-        if (!day) continue;
-        providers.add(providerName);
-        const key = dayKey(day, providerName);
-        const counts = byDay.get(key) ?? emptyCibilPullSummaryCounts();
-        counts.successful += toCount(row.successful);
-        counts.unsuccessful += toCount(row.unsuccessful);
-        byDay.set(key, counts);
+    const totals = new Map<string, { successful: number; unsuccessful: number }>();
+    for (let index = 0; index < idRows.length; index += BACKFILL_CHUNK) {
+      const ids = idRows.slice(index, index + BACKFILL_CHUNK).map((row) => row.id);
+      const groups = await this.prisma.client.$queryRaw<FetchedCountRow[]>(selectCibilFetchedCountsSql(ids));
+      for (const group of groups) {
+        const providerName = group.provider_name.trim() || 'Unknown';
+        const current = totals.get(providerName) ?? { successful: 0, unsuccessful: 0 };
+        current.successful += toCount(group.successful);
+        current.unsuccessful += toCount(group.unsuccessful);
+        totals.set(providerName, current);
       }
     }
-
-    return expandDailyRows(range.dateStart, range.dateEnd, [...providers], byDay);
+    return totals;
   }
 
-  /** Classifies one id slice in SQL and returns only the day/provider totals. */
-  private countFetchedChunk(ids: bigint[]): Promise<FetchedCountRow[]> {
-    return this.prisma.read.$queryRaw<FetchedCountRow[]>(Prisma.sql`
+  private async savedDays(dateStart: string, dateEnd: string): Promise<string[]> {
+    const rows = await this.prisma.client.$queryRaw<Array<{ pulled_on: string | Date }>>(Prisma.sql`
+      SELECT pulled_on
+      FROM cibil_pull_summary_day
+      WHERE pulled_on >= ${dateStart}
+        AND pulled_on <= ${dateEnd}
+    `);
+    return rows.flatMap((row) => {
+      const day = normalizeSqlDate(row.pulled_on);
+      return day ? [day] : [];
+    });
+  }
+
+  private async savedProviderCounts(
+    dateStart: string,
+    dateEnd: string,
+    provider: string | undefined,
+  ): Promise<Map<string, CibilPullSummaryCounts>> {
+    const providerFilter = provider?.trim()
+      ? Prisma.sql`AND provider_name LIKE ${containsLike(provider.trim())}`
+      : Prisma.empty;
+    const rows = await this.prisma.client.$queryRaw<SnapshotRow[]>(Prisma.sql`
       SELECT
         pulled_on,
         provider_name,
-        SUM(is_fetched) AS successful,
-        SUM(1 - is_fetched) AS unsuccessful
-      FROM (
-        SELECT
-          ${PULLED_ON} AS pulled_on,
-          provider_name,
-          ${FETCHED} AS is_fetched
-        FROM (
-          SELECT
-            provider_name,
-            service_name,
-            requested_at,
-            IFNULL(JSON_EXTRACT(response_payload, '$.parsed'), response_payload) AS body
-          FROM vendor_api_log
-          WHERE id IN (${Prisma.join(ids)})
-        ) src
-      ) classified
-      GROUP BY pulled_on, provider_name
+        total_hits,
+        http_4xx,
+        http_5xx,
+        successful,
+        unsuccessful
+      FROM cibil_pull_summary
+      WHERE pulled_on >= ${dateStart}
+        AND pulled_on <= ${dateEnd}
+        ${providerFilter}
     `);
+    const byDay = new Map<string, CibilPullSummaryCounts>();
+    for (const row of rows) {
+      const day = normalizeSqlDate(row.pulled_on);
+      if (!day) continue;
+      const providerName = row.provider_name.trim() || 'Unknown';
+      byDay.set(dayKey(day, providerName), {
+        totalHits: toCount(row.total_hits),
+        http4xx: toCount(row.http_4xx),
+        http5xx: toCount(row.http_5xx),
+        successful: toCount(row.successful),
+        unsuccessful: toCount(row.unsuccessful),
+      });
+    }
+    return byDay;
   }
 
-  /** Date range plus CIBIL service names. Does not touch `response_payload`. */
-  private pullWhere(
-    query: ExportCibilPullSummaryQueryDto,
-    range: { start: Date; end: Date },
-  ): Prisma.Sql {
-    const provider = query.provider?.trim();
-    const providerFilter = provider
-      ? Prisma.sql`AND provider_name LIKE ${containsLike(provider)}`
-      : Prisma.empty;
+  /** Stores one closed day. A day that was already stored is left unchanged. */
+  private async storeDay(day: string): Promise<void> {
+    const groups = await this.prisma.client.$queryRaw<DayCountRow[]>(Prisma.sql`
+      SELECT
+        provider_name AS provider_name,
+        COUNT(*) AS hits,
+        SUM(CASE WHEN http_status BETWEEN 400 AND 499 THEN 1 ELSE 0 END) AS http4xx,
+        SUM(CASE WHEN http_status >= 500 THEN 1 ELSE 0 END) AS http5xx
+      FROM vendor_api_log
+      WHERE ${this.dayWhere(istDayBounds(day))}
+      GROUP BY provider_name
+    `);
+    const counts = mergeProviderCounts(day, groups);
+    const fetched = await this.classifyHttp200(day);
+    for (const [providerName, outcome] of fetched) {
+      const key = dayKey(day, providerName);
+      const current = counts.get(key) ?? emptyCibilPullSummaryCounts();
+      current.successful += outcome.successful;
+      current.unsuccessful += outcome.unsuccessful;
+      counts.set(key, current);
+    }
+    await this.prisma.client.$transaction(async (tx) => {
+      const dayInserted = await tx.$executeRaw`
+        INSERT IGNORE INTO cibil_pull_summary_day (pulled_on, computed_at)
+        VALUES (${day}, UTC_TIMESTAMP(3))
+      `;
+      if (Number(dayInserted) === 0) return;
+      for (const [key, row] of counts) {
+        const providerName = providerFromKey(key);
+        await tx.$executeRaw`
+          INSERT INTO cibil_pull_summary (
+            pulled_on,
+            provider_name,
+            total_hits,
+            http_4xx,
+            http_5xx,
+            successful,
+            unsuccessful
+          ) VALUES (
+            ${day},
+            ${providerName},
+            ${row.totalHits},
+            ${row.http4xx},
+            ${row.http5xx},
+            ${row.successful},
+            ${row.unsuccessful}
+          )
+        `;
+      }
+    });
+  }
+
+  /** One Asia/Kolkata day of CIBIL service calls. Does not touch `response_payload`. */
+  private dayWhere(range: { start: Date; end: Date }): Prisma.Sql {
     return Prisma.sql`
       requested_at >= ${range.start}
       AND requested_at <= ${range.end}
@@ -262,106 +376,78 @@ export class LosCibilPullSummaryService {
         OR service_name LIKE '%experian%'
         OR service_name LIKE '%credit-report%'
       )
-      ${providerFilter}
     `;
   }
 }
 
-/** `requested_at` is stored in UTC (`timezone: 'Z'`). 330 minutes shifts it to Asia/Kolkata. */
-const PULLED_ON = Prisma.raw(
-  `DATE_FORMAT(DATE_ADD(requested_at, INTERVAL 330 MINUTE), '%Y-%m-%d')`,
-);
-
-/**
- * 1 when an HTTP 200 body is a fetched bureau report. Mirrors
- * `isFetchedCibilReportFromProbe`. `body` is the vendor JSON, or `$.parsed`
- * when the audit row was truncated.
- */
-const FETCHED = Prisma.raw(`
-CASE
-  WHEN LOWER(REPLACE(REPLACE(REPLACE(provider_name, ' ', ''), '_', ''), '-', '')) IN ('cibil07', 'mymoneybazaar', 'mmb', 'paymeindia')
-    OR service_name LIKE '%cibil-soft-pull%'
-  THEN
-    CASE
-      WHEN IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.success')), '') <> 'true'
-        AND UPPER(IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.status')), '')) IN ('NOT_CONFIGURED', 'TIMEOUT', 'VENDOR_ERROR')
-      THEN 0
-      WHEN (
-        CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(body, '$.data.data.cibil[0].score')))) > 0
-        OR CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(body, '$.data.cibil[0].score')))) > 0
-        OR CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(body, '$.data.result.cibil[0].score')))) > 0
-        OR CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(body, '$.data.payload.cibil[0].score')))) > 0
-        OR IFNULL(JSON_LENGTH(JSON_EXTRACT(body, '$.data.data.loan_type')), 0) > 0
-        OR IFNULL(JSON_LENGTH(JSON_EXTRACT(body, '$.data.loan_type')), 0) > 0
-        OR IFNULL(JSON_LENGTH(JSON_EXTRACT(body, '$.data.result.loan_type')), 0) > 0
-        OR IFNULL(JSON_LENGTH(JSON_EXTRACT(body, '$.data.payload.loan_type')), 0) > 0
-      ) THEN 1
-      WHEN JSON_CONTAINS_PATH(
-          body, 'one',
-          '$.data.cibilData', '$.cibilData', '$.data.data.cibilData',
-          '$.data.GetCustomerAssetsResponse', '$.GetCustomerAssetsResponse'
-        )
-        AND LOWER(IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.status')), '')) NOT IN ('error', 'failed', 'failure')
-        AND IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.success')), '') <> 'false'
-      THEN 1
-      ELSE 0
-    END
-  WHEN LOWER(REPLACE(REPLACE(REPLACE(provider_name, ' ', ''), '_', ''), '-', '')) = 'surepass'
-    OR service_name LIKE '%credit-report-cibil%'
-  THEN
-    CASE
-      WHEN JSON_UNQUOTE(JSON_EXTRACT(body, '$.success')) = 'true'
-        AND (
-          JSON_EXTRACT(body, '$.status_code') IS NULL
-          OR CAST(JSON_UNQUOTE(JSON_EXTRACT(body, '$.status_code')) AS SIGNED) = 200
-        )
-        AND JSON_TYPE(JSON_EXTRACT(body, '$.data')) = 'OBJECT'
-      THEN 1
-      ELSE 0
-    END
-  ELSE
-    CASE
-      WHEN LOWER(IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.status')), '')) = 'error' THEN 0
-      WHEN JSON_EXTRACT(body, '$.serviceStatusCode') IS NOT NULL
-        AND CAST(JSON_UNQUOTE(JSON_EXTRACT(body, '$.serviceStatusCode')) AS SIGNED) <> 200
-      THEN 0
-      WHEN JSON_CONTAINS_PATH(
-        body, 'one',
-        '$.data.cibilData', '$.cibilData', '$.data.data.cibilData',
-        '$.data.GetCustomerAssetsResponse', '$.GetCustomerAssetsResponse'
-      ) THEN 1
-      ELSE 0
-    END
-END
-`);
-
-type StatusCountRow = {
-  pulled_on: string | Date;
+type DayCountRow = {
   provider_name: string;
-  http_status: bigint | number | null;
-  hits: bigint | number;
+  hits: unknown;
+  http4xx: unknown;
+  http5xx: unknown;
 };
 
 type FetchedCountRow = {
+  provider_name: string;
+  successful: unknown;
+  unsuccessful: unknown;
+};
+
+type SnapshotRow = {
   pulled_on: string | Date;
   provider_name: string;
-  successful: bigint | number;
-  unsuccessful: bigint | number;
+  total_hits: unknown;
+  http_4xx: unknown;
+  http_5xx: unknown;
+  successful: unknown;
+  unsuccessful: unknown;
 };
+
+function istDayBounds(ymd: string): { start: Date; end: Date } {
+  return {
+    start: new Date(`${ymd}T00:00:00.000+05:30`),
+    end: new Date(`${ymd}T23:59:59.999+05:30`),
+  };
+}
+
+function mergeProviderCounts(
+  day: string,
+  groups: DayCountRow[],
+): Map<string, CibilPullSummaryCounts> {
+  const counts = new Map<string, CibilPullSummaryCounts>();
+  for (const group of groups) {
+    const providerName = group.provider_name.trim() || 'Unknown';
+    const key = dayKey(day, providerName);
+    const current = counts.get(key) ?? emptyCibilPullSummaryCounts();
+    current.totalHits += toCount(group.hits);
+    current.http4xx += toCount(group.http4xx);
+    current.http5xx += toCount(group.http5xx);
+    counts.set(key, current);
+  }
+  return counts;
+}
+
+function providerFromKey(key: string): string {
+  const split = key.indexOf('\u0000');
+  return split < 0 ? key : key.slice(split + 1);
+}
 
 function containsLike(value: string): string {
   return `%${value.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
 }
 
-function toCount(value: bigint | number | null | undefined): number {
-  const count = Number(value ?? 0);
-  return Number.isFinite(count) ? count : 0;
-}
-
-function toNullableInt(value: bigint | number | null): number | null {
-  if (value == null) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
+function toCount(value: unknown): number {
+  if (typeof value === 'bigint') return Number(value);
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (value != null && typeof value === 'object') {
+    const parsed = Number(String(value));
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
 }
 
 function dayKey(day: string, providerName: string): string {

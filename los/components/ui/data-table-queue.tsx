@@ -369,6 +369,7 @@ export function QueueDataTable<T, K extends string>({
                               options={filter.options}
                               min={filter.min}
                               max={filter.max}
+                              maxDate={filter.maxDate}
                               step={filter.step}
                               presets={filter.presets}
                               title={column.label}

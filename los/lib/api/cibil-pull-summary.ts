@@ -27,6 +27,8 @@ export type LosCibilPullSummaryResult = {
     successful: number;
     unsuccessful: number;
   };
+  /** HTTP 200 pulls in this range whose fetched flag is not stored yet. */
+  pendingClassification: number;
 };
 
 export type CibilPullSummaryQuery = {
@@ -52,7 +54,6 @@ export async function getCibilPullSummary(
     `/cibil-pull-summary${qs ? `?${qs}` : ''}`,
     { method: 'GET', cache: 'no-store' },
     'Failed to load the CIBIL pull summary',
-    180_000,
   );
 }
 

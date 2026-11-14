@@ -840,7 +840,7 @@ export class LosDataController {
   @ApiOperation({
     summary: 'CIBIL pull summary by day and provider for a date range',
     description:
-      'One row per Asia/Kolkata calendar day in the range, for each provider. Days with no pulls are included as zeros. HTTP 400–499 and HTTP 500+ are separate. Successful is HTTP 200 with a fetched bureau report. Unsuccessful is HTTP 200 without a fetched report.',
+      'One row per Asia/Kolkata calendar day in the range, for each provider. Days with no pulls are included as zeros. The range must end by yesterday. HTTP 400–499 and HTTP 500+ are separate. Successful is HTTP 200 with a fetched bureau report. Unsuccessful is HTTP 200 without a fetched report. A closed day is stored once. pendingClassification is how many HTTP 200 rows in missing days are not saved yet.',
   })
   cibilPullSummary(@Query() query: ListCibilPullSummaryQueryDto) {
     return this.losCibilPullSummary.listCibilPullSummary(query);
@@ -860,13 +860,7 @@ export class LosDataController {
       'CIBIL pull summary',
       describeCibilPullSummaryExportFilters(query),
     );
-    res.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    );
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-    await this.losCibilPullSummary.exportCibilPullSummaryWorkbook(query, res);
+    await this.losCibilPullSummary.exportCibilPullSummaryWorkbook(query, res, filename);
   }
 
   @Get('leads/new')

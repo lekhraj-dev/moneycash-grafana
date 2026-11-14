@@ -36,6 +36,8 @@ export type DataTableColumnFilterConfig<T> = {
   /** Inclusive bounds for `number-range` inputs. */
   min?: number;
   max?: number;
+  /** Latest `YYYY-MM-DD` a date-range filter may select, inclusive. */
+  maxDate?: string;
   step?: number;
   presets?: NumberRangePreset[];
   /** Custom match. When omitted, uses `getFilterValue` / `getSortValue` with type defaults. */
@@ -278,6 +280,7 @@ export function DataTableColumnFilter({
   options,
   min,
   max,
+  maxDate,
   step,
   presets,
   title,
@@ -290,6 +293,8 @@ export function DataTableColumnFilter({
   options?: Array<{ value: string; label: string }>;
   min?: number;
   max?: number;
+  /** Latest `YYYY-MM-DD` a date-range filter may select, inclusive. */
+  maxDate?: string;
   step?: number;
   presets?: NumberRangePreset[];
   title?: string;
@@ -353,6 +358,7 @@ export function DataTableColumnFilter({
     return (
       <DatetimeRangeFilter
         dateOnly={type === 'date-range'}
+        maxYmd={maxDate}
         value={value}
         onChange={onChange}
         placeholder={placeholder ?? 'Date & time'}
@@ -1010,6 +1016,7 @@ export function DataTable<T, K extends string = string>({
                               options={filter.options}
                               min={filter.min}
                               max={filter.max}
+                              maxDate={filter.maxDate}
                               step={filter.step}
                               presets={filter.presets}
                               title={column.label}

@@ -137,6 +137,7 @@ export function DatetimeRangeFilter({
   placeholder = 'Date & time',
   title,
   dateOnly = false,
+  maxYmd: maxYmdProp,
   'aria-label': ariaLabel,
 }: {
   value: string;
@@ -145,6 +146,8 @@ export function DatetimeRangeFilter({
   title?: string;
   /** Calendar-date range (e.g. DOB, due date): hides the time inputs; the range always spans whole days. */
   dateOnly?: boolean;
+  /** Latest selectable day, inclusive. Overrides the default (today for datetimes, none for date-only). */
+  maxYmd?: string;
   'aria-label'?: string;
 }) {
   const parsed = parseDatetimeRange(value);
@@ -167,8 +170,9 @@ export function DatetimeRangeFilter({
   const rightView = shiftMonth(leftView.year, leftView.month, 1);
   const todayYmd = useMemo(() => istYmd(getIstParts()), [open]);
   // Event timestamps (fetched, created, disbursed) cannot be in the future.
-  // Whole-day filters such as due date and repay-by still allow later dates.
-  const maxYmd = dateOnly ? undefined : todayYmd;
+  // Whole-day filters such as due date and repay-by still allow later dates,
+  // unless the caller sets its own latest day.
+  const maxYmd = maxYmdProp ?? (dateOnly ? undefined : todayYmd);
 
   useEffect(() => {
     setMounted(true);
