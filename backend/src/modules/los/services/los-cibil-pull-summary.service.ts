@@ -14,17 +14,17 @@ import {
   eachIstDate,
   emptyCibilPullSummaryCounts,
   formatIstCalendarDate,
-  isFetchedCibilReportFromProbe,
   type CibilPullSummaryCounts,
-  type CibilReportProbe,
 } from './cibil-pull-summary.util';
 
 /**
- * Each HTTP 200 batch only reads a few JSON keys. Pulling the full bureau JSON
- * holds a pool connection past MariaDB's leak timeout and surfaces as
- * "Operation timeout".
+ * HTTP 200 rows are classified in the database and only the day/provider
+ * totals come back. Walking every bureau JSON into Node (about 36k pulls for
+ * a busy month) runs long enough that the gateway returns an HTML error
+ * without CORS headers, which the browser shows as a network error.
  */
-const HTTP_200_BATCH_SIZE = 40;
+const HTTP_200_CHUNK = 120;
+const HTTP_200_CONCURRENCY = 8;
 
 export const CIBIL_PULL_SUMMARY_HEADERS = [
   'Date',
@@ -187,66 +187,62 @@ export class LosCibilPullSummaryService {
       byDay.set(key, counts);
     }
 
-    let cursorId = 0n;
-    for (;;) {
-      const batch = await this.prisma.read.$queryRaw<ProbeRow[]>(Prisma.sql`
-        SELECT
-          id,
-          ${PULLED_ON} AS pulled_on,
-          provider_name AS provider_name,
-          service_name AS service_name,
-          JSON_UNQUOTE(JSON_EXTRACT(${BODY}, '$.status')) AS status_text,
-          JSON_UNQUOTE(JSON_EXTRACT(${BODY}, '$.serviceStatusCode')) AS service_status_code,
-          JSON_CONTAINS_PATH(
-            ${BODY},
-            'one',
-            '$.data.cibilData',
-            '$.cibilData',
-            '$.data.data.cibilData',
-            '$.data.GetCustomerAssetsResponse',
-            '$.GetCustomerAssetsResponse'
-          ) AS has_cibil_data,
-          JSON_UNQUOTE(JSON_EXTRACT(${BODY}, '$.success')) AS success_text,
-          JSON_UNQUOTE(JSON_EXTRACT(${BODY}, '$.status_code')) AS status_code,
-          JSON_TYPE(JSON_EXTRACT(${BODY}, '$.data')) = 'OBJECT' AS has_data,
-          (
-            CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(${BODY}, '$.data.data.cibil[0].score')))) > 0
-            OR CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(${BODY}, '$.data.cibil[0].score')))) > 0
-            OR CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(${BODY}, '$.data.result.cibil[0].score')))) > 0
-            OR CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(${BODY}, '$.data.payload.cibil[0].score')))) > 0
-          ) AS has_score,
-          (
-            IFNULL(JSON_LENGTH(JSON_EXTRACT(${BODY}, '$.data.data.loan_type')), 0) > 0
-            OR IFNULL(JSON_LENGTH(JSON_EXTRACT(${BODY}, '$.data.loan_type')), 0) > 0
-            OR IFNULL(JSON_LENGTH(JSON_EXTRACT(${BODY}, '$.data.result.loan_type')), 0) > 0
-            OR IFNULL(JSON_LENGTH(JSON_EXTRACT(${BODY}, '$.data.payload.loan_type')), 0) > 0
-          ) AS has_accounts
-        FROM vendor_api_log
-        WHERE ${where}
-          AND http_status = 200
-          AND id > ${cursorId}
-        ORDER BY id ASC
-        LIMIT ${Prisma.raw(String(HTTP_200_BATCH_SIZE))}
-      `);
-      if (batch.length === 0) break;
+    const idRows = await this.prisma.read.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
+      SELECT id
+      FROM vendor_api_log
+      WHERE ${where}
+        AND http_status = 200
+      ORDER BY id
+    `);
+    const chunks: bigint[][] = [];
+    for (let index = 0; index < idRows.length; index += HTTP_200_CHUNK) {
+      chunks.push(idRows.slice(index, index + HTTP_200_CHUNK).map((row) => row.id));
+    }
 
-      for (const row of batch) {
+    for (let index = 0; index < chunks.length; index += HTTP_200_CONCURRENCY) {
+      const wave = chunks.slice(index, index + HTTP_200_CONCURRENCY);
+      const groups = await Promise.all(wave.map((ids) => this.countFetchedChunk(ids)));
+      for (const row of groups.flat()) {
         const providerName = row.provider_name.trim() || 'Unknown';
         const day = normalizeSqlDate(row.pulled_on);
         if (!day) continue;
         providers.add(providerName);
         const key = dayKey(day, providerName);
         const counts = byDay.get(key) ?? emptyCibilPullSummaryCounts();
-        if (isFetchedCibilReportFromProbe(probeFromRow(row))) counts.successful += 1;
-        else counts.unsuccessful += 1;
+        counts.successful += toCount(row.successful);
+        counts.unsuccessful += toCount(row.unsuccessful);
         byDay.set(key, counts);
       }
-
-      cursorId = toBigInt(batch[batch.length - 1]?.id);
-      if (batch.length < HTTP_200_BATCH_SIZE) break;
     }
 
     return expandDailyRows(range.dateStart, range.dateEnd, [...providers], byDay);
+  }
+
+  /** Classifies one id slice in SQL and returns only the day/provider totals. */
+  private countFetchedChunk(ids: bigint[]): Promise<FetchedCountRow[]> {
+    return this.prisma.read.$queryRaw<FetchedCountRow[]>(Prisma.sql`
+      SELECT
+        pulled_on,
+        provider_name,
+        SUM(is_fetched) AS successful,
+        SUM(1 - is_fetched) AS unsuccessful
+      FROM (
+        SELECT
+          ${PULLED_ON} AS pulled_on,
+          provider_name,
+          ${FETCHED} AS is_fetched
+        FROM (
+          SELECT
+            provider_name,
+            service_name,
+            requested_at,
+            IFNULL(JSON_EXTRACT(response_payload, '$.parsed'), response_payload) AS body
+          FROM vendor_api_log
+          WHERE id IN (${Prisma.join(ids)})
+        ) src
+      ) classified
+      GROUP BY pulled_on, provider_name
+    `);
   }
 
   /** Date range plus CIBIL service names. Does not touch `response_payload`. */
@@ -271,13 +267,73 @@ export class LosCibilPullSummaryService {
   }
 }
 
-/** Vendor body, or the inner `parsed` object when the audit row was truncated. */
-const BODY = Prisma.raw(`IFNULL(JSON_EXTRACT(response_payload, '$.parsed'), response_payload)`);
-
 /** `requested_at` is stored in UTC (`timezone: 'Z'`). 330 minutes shifts it to Asia/Kolkata. */
 const PULLED_ON = Prisma.raw(
   `DATE_FORMAT(DATE_ADD(requested_at, INTERVAL 330 MINUTE), '%Y-%m-%d')`,
 );
+
+/**
+ * 1 when an HTTP 200 body is a fetched bureau report. Mirrors
+ * `isFetchedCibilReportFromProbe`. `body` is the vendor JSON, or `$.parsed`
+ * when the audit row was truncated.
+ */
+const FETCHED = Prisma.raw(`
+CASE
+  WHEN LOWER(REPLACE(REPLACE(REPLACE(provider_name, ' ', ''), '_', ''), '-', '')) IN ('cibil07', 'mymoneybazaar', 'mmb', 'paymeindia')
+    OR service_name LIKE '%cibil-soft-pull%'
+  THEN
+    CASE
+      WHEN IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.success')), '') <> 'true'
+        AND UPPER(IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.status')), '')) IN ('NOT_CONFIGURED', 'TIMEOUT', 'VENDOR_ERROR')
+      THEN 0
+      WHEN (
+        CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(body, '$.data.data.cibil[0].score')))) > 0
+        OR CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(body, '$.data.cibil[0].score')))) > 0
+        OR CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(body, '$.data.result.cibil[0].score')))) > 0
+        OR CHAR_LENGTH(TRIM(JSON_UNQUOTE(JSON_EXTRACT(body, '$.data.payload.cibil[0].score')))) > 0
+        OR IFNULL(JSON_LENGTH(JSON_EXTRACT(body, '$.data.data.loan_type')), 0) > 0
+        OR IFNULL(JSON_LENGTH(JSON_EXTRACT(body, '$.data.loan_type')), 0) > 0
+        OR IFNULL(JSON_LENGTH(JSON_EXTRACT(body, '$.data.result.loan_type')), 0) > 0
+        OR IFNULL(JSON_LENGTH(JSON_EXTRACT(body, '$.data.payload.loan_type')), 0) > 0
+      ) THEN 1
+      WHEN JSON_CONTAINS_PATH(
+          body, 'one',
+          '$.data.cibilData', '$.cibilData', '$.data.data.cibilData',
+          '$.data.GetCustomerAssetsResponse', '$.GetCustomerAssetsResponse'
+        )
+        AND LOWER(IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.status')), '')) NOT IN ('error', 'failed', 'failure')
+        AND IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.success')), '') <> 'false'
+      THEN 1
+      ELSE 0
+    END
+  WHEN LOWER(REPLACE(REPLACE(REPLACE(provider_name, ' ', ''), '_', ''), '-', '')) = 'surepass'
+    OR service_name LIKE '%credit-report-cibil%'
+  THEN
+    CASE
+      WHEN JSON_UNQUOTE(JSON_EXTRACT(body, '$.success')) = 'true'
+        AND (
+          JSON_EXTRACT(body, '$.status_code') IS NULL
+          OR CAST(JSON_UNQUOTE(JSON_EXTRACT(body, '$.status_code')) AS SIGNED) = 200
+        )
+        AND JSON_TYPE(JSON_EXTRACT(body, '$.data')) = 'OBJECT'
+      THEN 1
+      ELSE 0
+    END
+  ELSE
+    CASE
+      WHEN LOWER(IFNULL(JSON_UNQUOTE(JSON_EXTRACT(body, '$.status')), '')) = 'error' THEN 0
+      WHEN JSON_EXTRACT(body, '$.serviceStatusCode') IS NOT NULL
+        AND CAST(JSON_UNQUOTE(JSON_EXTRACT(body, '$.serviceStatusCode')) AS SIGNED) <> 200
+      THEN 0
+      WHEN JSON_CONTAINS_PATH(
+        body, 'one',
+        '$.data.cibilData', '$.cibilData', '$.data.data.cibilData',
+        '$.data.GetCustomerAssetsResponse', '$.GetCustomerAssetsResponse'
+      ) THEN 1
+      ELSE 0
+    END
+END
+`);
 
 type StatusCountRow = {
   pulled_on: string | Date;
@@ -286,35 +342,12 @@ type StatusCountRow = {
   hits: bigint | number;
 };
 
-type ProbeRow = {
-  id: bigint | number;
+type FetchedCountRow = {
   pulled_on: string | Date;
   provider_name: string;
-  service_name: string;
-  status_text: string | null;
-  service_status_code: unknown;
-  has_cibil_data: unknown;
-  success_text: string | null;
-  status_code: unknown;
-  has_data: unknown;
-  has_score: unknown;
-  has_accounts: unknown;
+  successful: bigint | number;
+  unsuccessful: bigint | number;
 };
-
-function probeFromRow(row: ProbeRow): CibilReportProbe {
-  return {
-    providerName: row.provider_name,
-    serviceName: row.service_name,
-    status: row.status_text?.trim() || null,
-    serviceStatusCode: jsonInt(row.service_status_code),
-    hasCibilData: jsonFlag(row.has_cibil_data),
-    success: jsonBool(row.success_text),
-    statusCode: jsonInt(row.status_code),
-    hasData: jsonFlag(row.has_data),
-    hasScore: jsonFlag(row.has_score),
-    hasAccounts: jsonFlag(row.has_accounts),
-  };
-}
 
 function containsLike(value: string): string {
   return `%${value.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
@@ -329,38 +362,6 @@ function toNullableInt(value: bigint | number | null): number | null {
   if (value == null) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function toBigInt(value: bigint | number | undefined): bigint {
-  if (typeof value === 'bigint') return value;
-  return BigInt(value ?? 0);
-}
-
-function jsonFlag(value: unknown): boolean {
-  if (value === true || value === 1 || value === 1n) return true;
-  if (typeof value === 'string') return value === '1' || value.toLowerCase() === 'true';
-  return false;
-}
-
-function jsonBool(value: string | null): boolean | null {
-  if (value == null || value === 'null' || value === '') return null;
-  const normalized = value.trim().toLowerCase();
-  if (normalized === 'true') return true;
-  if (normalized === 'false') return false;
-  return null;
-}
-
-function jsonInt(value: unknown): number | null {
-  if (value == null) return null;
-  if (typeof value === 'bigint') return Number(value);
-  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (!trimmed || trimmed === 'null') return null;
-    const parsed = Number.parseInt(trimmed, 10);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
 }
 
 function dayKey(day: string, providerName: string): string {
