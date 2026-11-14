@@ -8,6 +8,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as Sentry from '@sentry/nestjs';
 import cookieParser from 'cookie-parser';
 import compression from 'compression';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Request, Response } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
@@ -100,7 +101,15 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
   });
-  app.useBodyParser('json', { limit: bodyLimit });
+  app.useBodyParser('json', {
+    limit: bodyLimit,
+    verify: (req: IncomingMessage, _res: ServerResponse, buf: Buffer) => {
+      const url = req.url ?? '';
+      if (url.includes('/webhooks/razorpay/')) {
+        (req as IncomingMessage & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      }
+    },
+  });
   app.useBodyParser('urlencoded', { limit: bodyLimit, extended: true });
   app.enableShutdownHooks();
   const expressApp = app.getHttpAdapter().getInstance();

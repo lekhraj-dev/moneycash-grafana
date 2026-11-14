@@ -46,6 +46,9 @@ enum LoanRepaymentPaymentMode {
   NEFT
   IMPS
   CASH
+  CARD
+  NETBANKING
+  WALLET
 }
 
 enum LoanRepaymentStatus {

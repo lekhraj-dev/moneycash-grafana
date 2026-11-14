@@ -2,19 +2,29 @@ import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
+import { KFS_LENDER, ZONEX_LENDER_PROFILE } from '../../../../common/constants/loan-document.constants';
 import { EasebuzzWireService } from '../../../../common/easebuzz/easebuzz-wire.service';
 import {
+  findReusableRazorpayIntent,
   findReusableRepayIntent,
   replaceLoanPendingTxnids,
   savePendingRepayIntent,
 } from '../../../../common/easebuzz/repay-intent.util';
+import {
+  inrToPaise,
+  RazorpayCollectionService,
+  type RazorpayCheckoutPayload,
+} from '../../../../common/razorpay/razorpay-collection.service';
+import { RazorpayRepaymentService } from '../../../../common/razorpay/razorpay-repayment.service';
 import { LOAN_REPAYMENT_STATUS } from '../../../../common/constants/loan-repayment.constants';
 import { closeLoanStatusName, isClosedLoanStatus, LOAN_STATUS } from '../../../../common/constants/loan.constants';
 import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
@@ -65,6 +75,8 @@ export class InitiateCustomerRepaymentUseCase {
     private readonly leads: LeadRepository,
     private readonly prisma: PrismaService,
     private readonly easebuzzWire: EasebuzzWireService,
+    private readonly razorpay: RazorpayCollectionService,
+    private readonly razorpayRepayment: RazorpayRepaymentService,
     private readonly redis: RedisService,
     private readonly bounceChargeTiers: BounceChargeTierResolverService,
     private readonly settings: SettingsRepository,
@@ -86,7 +98,9 @@ export class InitiateCustomerRepaymentUseCase {
     loanStatus: string;
     redirectPath: string;
     paymentUrl: string | null;
-    vendor: 'easebuzz' | 'skipped';
+    vendor: 'easebuzz' | 'razorpay' | 'skipped';
+    razorpay: RazorpayCheckoutPayload | null;
+    loanClosed?: boolean;
   }> {
     const session = req.customerSession;
     if (!session) {
@@ -123,7 +137,7 @@ export class InitiateCustomerRepaymentUseCase {
         id: true,
         uuid: true,
         leadId: true,
-        details: { select: { emailId: true } },
+        details: { select: { emailId: true, kfsLender: true } },
         lead: { select: { leadDetail: { select: { fullName: true } } } },
         customer: { select: { mobileNumber: true } },
         loanAccount: {
@@ -213,6 +227,18 @@ export class InitiateCustomerRepaymentUseCase {
     const amountInr = totalDue.toFixed(2);
     const bounceFeeInrStr = bounceFeeInr.toFixed(2);
     const paidAt = new Date();
+    const kfsLender = application.details?.kfsLender ?? KFS_LENDER.ZONEX;
+    if (kfsLender === KFS_LENDER.ZONEX) {
+      return this.initiateRazorpay({
+        application,
+        loan,
+        amountInr,
+        totalDue,
+        bounceFeeInrStr,
+        isFullPayoff,
+        paidAt,
+      });
+    }
 
     if (!this.easebuzzWire.isPayInitiateSkipped()) {
       const reusable = await findReusableRepayIntent(this.redis, loan.uuid, amountInr);
@@ -233,6 +259,7 @@ export class InitiateCustomerRepaymentUseCase {
           redirectPath: '/my-account',
           paymentUrl: reusable.intent.paymentUrl,
           vendor: 'easebuzz' as const,
+          razorpay: null,
         };
       }
     }
@@ -329,6 +356,7 @@ export class InitiateCustomerRepaymentUseCase {
           redirectPath: '/my-account',
           paymentUrl,
           vendor,
+          razorpay: null,
         };
       }
     }
@@ -443,7 +471,160 @@ export class InitiateCustomerRepaymentUseCase {
       redirectPath: '/my-account',
       paymentUrl: null,
       vendor,
+      razorpay: null,
     };
+  }
+
+  private async initiateRazorpay(input: {
+    application: {
+      uuid: string;
+      leadId: bigint;
+      details: { emailId: string | null } | null;
+      lead: { leadDetail: { fullName: string | null } | null };
+      customer: { mobileNumber: string };
+    };
+    loan: {
+      id: bigint;
+      uuid: string;
+      loanNumber: string;
+      loanStatus: { name: string };
+    };
+    amountInr: string;
+    totalDue: number;
+    bounceFeeInrStr: string;
+    isFullPayoff: boolean;
+    paidAt: Date;
+  }) {
+    const { application, loan, amountInr, bounceFeeInrStr, isFullPayoff, paidAt } = input;
+    const payeeName = application.lead.leadDetail?.fullName?.trim() ?? '';
+    const payeeEmail = application.details?.emailId?.trim() ?? '';
+    const payeePhone = application.customer.mobileNumber.replace(/\D/g, '').slice(-10);
+    if (!payeeName || !payeeEmail || payeePhone.length < 10) {
+      throw new BadRequestException('Borrower name, email, and mobile are required before repayment.');
+    }
+    if (!this.razorpay.keyId()) {
+      throw new ServiceUnavailableException('Razorpay is not configured.');
+    }
+
+    const description = `${isFullPayoff ? 'Loan repay' : 'Partial repay'} ${loan.loanNumber}`.slice(0, 255);
+    const prefill = { name: payeeName.slice(0, 255), email: payeeEmail.slice(0, 255), contact: payeePhone };
+    const checkoutName = ZONEX_LENDER_PROFILE.brandName;
+    const base = {
+      success: true as const,
+      applicationUuid: application.uuid,
+      loanAccountUuid: loan.uuid,
+      loanNumber: loan.loanNumber,
+      amountInr,
+      bounceFeeInr: bounceFeeInrStr,
+      redirectPath: '/my-account',
+      paymentUrl: null,
+      vendor: 'razorpay' as const,
+    };
+
+    const reusable = await findReusableRazorpayIntent(this.redis, loan.uuid, amountInr);
+    if (reusable) {
+      let reconciled: Awaited<ReturnType<RazorpayRepaymentService['reconcileOrder']>> | null = null;
+      try {
+        reconciled = await this.razorpayRepayment.reconcileOrder(reusable.txnid, loan.uuid);
+      } catch (error) {
+        this.logger.warn(
+          `[repay] Could not refresh Razorpay order ${reusable.txnid}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+      if (reconciled?.outcome === 'settled' || reconciled?.outcome === 'already_settled') {
+        return {
+          ...base,
+          repaymentUuid: reconciled.repaymentUuid,
+          loanStatus: loan.loanStatus.name,
+          loanClosed: reconciled.loanClosed,
+          razorpay: null,
+        };
+      }
+      const amountPaise = reusable.intent.amountPaise ?? inrToPaise(input.totalDue);
+      this.logger.log(
+        `[repay] Reusing Razorpay order loan=${loan.loanNumber} order=${reusable.txnid} amount=${amountInr}`,
+      );
+      return {
+        ...base,
+        repaymentUuid: null,
+        loanStatus: loan.loanStatus.name,
+        razorpay: {
+          keyId: this.razorpay.keyId(),
+          orderId: reusable.txnid,
+          amountPaise,
+          currency: 'INR' as const,
+          name: checkoutName,
+          description: reusable.intent.description || description,
+          prefill,
+        },
+      };
+    }
+
+    const amountPaise = inrToPaise(input.totalDue);
+    const txnid = buildPayTxnId(loan.loanNumber);
+    try {
+      const order = await this.razorpay.createOrder({
+        amountPaise,
+        receipt: txnid,
+        leadId: application.leadId,
+        notes: {
+          loan_uuid: loan.uuid,
+          application_uuid: application.uuid,
+          loan_number: loan.loanNumber,
+          amount_inr: amountInr,
+          bounce_fee_inr: bounceFeeInrStr,
+          txnid,
+        },
+      });
+      await savePendingRepayIntent(this.redis, order.id, {
+        loanAccountId: loan.id.toString(),
+        loanAccountUuid: loan.uuid,
+        applicationUuid: application.uuid,
+        loanNumber: loan.loanNumber,
+        amountInr,
+        bounceFeeInr: bounceFeeInrStr,
+        createdAt: new Date().toISOString(),
+        vendor: 'razorpay',
+        razorpayOrderId: order.id,
+        amountPaise: order.amountPaise,
+        description,
+      });
+      await replaceLoanPendingTxnids(this.redis, loan.uuid, order.id);
+      this.logger.log(
+        `[repay] Razorpay order created loan=${loan.loanNumber} order=${order.id} amount=${amountInr} ` +
+          `${isFullPayoff ? 'full' : 'partial'}`,
+      );
+      return {
+        ...base,
+        repaymentUuid: null,
+        loanStatus: loan.loanStatus.name,
+        razorpay: {
+          keyId: this.razorpay.keyId(),
+          orderId: order.id,
+          amountPaise: order.amountPaise,
+          currency: 'INR' as const,
+          name: checkoutName,
+          description,
+          prefill,
+        },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? truncateError(error.message) : 'Repayment payment failed at Razorpay.';
+      await this.recordFailedAttempt({
+        loanAccountId: loan.id,
+        amountInr,
+        uniqueCode: txnid,
+        failureMessage: message,
+        paidAt,
+      });
+      this.logger.error(`[repay] Razorpay order failed loan=${loan.loanNumber} amount=${amountInr}: ${message}`);
+      if (error instanceof HttpException) throw error;
+      throw new BadGatewayException(
+        'Payment was unsuccessful. Please try again or contact support. The failure has been recorded on your loan.',
+      );
+    }
   }
 
   private async recordFailedAttempt(input: {

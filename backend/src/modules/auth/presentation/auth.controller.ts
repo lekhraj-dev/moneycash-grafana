@@ -16,7 +16,9 @@ import { GetCustomerSessionUseCase } from '../application/use-cases/get-customer
 import { GetCustomerLoansDashboardUseCase } from '../application/use-cases/get-customer-loans-dashboard.use-case';
 import { GetCustomerPaymentHistoryUseCase } from '../application/use-cases/get-customer-payment-history.use-case';
 import { InitiateRepaymentDto } from '../application/dto/initiate-repayment.dto';
+import { VerifyRazorpayRepaymentDto } from '../application/dto/verify-razorpay-repayment.dto';
 import { InitiateCustomerRepaymentUseCase } from '../application/use-cases/initiate-customer-repayment.use-case';
+import { VerifyRazorpayRepaymentUseCase } from '../application/use-cases/verify-razorpay-repayment.use-case';
 import { HandleEasebuzzRepaymentCallbackUseCase } from '../application/use-cases/handle-easebuzz-repayment-callback.use-case';
 import { RefreshCustomerRepaymentUseCase } from '../application/use-cases/refresh-customer-repayment.use-case';
 import { ServeCustomerNocPdfUseCase } from '../application/use-cases/serve-customer-noc-pdf.use-case';
@@ -65,6 +67,7 @@ export class AuthController {
     private readonly customerLoansDashboard: GetCustomerLoansDashboardUseCase,
     private readonly customerPaymentHistory: GetCustomerPaymentHistoryUseCase,
     private readonly initiateCustomerRepayment: InitiateCustomerRepaymentUseCase,
+    private readonly verifyRazorpayRepayment: VerifyRazorpayRepaymentUseCase,
     private readonly refreshCustomerRepayment: RefreshCustomerRepaymentUseCase,
     private readonly serveCustomerNocPdf: ServeCustomerNocPdfUseCase,
     private readonly handleEasebuzzRepaymentCallback: HandleEasebuzzRepaymentCallbackUseCase,
@@ -252,7 +255,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Collect loan repayment via Easebuzz (full remaining or a partial amount). Each attempt uses a new txnid stored on loan_repayment.vendor_ref. Loan closes only when remaining is zero.',
+      'Collect loan repayment. Aasra loans redirect to Easebuzz. Zonex loans open Razorpay checkout. Loan closes only when the payment is verified and remaining is zero.',
   })
   repayLoan(
     @Req() req: Request,
@@ -260,6 +263,21 @@ export class AuthController {
     @Body() body: InitiateRepaymentDto,
   ) {
     return this.initiateCustomerRepayment.execute(req, applicationUuid, body?.amountInr);
+  }
+
+  @Post('my-loans/:applicationUuid/repay/verify')
+  @UseGuards(RequiredCustomerSessionGuard)
+  @RateLimitByRoute('loan-repay')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Verify a Razorpay checkout signature and record the repayment when the payment is captured.',
+  })
+  verifyRazorpayLoanPayment(
+    @Req() req: Request,
+    @Param('applicationUuid') applicationUuid: string,
+    @Body() body: VerifyRazorpayRepaymentDto,
+  ) {
+    return this.verifyRazorpayRepayment.execute(req, applicationUuid, body);
   }
 
   @Post('my-loans/:applicationUuid/refresh-payment')
