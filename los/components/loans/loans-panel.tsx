@@ -546,6 +546,16 @@ export function LoansPanel() {
       render: (loan) => formatDateTime(loan.disbursedAt),
     },
     {
+      key: 'utr',
+      label: 'UTR',
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.utr ?? '',
+      getSortValue: (row) => (row.utr ?? '').toUpperCase(),
+      filter: { type: 'text', placeholder: 'Search UTR…' },
+      cellClassName: 'whitespace-nowrap font-mono text-[0.82rem] text-brand-muted',
+      render: (loan) => loan.utr ?? '—',
+    },
+    {
       key: 'actions',
       label: 'Actions',
       headerClassName: 'whitespace-nowrap',

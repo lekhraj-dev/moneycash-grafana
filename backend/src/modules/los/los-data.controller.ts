@@ -121,6 +121,12 @@ export class ExportLoansQueryDto {
   @MaxLength(40)
   disbursed?: string;
 
+  /** Bank UTR of the disbursal payout (substring match). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  utr?: string;
+
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored otherwise. */
   @IsOptional()
   @IsString()

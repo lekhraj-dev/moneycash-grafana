@@ -434,6 +434,8 @@ export class LosLoanService {
           return { totalRepaymentAmount: sortDir };
         case 'repayBy':
           return { loanMaturityDate: sortDir };
+        case 'utr':
+          return { utr: sortDir };
         case 'waived':
           return { waivedAmount: sortDir };
         case 'overdueDays':
@@ -599,6 +601,11 @@ export class LosLoanService {
     const mobile = query.mobile?.trim();
     if (mobile) {
       and.push({ customer: { mobileNumber: { contains: mobile } } });
+    }
+
+    const utr = query.utr?.trim();
+    if (utr) {
+      and.push({ utr: { contains: utr } });
     }
 
     return and.length > 0 ? { AND: and } : {};
