@@ -174,6 +174,16 @@ function parseCollectionCutoff(raw: string | undefined): Date | undefined {
   return cutoff;
 }
 
+/**
+ * As-of calendar day for DPD / Date Reported / overdue status.
+ * Collection date wins when set (status snapshot for that IST day); otherwise repayment-range end.
+ */
+function resolveDateReported(repayment: string, collectionDate: string | undefined): Date {
+  const cutoff = parseCollectionCutoff(collectionDate);
+  if (cutoff) return istCalendarDateUtc(cutoff);
+  return parseRequiredRepaymentRange(repayment).endDay;
+}
+
 /** Same include as `cicReportInclude`, but only repayments paid on or before the collection cutoff. */
 function buildCicReportInclude(collectionDate: string | undefined) {
   const cutoff = parseCollectionCutoff(collectionDate);
@@ -489,7 +499,7 @@ export class LosCicReportService {
       }),
     ]);
 
-    const dateReported = parseRequiredRepaymentRange(repayment).endDay;
+    const dateReported = resolveDateReported(repayment, query.collectionDate);
     const items = batch.map((loan) => {
       const row = mapCicRow(loan, dateReported);
       return {
@@ -530,7 +540,7 @@ export class LosCicReportService {
     );
     const where = this.buildWhere(query);
     const include = buildCicReportInclude(query.collectionDate);
-    const dateReported = parseRequiredRepaymentRange(query.repayment).endDay;
+    const dateReported = resolveDateReported(query.repayment ?? '', query.collectionDate);
 
     await streamXlsxWorkbook(res, {
       sheetName: 'CIC Report',

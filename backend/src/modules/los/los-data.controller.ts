@@ -608,8 +608,10 @@ function describeTransactionReportsExportFilters(query: ExportTransactionReports
 /**
  * CIC (CIBIL TUDF) report filters. `repayment` is required (ISO `from|to` datetime range) and
  * selects Overdue loans as of range end plus Closed/Settled/Written-off with `closedAt` in range.
- * `collectionDate` (`YYYY-MM-DD`, IST) caps which repayments count toward balance / last payment;
- * when omitted, every collected repayment up to now is counted.
+ * `collectionDate` (`YYYY-MM-DD`, IST) is the status snapshot day: DPD / Date Reported / overdue
+ * flag use that day, and only repayments paid on or before it count toward balance / last payment.
+ * When omitted, Date Reported falls back to repayment-range end and every collected repayment up to
+ * now is counted.
  */
 export class ExportCicReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(40) repayment?: string;

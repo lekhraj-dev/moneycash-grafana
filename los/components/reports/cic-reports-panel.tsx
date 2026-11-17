@@ -160,10 +160,10 @@ export function CicReportsPanel() {
         headerClassName: 'min-w-[150px] whitespace-nowrap',
         getFilterValue: () => null,
         getSortValue: () => null,
-        filter: { type: 'date', placeholder: 'Collections up to' },
+        filter: { type: 'date', placeholder: 'Status as of' },
         render: () => (
           <span className="text-[0.75rem] text-brand-muted">
-            {collectionDate ? `Paid up to ${formatDate(collectionDate)}` : 'All collections'}
+            {collectionDate ? `As of ${formatDate(collectionDate)}` : 'As of range end'}
           </span>
         ),
       },
