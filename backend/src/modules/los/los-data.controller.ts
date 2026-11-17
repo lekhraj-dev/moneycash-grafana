@@ -16,7 +16,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import type { Request, Response } from 'express';
 import { LosAuthGuard } from './auth/los-auth.guard';
 import {
@@ -608,9 +608,14 @@ function describeTransactionReportsExportFilters(query: ExportTransactionReports
 /**
  * CIC (CIBIL TUDF) report filters. `repayment` is required (ISO `from|to` datetime range) and
  * selects Overdue loans as of range end plus Closed/Settled/Written-off with `closedAt` in range.
+ * `collectionDate` (`YYYY-MM-DD`, IST) caps which repayments count toward balance / last payment;
+ * when omitted, every collected repayment up to now is counted.
  */
 export class ExportCicReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(40) repayment?: string;
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'collectionDate must be a YYYY-MM-DD date.' })
+  collectionDate?: string;
   @IsOptional() @IsString() @MaxLength(60) loan?: string;
   @IsOptional() @IsString() @MaxLength(120) customer?: string;
   @IsOptional() @IsString() @MaxLength(20) mobile?: string;

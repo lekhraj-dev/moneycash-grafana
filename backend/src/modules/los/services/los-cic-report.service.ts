@@ -163,6 +163,30 @@ const cicReportInclude = {
 
 type CicLoanRecord = Prisma.LoanAccountGetPayload<{ include: typeof cicReportInclude }>;
 
+/** End of the collection day in IST, or `undefined` when no collection date is set. */
+function parseCollectionCutoff(raw: string | undefined): Date | undefined {
+  const ymd = raw?.trim();
+  if (!ymd) return undefined;
+  const cutoff = new Date(`${ymd}T23:59:59.999+05:30`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd) || Number.isNaN(cutoff.getTime())) {
+    throw new BadRequestException('collectionDate must be a YYYY-MM-DD date.');
+  }
+  return cutoff;
+}
+
+/** Same include as `cicReportInclude`, but only repayments paid on or before the collection cutoff. */
+function buildCicReportInclude(collectionDate: string | undefined) {
+  const cutoff = parseCollectionCutoff(collectionDate);
+  if (!cutoff) return cicReportInclude;
+  return {
+    ...cicReportInclude,
+    repayments: {
+      ...cicReportInclude.repayments,
+      where: { ...cicReportInclude.repayments.where, paidAt: { lte: cutoff } },
+    },
+  } satisfies Prisma.LoanAccountInclude;
+}
+
 function isoDateOnly(d: Date | null | undefined): string | null {
   if (!d) return null;
   return d.toISOString().slice(0, 10);
@@ -449,6 +473,7 @@ export class LosCicReportService {
     }
 
     const where = this.buildWhere(query);
+    const include = buildCicReportInclude(query.collectionDate);
     const page = Math.max(1, query.page ?? 1);
     const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 50));
     const [total, overdue, closedInRange, batch] = await Promise.all([
@@ -457,7 +482,7 @@ export class LosCicReportService {
       this.countClosedInRange(repayment),
       this.prisma.read.loanAccount.findMany({
         where,
-        include: cicReportInclude,
+        include,
         orderBy: this.buildOrderBy(query),
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -504,17 +529,19 @@ export class LosCicReportService {
       'Apply a repayment date range before downloading the CIC report.',
     );
     const where = this.buildWhere(query);
+    const include = buildCicReportInclude(query.collectionDate);
     const dateReported = parseRequiredRepaymentRange(query.repayment).endDay;
 
     await streamXlsxWorkbook(res, {
       sheetName: 'CIC Report',
       headers: [...CIC_REPORT_HEADERS],
-      rows: this.streamRows(where, query, dateReported),
+      rows: this.streamRows(where, include, query, dateReported),
     });
   }
 
   private async *streamRows(
     where: Prisma.LoanAccountWhereInput,
+    include: typeof cicReportInclude,
     query: ExportCicReportsQueryDto,
     dateReported: Date,
   ): AsyncGenerator<SimpleXlsxCell[]> {
@@ -525,7 +552,7 @@ export class LosCicReportService {
         ...(cursorId != null ? { skip: 1, cursor: { id: cursorId } } : {}),
         where,
         orderBy: { id: 'desc' },
-        include: cicReportInclude,
+        include,
       });
       if (batch.length === 0) return;
       for (const loan of batch) {
