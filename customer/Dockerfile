@@ -6,7 +6,12 @@ RUN npm install -g npm@12.2.1 --no-audit --no-fund
 FROM base AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+# --strict-allow-scripts fails the build on any dependency install script that
+# `allowScripts` in package.json does not list (npm 12 would skip it and exit 0).
+# The sentry-cli check fails early if its postinstall did not install the binary,
+# which withSentryConfig needs to upload source maps.
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --strict-allow-scripts \
+    && ./node_modules/.bin/sentry-cli --version
 
 # ── Stage 2: Build ──
 FROM base AS builder

@@ -28,7 +28,7 @@ backend/
 
 ### Inside Docker (`docker exec -it <backend-container> sh`)
 
-Use **npm scripts** with Node 20+ (`engines` in package.json). Docker Compose uses Node 22.
+Use **npm scripts** with Node 22.12+ (`engines` in package.json; Puppeteer 25 requires it). Docker Compose uses Node 22.
 
 ```sh
 cd /workspace/backend

@@ -17,7 +17,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     ca-certificates
 
 COPY package.json package-lock.json* ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+# npm 12 skips dependency install scripts that `allowScripts` in package.json does not
+# list. --strict-allow-scripts fails the build on any unreviewed script instead of
+# skipping it and exiting 0.
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund --strict-allow-scripts
 COPY . .
 ENV DATABASE_URL="mysql://dummy:dummy@localhost:3306/dummy"
 RUN --mount=type=cache,target=/root/.cache/prisma npx prisma generate --config prisma.config.ts
@@ -76,12 +79,33 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     fonts-indic \
     ca-certificates \
     libstdc++6 \
-    && dpkg --purge --force-depends mesa-libgallium libllvm19 libxml2 libelf1t64
+    && apt-get upgrade -y --no-install-recommends \
+    && dpkg --purge --force-depends \
+       mesa-libgallium libllvm19 libxml2 libelf1t64 \
+       openssl openssl-provider-legacy libssl3t64
 
-# The dpkg line removes Mesa's software GPU stack, which libgbm1 depends on but
-# Chrome never loads with --disable-gpu. It also drops libxml2 and elfutils findings.
+# Separate step: apt's purge script cannot delete /var/cache/apt while it is a cache mount.
+RUN dpkg --purge --force-depends --force-remove-essential apt libapt-pkg7.0 \
+    && rm -rf /var/lib/apt /var/cache/apt
+
+# `apt-get upgrade` pulls Debian security fixes newer than the base image.
+# The purge removes packages the API never loads, so they are not in image scans:
+# - mesa-libgallium, libllvm19, libxml2, libelf1t64: Mesa's software GPU driver. libgbm.so.1
+#   does not link it (it loads it with dlopen for GPU rendering only), and Chrome runs with
+#   --disable-gpu. fontconfig uses expat, not libxml2.
+# - openssl, libssl3t64: Node and Chrome bundle their own TLS. Only apt, the openssl CLI and
+#   coreutils' *sum tools link the system libssl.
+# - apt: build-time only. Do not add apt-get after this line; the image has no package manager.
+# The checks below fail the build if this leaves Chrome, libgbm or fontconfig with a
+# missing library, or no Hindi font.
 
 COPY --from=chrome /opt/chrome-headless-shell-linux64 /opt/chrome
+
+# Fail the build if Chrome (or a library it loads) has a missing shared library,
+# or fontconfig has no Hindi font.
+RUN missing="$(for f in /opt/chrome/chrome-headless-shell /usr/lib/x86_64-linux-gnu/libgbm.so.1 /usr/lib/x86_64-linux-gnu/libfontconfig.so.1; do ldd "$f" | grep 'not found'; done || true)" \
+    && if [ -n "$missing" ]; then echo "Missing libraries:"; echo "$missing"; exit 1; fi \
+    && fc-list :lang=hi family | grep -q . || { echo "fontconfig found no Hindi font"; exit 1; }
 
 ENV NODE_ENV=production
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
