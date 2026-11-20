@@ -3,6 +3,12 @@ import { LeadAttributionChannel, type Prisma } from '@prisma/client';
 import type { Response } from 'express';
 import { APPLICATION_STATUS } from '../../../common/constants/application.constants';
 import { LOAN_STATUS } from '../../../common/constants/loan.constants';
+import { COLLECTED_REPAYMENT_STATUSES } from '../../../common/constants/loan-repayment.constants';
+import { BounceChargeTierResolverService } from '../../../common/loan/bounce-charge-tier.resolver';
+import type { PenalChargeConfig } from '../../../common/loan/bounce-charge.util';
+import { resolveLoanBalanceSnapshot } from '../../../common/loan/loan-balance-snapshot.util';
+import { roundInr2 } from '../../../common/loan/loan-repayment-outstanding.util';
+import { loadRepayCoolingPeriodDays } from '../../../common/loan/repay-cooling-period.util';
 import { REJECTION_REASON, rejectionReasonDisplayLabel, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
 import { attributionOwnerSourceLabel } from '../../../common/lead/lead-attribution.util';
 import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
@@ -145,6 +151,15 @@ const leadReportInclude = {
       applicationNumber: true,
       preApprovedLoanAmount: true,
       applicationStatus: { select: { name: true, displayName: true } },
+      references: {
+        orderBy: { referenceIndex: 'asc' as const },
+        select: {
+          referenceIndex: true,
+          fullName: true,
+          mobileNumber: true,
+          relation: { select: { name: true } },
+        },
+      },
       details: {
         select: {
           emailId: true,
@@ -159,11 +174,14 @@ const leadReportInclude = {
       },
       loanAccount: {
         select: {
+          id: true,
           uuid: true,
           loanNumber: true,
           principalAmount: true,
           netDisbursedAmount: true,
+          interestRate: true,
           interestAmount: true,
+          waivedAmount: true,
           totalRepaymentAmount: true,
           disbursedAt: true,
           loanMaturityDate: true,
@@ -275,9 +293,29 @@ function moneyOrNull(value: number | null | undefined): string | null {
   return (Math.round(value * 100) / 100).toFixed(2);
 }
 
+/** Per-request inputs for the loan balance columns (paid / remaining / overdue). */
+type LeadReportBalanceContext = {
+  /** Collected repayment total keyed by `loan_account.id`. */
+  paidByLoanId: ReadonlyMap<string, number>;
+  penal: PenalChargeConfig;
+  coolingPeriodDays: number;
+};
+
+type LeadReportReference = LeadReportRecord['applications'][number]['references'][number];
+
+function referenceAt(references: LeadReportReference[] | undefined, index: number) {
+  const ref = references?.find((r) => r.referenceIndex === index) ?? null;
+  return {
+    name: ref ? formatLosPersonName(ref.fullName) : null,
+    mobile: ref?.mobileNumber?.trim() || null,
+    relation: ref?.relation?.name ?? null,
+  };
+}
+
 function mapLeadReport(
   lead: LeadReportRecord,
   liveRepayDate: Date | null | undefined,
+  balanceContext: LeadReportBalanceContext,
   filledHighestDpd?: ReadonlyMap<string, number>,
 ) {
   const profile = lead.leadDetail;
@@ -325,6 +363,29 @@ function mapLeadReport(
       : null,
     { preferStoredTenure: loan != null },
   );
+  const balance = loan
+    ? resolveLoanBalanceSnapshot(
+        {
+          principalAmount: loan.principalAmount,
+          interestRate: loan.interestRate,
+          interestAmount: loan.interestAmount,
+          totalRepaymentAmount: loan.totalRepaymentAmount,
+          disbursedAt: loan.disbursedAt,
+          loanMaturityDate: loan.loanMaturityDate,
+          closedAt: loan.closedAt,
+          waivedAmount: loan.waivedAmount,
+          expectedRepaymentDate: application?.details?.expectedRepaymentDate,
+          expectedRepaymentDays: application?.details?.expectedRepaymentDays,
+        },
+        {
+          totalPaidInr: balanceContext.paidByLoanId.get(loan.id.toString()) ?? 0,
+          penal: balanceContext.penal,
+          coolingPeriodDays: balanceContext.coolingPeriodDays,
+        },
+      )
+    : null;
+  const reference1 = referenceAt(application?.references, 1);
+  const reference2 = referenceAt(application?.references, 2);
 
   return {
     uuid: lead.uuid,
@@ -392,7 +453,10 @@ function mapLeadReport(
     loanStatusLabel: effectiveLoan?.label ?? null,
     principalAmount: loan?.principalAmount?.toString() ?? null,
     netDisbursedAmount: loan?.netDisbursedAmount?.toString() ?? moneyOrNull(fees.disburseAmount),
-    interestAmount: loan?.interestAmount?.toString() ?? moneyOrNull(fees.interestAmount),
+    /** With a loan: the interest inside `totalPayableAmount` (excludes overdue-days interest). */
+    interestAmount: balance
+      ? moneyOrNull(balance.interestInr)
+      : (loan?.interestAmount?.toString() ?? moneyOrNull(fees.interestAmount)),
     totalRepaymentAmount: loan?.totalRepaymentAmount?.toString() ?? moneyOrNull(fees.repaymentAmount),
     disbursedAt: loan?.disbursedAt?.toISOString() ?? null,
     loanMaturityDate: isoDateOnly(loan?.loanMaturityDate),
@@ -400,6 +464,23 @@ function mapLeadReport(
     repaymentStatusLabel: repayment.label,
     latestRepaymentAmount: latestRepayment?.amount?.toString() ?? null,
     latestRepaymentAt: latestRepayment?.paidAt?.toISOString() ?? null,
+    overdueDays: balance ? balance.overdueDays : null,
+    /** Penal + overdue-days interest, before waiver. */
+    overdueAmount: balance ? moneyOrNull(balance.overdueChargesInr) : null,
+    /** Principal + interest + overdue charges, before waiver and payments. */
+    totalPayableAmount: balance ? moneyOrNull(balance.totalPayableInr) : null,
+    waivedAmount: balance ? moneyOrNull(balance.waivedInr) : null,
+    totalPaidAmount: balance ? moneyOrNull(balance.totalPaidInr) : null,
+    remainingAmount: balance ? moneyOrNull(balance.outstandingInr) : null,
+    /** SETTLED = paid off after a LOS charge waiver; this is what was actually collected. */
+    settlementAmount:
+      balance && effectiveLoan?.code === LOAN_STATUS.SETTLED ? moneyOrNull(balance.totalPaidInr) : null,
+    reference1Name: reference1.name,
+    reference1Mobile: reference1.mobile,
+    reference1Relation: reference1.relation,
+    reference2Name: reference2.name,
+    reference2Mobile: reference2.mobile,
+    reference2Relation: reference2.relation,
     createdAt: lead.createdAt.toISOString(),
     updatedAt: lead.updatedAt.toISOString(),
   };
@@ -427,6 +508,16 @@ const LEAD_REPORT_HEADERS = [
   'Purpose of loan',
   'Loan offer amount',
   'Loan selected amount',
+  'Loan amount (principal)',
+  'Net disbursed',
+  'Interest amount',
+  'Overdue days',
+  'Overdue amount',
+  'Total payable',
+  'Waived amount',
+  'Total paid',
+  'Remaining amount',
+  'Settlement amount',
   'Tenure days',
   'Interest rate %',
   'Processing fee %',
@@ -442,14 +533,17 @@ const LEAD_REPORT_HEADERS = [
   'Application status',
   'Loan ID',
   'Loan status',
-  'Principal',
-  'Net disbursed',
-  'Interest amount',
   'Disbursed at',
   'Due date',
   'Repayment status',
   'Latest repayment amount',
   'Latest repayment at',
+  'Reference 1 name',
+  'Reference 1 relation',
+  'Reference 1 mobile',
+  'Reference 2 name',
+  'Reference 2 relation',
+  'Reference 2 mobile',
   'Channel',
   'Owner source',
   'UTM source',
@@ -478,7 +572,37 @@ export class LosLeadReportService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly customerTypeService: CustomerTypeService,
+    private readonly bounceChargeTiers: BounceChargeTierResolverService,
   ) {}
+
+  /** Settings shared by every row's balance calculation — load once per request / export. */
+  private async loadBalanceSettings(): Promise<Omit<LeadReportBalanceContext, 'paidByLoanId'>> {
+    const [penal, coolingPeriodDays] = await Promise.all([
+      this.bounceChargeTiers.loadPenalConfig(),
+      loadRepayCoolingPeriodDays(this.prisma.read),
+    ]);
+    return { penal, coolingPeriodDays };
+  }
+
+  /** Collected (SUCCESS / PARTIAL) repayment totals for the loans on these leads, in one query. */
+  private async paidByLoanId(leads: LeadReportRecord[]): Promise<Map<string, number>> {
+    const loanIds: bigint[] = [];
+    for (const lead of leads) {
+      const loanId = lead.applications[0]?.loanAccount?.id;
+      if (loanId != null) loanIds.push(loanId);
+    }
+    const paid = new Map<string, number>();
+    if (loanIds.length === 0) return paid;
+    const rows = await this.prisma.read.loanRepayment.groupBy({
+      by: ['loanAccountId'],
+      where: { loanAccountId: { in: loanIds }, status: { in: COLLECTED_REPAYMENT_STATUSES } },
+      _sum: { amount: true },
+    });
+    for (const row of rows) {
+      paid.set(row.loanAccountId.toString(), roundInr2(Number(row._sum.amount ?? 0)));
+    }
+    return paid;
+  }
 
   /** Fills missing `highest_dpd` in the background. List and export only read the stored column. */
   onModuleInit(): void {
@@ -517,10 +641,11 @@ export class LosLeadReportService implements OnModuleInit {
     const include = await this.leadReportReadInclude();
     const where = await this.listWhere(query);
 
-    const [filteredTotal, summary, liveRepayDate] = await Promise.all([
+    const [filteredTotal, summary, liveRepayDate, balanceSettings] = await Promise.all([
       this.prisma.read.lead.count({ where }),
       this.leadReportSummary(),
       resolveRepaymentDueDateUtc(this.prisma.client),
+      this.loadBalanceSettings(),
     ]);
     const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
     const page = Math.min(requestedPage, totalPages);
@@ -532,7 +657,13 @@ export class LosLeadReportService implements OnModuleInit {
       include,
     });
     const filled = backfilledHighestDpdByUuid();
-    const items = leads.map((lead) => mapLeadReport(lead as LeadReportRecord, liveRepayDate, filled));
+    const balanceContext = {
+      ...balanceSettings,
+      paidByLoanId: await this.paidByLoanId(leads as LeadReportRecord[]),
+    };
+    const items = leads.map((lead) =>
+      mapLeadReport(lead as LeadReportRecord, liveRepayDate, balanceContext, filled),
+    );
     return {
       items,
       page,
@@ -660,17 +791,20 @@ export class LosLeadReportService implements OnModuleInit {
 
   async getLeadReportDetails(leadUuid: string) {
     const include = await this.leadReportReadInclude();
-    const [lead, liveRepayDate] = await Promise.all([
+    const [lead, liveRepayDate, balanceSettings] = await Promise.all([
       this.prisma.read.lead.findUnique({
         where: { uuid: leadUuid },
         include,
       }),
       resolveRepaymentDueDateUtc(this.prisma.client),
+      this.loadBalanceSettings(),
     ]);
     if (!lead) {
       throw new NotFoundException('Lead not found');
     }
-    return mapLeadReport(lead as LeadReportRecord, liveRepayDate, backfilledHighestDpdByUuid());
+    const record = lead as LeadReportRecord;
+    const paidByLoanId = await this.paidByLoanId([record]);
+    return mapLeadReport(record, liveRepayDate, { ...balanceSettings, paidByLoanId }, backfilledHighestDpdByUuid());
   }
 
   private matchesExportFilters(
@@ -780,6 +914,16 @@ export class LosLeadReportService implements OnModuleInit {
       row.purposeOfLoan,
       toExcelNumber(row.loanOfferAmount),
       toExcelNumber(row.loanSelectedAmount),
+      toExcelNumber(row.principalAmount),
+      toExcelNumber(row.netDisbursedAmount),
+      toExcelNumber(row.interestAmount),
+      row.overdueDays,
+      toExcelNumber(row.overdueAmount),
+      toExcelNumber(row.totalPayableAmount),
+      toExcelNumber(row.waivedAmount),
+      toExcelNumber(row.totalPaidAmount),
+      toExcelNumber(row.remainingAmount),
+      toExcelNumber(row.settlementAmount),
       row.expectedRepaymentDays,
       toExcelNumber(row.interestRate),
       toExcelNumber(row.processingFeePercent),
@@ -795,14 +939,17 @@ export class LosLeadReportService implements OnModuleInit {
       row.applicationStatusLabel,
       samePublicId(row.leadNumber, row.loanNumber) ? null : row.loanNumber,
       row.loanStatusLabel,
-      toExcelNumber(row.principalAmount),
-      toExcelNumber(row.netDisbursedAmount),
-      toExcelNumber(row.interestAmount),
       toExcelDate(row.disbursedAt),
       toExcelDate(row.loanMaturityDate),
       row.repaymentStatusCode === 'NOT_APPLICABLE' ? null : row.repaymentStatusLabel,
       toExcelNumber(row.latestRepaymentAmount),
       toExcelDate(row.latestRepaymentAt),
+      row.reference1Name,
+      row.reference1Relation,
+      row.reference1Mobile,
+      row.reference2Name,
+      row.reference2Relation,
+      row.reference2Mobile,
       row.attributionChannel,
       row.ownerSource,
       row.utmSource,
@@ -1098,7 +1245,10 @@ export class LosLeadReportService implements OnModuleInit {
     query: ExportLeadReportsQueryDto,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
-    const liveRepayDate = await resolveRepaymentDueDateUtc(this.prisma.client);
+    const [liveRepayDate, balanceSettings] = await Promise.all([
+      resolveRepaymentDueDateUtc(this.prisma.client),
+      this.loadBalanceSettings(),
+    ]);
     const filled = backfilledHighestDpdByUuid();
     const include = await this.leadReportReadInclude();
 
@@ -1113,8 +1263,13 @@ export class LosLeadReportService implements OnModuleInit {
       });
       if (batch.length === 0) break;
 
+      const balanceContext = {
+        ...balanceSettings,
+        paidByLoanId: await this.paidByLoanId(batch as LeadReportRecord[]),
+      };
+
       for (const record of batch) {
-        const row = mapLeadReport(record as LeadReportRecord, liveRepayDate, filled);
+        const row = mapLeadReport(record as LeadReportRecord, liveRepayDate, balanceContext, filled);
         if (!this.matchesExportFilters(row, query)) continue;
         yield this.leadReportRowCells(row);
       }

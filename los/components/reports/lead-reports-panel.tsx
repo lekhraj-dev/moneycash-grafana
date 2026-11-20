@@ -375,6 +375,100 @@ export function LeadReportsPanel() {
       cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
       render: (row) => formatReviewInr(row.loanSelectedAmount),
     },
+    // Loan balance columns are computed per row, so they're display-only
+    // (no server-side sort / filter). They add up as:
+    // loan amount + interest + overdue amount = total payable;
+    // total payable − waived − total paid = remaining.
+    {
+      key: 'principalAmount',
+      label: 'Loan amount',
+      headerClassName: 'min-w-[120px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
+      render: (row) => formatReviewInr(row.principalAmount),
+    },
+    {
+      key: 'netDisbursedAmount',
+      label: 'Net disbursed',
+      headerClassName: 'min-w-[120px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
+      render: (row) => formatReviewInr(row.netDisbursedAmount),
+    },
+    {
+      key: 'interestAmount',
+      label: 'Interest',
+      headerClassName: 'min-w-[110px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
+      render: (row) => (row.loanUuid ? formatReviewInr(row.interestAmount) : <span className="text-brand-muted">—</span>),
+    },
+    {
+      key: 'overdueDays',
+      label: 'Overdue days',
+      headerClassName: 'min-w-[108px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap',
+      render: (row) => (row.overdueDays == null ? <span className="text-brand-muted">—</span> : row.overdueDays),
+    },
+    {
+      key: 'overdueAmount',
+      label: 'Overdue amount',
+      headerClassName: 'min-w-[128px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
+      render: (row) => formatReviewInr(row.overdueAmount),
+    },
+    {
+      key: 'totalPayableAmount',
+      label: 'Total payable',
+      headerClassName: 'min-w-[128px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap font-extrabold text-brand-navy',
+      render: (row) => formatReviewInr(row.totalPayableAmount),
+    },
+    {
+      key: 'waivedAmount',
+      label: 'Waived amount',
+      headerClassName: 'min-w-[120px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
+      render: (row) => formatReviewInr(row.waivedAmount),
+    },
+    {
+      key: 'totalPaidAmount',
+      label: 'Total paid',
+      headerClassName: 'min-w-[128px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
+      render: (row) => formatReviewInr(row.totalPaidAmount),
+    },
+    {
+      key: 'remainingAmount',
+      label: 'Remaining amount',
+      headerClassName: 'min-w-[128px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
+      render: (row) => formatReviewInr(row.remainingAmount),
+    },
+    {
+      key: 'settlementAmount',
+      label: 'Settlement amount',
+      headerClassName: 'min-w-[136px] whitespace-nowrap',
+      sortable: false,
+      filter: false,
+      cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
+      render: (row) => formatReviewInr(row.settlementAmount),
+    },
     {
       key: 'cibil',
       label: 'CIBIL',
@@ -510,6 +604,44 @@ export function LeadReportsPanel() {
         <StatusBadge code={row.repaymentStatusCode} label={row.repaymentStatusLabel} />
       ),
     },
+    // Reference columns are display-only (no server-side sort / filter).
+    ...([1, 2] as const).flatMap((n): DataTableColumn<LosLeadReportListItem>[] => {
+      const name = (row: LosLeadReportListItem) => (n === 1 ? row.reference1Name : row.reference2Name);
+      const relation = (row: LosLeadReportListItem) => (n === 1 ? row.reference1Relation : row.reference2Relation);
+      const mobile = (row: LosLeadReportListItem) => (n === 1 ? row.reference1Mobile : row.reference2Mobile);
+      return [
+        {
+          key: `reference${n}Name`,
+          label: `Reference ${n} name`,
+          headerClassName: 'min-w-[150px] whitespace-nowrap',
+          sortable: false,
+          filter: false,
+          cellClassName: 'whitespace-nowrap font-semibold text-brand-navy',
+          render: (row) => {
+            const value = name(row);
+            return value ? formatPersonName(value) : <span className="text-brand-muted">—</span>;
+          },
+        },
+        {
+          key: `reference${n}Relation`,
+          label: `Reference ${n} relation`,
+          headerClassName: 'min-w-[130px] whitespace-nowrap',
+          sortable: false,
+          filter: false,
+          cellClassName: 'whitespace-nowrap',
+          render: (row) => relation(row) ?? <span className="text-brand-muted">—</span>,
+        },
+        {
+          key: `reference${n}Mobile`,
+          label: `Reference ${n} mobile`,
+          headerClassName: 'min-w-[130px] whitespace-nowrap',
+          sortable: false,
+          filter: false,
+          cellClassName: 'font-mono text-[0.82rem] text-brand-text whitespace-nowrap',
+          render: (row) => mobile(row) ?? <span className="text-brand-muted">—</span>,
+        },
+      ];
+    }),
     {
       key: 'attributionChannel',
       label: 'Channel',
@@ -663,7 +795,7 @@ export function LeadReportsPanel() {
         onRetry={() => void load()}
         emptyMessage="No leads have been recorded yet."
         noResultsMessage="No leads match your filters."
-        minWidth="3280px"
+        minWidth="5200px"
         pageSize={pageSize}
         pageSizeOptions={LOS_LISTING_PAGE_SIZE_OPTIONS}
         remote={{

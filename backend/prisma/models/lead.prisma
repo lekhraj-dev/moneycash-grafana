@@ -1,7 +1,7 @@
 model Lead {
   id                                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   uuid                              String    @unique @default(uuid()) @db.Char(36)
-  /// Public journey ID (exactly 12 chars, e.g. APP2026K7M2Q). Copied to application_number and loan_number.
+  /// Public journey ID (exactly 12 chars). New ids use MCA (e.g. MCA2026K7M2Q); stored ids may start with APP. Copied to application_number and loan_number.
   leadNumber                        String    @unique @map("lead_id") @db.VarChar(12)
   customerId                        BigInt    @map("customer_id") @db.UnsignedBigInt
   leadStatusId                      Int       @default(1) @map("lead_status_id") @db.SmallInt

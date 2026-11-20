@@ -373,6 +373,7 @@ export function LeadDetailsPanel({ leadUuid }: { leadUuid: string }) {
         updatedAt={formatDateTime(lead.updatedAt)}
         quickStats={[
           { label: 'Lead ID', value: lead.leadNumber },
+          { label: 'NBFC', value: lead.nbfcName ?? '—' },
           { label: 'PAN', value: lead.panVerifiedLabel ?? '—' },
           { label: 'Bureau', value: lead.bureauFetchedLabel ?? '—' },
           { label: 'CIBIL', value: formatCibilScoreLabel(lead.bureauReport?.cibilScore) },
@@ -487,6 +488,10 @@ export function LeadDetailsPanel({ leadUuid }: { leadUuid: string }) {
                     <LosStatusPill code={application.statusCode} label={application.statusLabel} />
                   </div>
                   <dl className="m-0 mt-3 grid gap-1.5 border-t border-[rgba(23,44,113,0.06)] pt-2.5 text-[0.8rem]">
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-brand-muted">NBFC</dt>
+                      <dd className="m-0 font-bold text-brand-navy">{application.nbfcName ?? '—'}</dd>
+                    </div>
                     <div className="flex justify-between gap-2">
                       <dt className="text-brand-muted">Amount</dt>
                       <dd className="m-0 font-bold text-brand-navy">{formatInr(application.loanAmount)}</dd>

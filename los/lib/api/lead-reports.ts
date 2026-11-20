@@ -73,6 +73,26 @@ export type LosLeadReportListItem = {
   repaymentStatusLabel: string;
   latestRepaymentAmount: string | null;
   latestRepaymentAt: string | null;
+  /** IST days past the due date (through payoff for closed loans). Null when there's no loan. */
+  overdueDays: number | null;
+  /** Penal + overdue-days interest, before any waiver. Null when there's no loan. */
+  overdueAmount: string | null;
+  /** Principal + interest + overdue charges, before waiver and payments. Null when there's no loan. */
+  totalPayableAmount: string | null;
+  /** LOS waiver applied against the overdue charges. Null when there's no loan. */
+  waivedAmount: string | null;
+  /** Sum of collected (success / partial) repayments. Null when there's no loan. */
+  totalPaidAmount: string | null;
+  /** Live amount still owed today; 0 once the loan is closed. Null when there's no loan. */
+  remainingAmount: string | null;
+  /** Amount collected to close a SETTLED loan (paid off after a charge waiver). Null for any other status. */
+  settlementAmount: string | null;
+  reference1Name: string | null;
+  reference1Mobile: string | null;
+  reference1Relation: string | null;
+  reference2Name: string | null;
+  reference2Mobile: string | null;
+  reference2Relation: string | null;
   createdAt: string;
   updatedAt: string;
 };

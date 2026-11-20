@@ -77,6 +77,8 @@ export function ApplicationReviewHero({
             <span className="ah-sep">•</span>
             <span className="mono">{row.mobileNumber}</span>
             <span className="ah-sep">•</span>
+            <span>NBFC {row.nbfcName ?? '—'}</span>
+            <span className="ah-sep">•</span>
             {customerEmail ? (
               <a className="ah-email" href={`mailto:${customerEmail}`} title={customerEmail}>
                 {customerEmail}

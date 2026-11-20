@@ -96,43 +96,53 @@ function range(fromYmd: string, toYmd: string, fromHm = '00:00', toHm = '23:59')
   return { fromYmd, fromHm, toYmd, toHm };
 }
 
+/** Keeps a range from extending past `maxYmd`. Used to block future dates on event filters. */
+export function capDatetimeRange(value: DatetimeRangeValue, maxYmd?: string): DatetimeRangeValue {
+  if (!maxYmd) return value;
+  const cap = (ymd: string) => (ymd > maxYmd ? maxYmd : ymd);
+  return { ...value, fromYmd: cap(value.fromYmd), toYmd: cap(value.toYmd) };
+}
+
 export function datetimeRangeFromPreset(
   id: DatetimeRangePresetId,
   now: Date = new Date(),
+  maxYmd?: string,
 ): DatetimeRangeValue {
   const today = istYmd(getIstParts(now));
   const todayParts = getIstParts(now);
 
+  const bounded = (value: DatetimeRangeValue) => capDatetimeRange(value, maxYmd);
+
   switch (id) {
     case 'today':
-      return range(today, today);
+      return bounded(range(today, today));
     case 'yesterday': {
       const yesterday = addIstDays(today, -1);
-      return range(yesterday, yesterday);
+      return bounded(range(yesterday, yesterday));
     }
     case 'thisWeek': {
       const start = startOfIstWeek(today);
-      return range(start, addIstDays(start, 6));
+      return bounded(range(start, addIstDays(start, 6)));
     }
     case 'lastWeek': {
       const thisStart = startOfIstWeek(today);
       const lastStart = addIstDays(thisStart, -7);
-      return range(lastStart, addIstDays(lastStart, 6));
+      return bounded(range(lastStart, addIstDays(lastStart, 6)));
     }
     case 'thisMonth':
-      return range(
+      return bounded(range(
         `${todayParts.year}-${pad2(todayParts.month)}-01`,
         lastDayOfIstMonth(todayParts.year, todayParts.month),
-      );
+      ));
     case 'lastMonth': {
       const month = todayParts.month === 1 ? 12 : todayParts.month - 1;
       const year = todayParts.month === 1 ? todayParts.year - 1 : todayParts.year;
-      return range(`${year}-${pad2(month)}-01`, lastDayOfIstMonth(year, month));
+      return bounded(range(`${year}-${pad2(month)}-01`, lastDayOfIstMonth(year, month)));
     }
     case 'last7Days':
-      return range(addIstDays(today, -6), today);
+      return bounded(range(addIstDays(today, -6), today));
     case 'last30Days':
-      return range(addIstDays(today, -29), today);
+      return bounded(range(addIstDays(today, -29), today));
   }
 }
 
@@ -196,18 +206,23 @@ export function matchesDatetimeRange(iso: string | number | null | undefined, fi
 export function matchingDatetimeRangePreset(
   value: DatetimeRangeValue,
   now: Date = new Date(),
+  maxYmd?: string,
 ): DatetimeRangePresetId | null {
   const serialized = serializeDatetimeRange(normalizeDatetimeRange(value));
   for (const preset of DATETIME_RANGE_PRESETS) {
-    if (serializeDatetimeRange(datetimeRangeFromPreset(preset.id, now)) === serialized) {
+    if (serializeDatetimeRange(datetimeRangeFromPreset(preset.id, now, maxYmd)) === serialized) {
       return preset.id;
     }
   }
   return null;
 }
 
-export function formatDatetimeRangeLabel(value: DatetimeRangeValue, now: Date = new Date()): string {
-  const presetId = matchingDatetimeRangePreset(value, now);
+export function formatDatetimeRangeLabel(
+  value: DatetimeRangeValue,
+  now: Date = new Date(),
+  maxYmd?: string,
+): string {
+  const presetId = matchingDatetimeRangePreset(value, now, maxYmd);
   if (presetId) {
     return DATETIME_RANGE_PRESETS.find((preset) => preset.id === presetId)?.label ?? 'Custom';
   }

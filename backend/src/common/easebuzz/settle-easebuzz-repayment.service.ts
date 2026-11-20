@@ -22,6 +22,7 @@ import { loadRepayCoolingPeriodDays } from '../loan/repay-cooling-period.util';
 import { NocLetterService } from '../noc/noc-letter.service';
 import { RedisService } from '../redis/redis.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { coerceRepaymentPaymentMode } from '../razorpay/razorpay-signature.util';
 import {
   clearPendingRepayIntent,
   forgetLoanRepayTxnid,
@@ -83,10 +84,13 @@ export class SettleEasebuzzRepaymentService {
     paidAt?: Date;
     /** Gateway-reported transaction time (`addedon`). */
     gatewayTxnAt?: Date | null;
+    /** Stored on `loan_repayment.payment_mode`. Defaults to UPI (Easebuzz Pay Now). */
+    paymentMode?: string | null;
   }): Promise<SettleEasebuzzPaymentResult> {
     const txnid = input.txnid.trim().slice(0, 50);
     const vendorRef = (input.vendorRef?.trim() || txnid).slice(0, 50);
     const amountInr = input.amountInr.trim();
+    const paymentMode = coerceRepaymentPaymentMode(input.paymentMode);
     const paidThis = Number.parseFloat(amountInr);
     if (!txnid || !vendorRef || !Number.isFinite(paidThis) || paidThis <= 0) {
       throw new Error('invalid_settle_amount');
@@ -261,7 +265,7 @@ export class SettleEasebuzzRepaymentService {
             ${repaymentUuid},
             ${input.loan.id},
             ${amountInr},
-            ${'UPI'},
+            ${paymentMode},
             ${repaymentStatus},
             ${input.bankRef.trim().slice(0, 50)},
             ${null},
@@ -335,6 +339,74 @@ export class SettleEasebuzzRepaymentService {
       repaymentStatus,
       repaymentUuid,
     };
+  }
+
+  /**
+   * Persist a Razorpay `failed` payment so LOS shows the attempt. Idempotent on `vendor_ref`.
+   * Does not change the loan status. `paidAt` is the gateway payment time.
+   */
+  async recordFailedPayment(input: {
+    loanAccountId: bigint;
+    loanAccountUuid: string;
+    txnid: string;
+    vendorRef: string;
+    amountInr: string;
+    failureMessage: string;
+    paidAt: Date;
+    paymentMode?: string | null;
+  }): Promise<boolean> {
+    const txnid = input.txnid.trim().slice(0, 50);
+    const vendorRef = input.vendorRef.trim().slice(0, 50);
+    if (!txnid || !vendorRef) return false;
+    if (await this.findSuccessByVendorRef(vendorRef)) return false;
+
+    const existing = await this.prisma.client.$queryRaw<Array<{ id: bigint }>>`
+      SELECT id FROM loan_repayment
+      WHERE vendor_ref = ${vendorRef}
+      LIMIT 1
+    `;
+    if (existing[0]) return false;
+
+    const parsed = Number.parseFloat(input.amountInr);
+    const amountInr = Number.isFinite(parsed) && parsed > 0 ? parsed.toFixed(2) : '0.00';
+    const paymentMode = coerceRepaymentPaymentMode(input.paymentMode);
+    const failureMessage = input.failureMessage.trim().slice(0, 500) || 'Payment failed at Razorpay.';
+    const paidAt = input.paidAt;
+
+    await this.prisma.client.$executeRaw`
+      INSERT INTO loan_repayment (
+        uuid,
+        loan_account_id,
+        amount,
+        payment_mode,
+        status,
+        utr,
+        failure_message,
+        vendor_ref,
+        merchant_txnid,
+        gateway_txn_at,
+        paid_at,
+        created_at
+      ) VALUES (
+        ${randomUUID()},
+        ${input.loanAccountId},
+        ${amountInr},
+        ${paymentMode},
+        ${LOAN_REPAYMENT_STATUS.FAILED},
+        ${null},
+        ${failureMessage},
+        ${vendorRef},
+        ${txnid},
+        ${paidAt},
+        ${paidAt},
+        ${new Date()}
+      )
+    `;
+    await this.clearIntent(input.loanAccountUuid, txnid);
+    this.logger.log(
+      `[repay-settle] FAILED loanAccount=${input.loanAccountId} txnid=${txnid} vendorRef=${vendorRef}`,
+    );
+    return true;
   }
 
   private async clearIntent(loanAccountUuid: string, txnid: string): Promise<void> {

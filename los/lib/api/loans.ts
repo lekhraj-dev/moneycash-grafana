@@ -14,6 +14,9 @@ export type LosLoan = {
   /** 'NEW' (no prior repaid loan) or 'RECURRING' (has a fully repaid loan under a different lead). */
   customerType: string;
   customerTypeLabel: string;
+  /** Sanction-letter lender (`application_detail.kfs_lender`). */
+  kfsLender: 'AASRA' | 'ZONEX' | null;
+  nbfcName: string | null;
   mobileNumber: string;
   email: string | null;
   principalAmount: string;

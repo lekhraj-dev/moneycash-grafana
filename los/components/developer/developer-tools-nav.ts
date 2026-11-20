@@ -15,6 +15,7 @@ export const DEVELOPER_TOOL_LINKS = [
   { href: '/developer-tools/tenacio-face-match-check', label: 'Tenacio Face Match' },
   { href: '/developer-tools/get-payment-status', label: 'Get Payment Status' },
   { href: '/developer-tools/check-disbursement-status', label: 'Check Disbursement Status' },
+  { href: '/developer-tools/rejected-disbursal', label: 'Rejected Disbursal' },
   { href: '/developer-tools/vendor-api-logs', label: 'Vendor API Logs' },
 ] as const;
 

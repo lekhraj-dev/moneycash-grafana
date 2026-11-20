@@ -3,8 +3,10 @@ import { computeInterestAmountFromLoanDetail } from '../../../../common/loan/loa
 import { computeFeeAmountsFromLoanDetail } from '../../../../common/loan/loan-disbursement-view.util';
 import { syncExpectedRepaymentDateUntilDisbursed } from '../../../../common/loan/repayment-due-date.util';
 import {
+  KFS_LENDER,
   LOAN_DOCUMENT_PDF_FILES,
   LOAN_DOCUMENT_TYPE,
+  type KfsLenderCode,
   type LoanDocumentType,
 } from '../../../../common/constants/loan-document.constants';
 import { LoanDocumentGeneratorService } from '../../../../common/loan-documents/loan-document-generator.service';
@@ -28,6 +30,7 @@ type ApplicationDetailsRow = {
   keyFactPdfRelativePath: string | null;
   keyFactDisbursementPdfRelativePath?: string | null;
   loanAgreementPdfRelativePath: string | null;
+  kfsLender?: KfsLenderCode | null;
   selectedLoanAmount: { toString(): string } | null;
   interestRate: { toString(): string } | null;
   processingFeePercentage: { toString(): string } | null;
@@ -119,6 +122,7 @@ export class LoanDocumentApplicationService {
             keyFactPdfRelativePath: true,
             keyFactDisbursementPdfRelativePath: true,
             loanAgreementPdfRelativePath: true,
+            kfsLender: true,
             selectedLoanAmount: true,
             interestRate: true,
             processingFeePercentage: true,
@@ -256,6 +260,7 @@ export class LoanDocumentApplicationService {
         ?? params.application.loanDocumentsAcceptedAt
         ?? appDetails?.loanDocumentsAcceptedAt
         ?? null,
+      kfsLender: appDetails?.kfsLender === KFS_LENDER.AASRA ? KFS_LENDER.AASRA : KFS_LENDER.ZONEX,
     };
   }
 

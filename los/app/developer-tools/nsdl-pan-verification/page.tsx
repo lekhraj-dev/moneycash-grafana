@@ -5,7 +5,7 @@ export default function DeveloperNsdlPanVerificationPage() {
   return (
     <CrmShell
       title="NSDL PAN Verification"
-      subtitle="Live Tenacio NSDL PAN name and date-of-birth check — bypasses lead onboarding."
+      subtitle="Live Credostack PAN NSDL name and date-of-birth check — bypasses lead onboarding."
     >
       <NsdlPanVerificationPanel />
     </CrmShell>

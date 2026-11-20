@@ -1,6 +1,9 @@
 /** `loan_account.gateway_transfer_json.source` for loans paid outside Easebuzz (IDFC BLKPAY upload). */
 export const MANUAL_BANK_DISBURSAL_SOURCE = 'MANUAL_BANK_UPLOAD';
 
+/** Recorded from the rejected-case disbursal screen. No Easebuzz payout was sent. */
+export const REJECTED_CASE_DISBURSAL_SOURCE = 'rejected-disbursal';
+
 /**
  * Transfer-shaped record so the LOS loan view's disbursement transfer card still renders; `source`
  * marks it so Easebuzz status checks never touch the loan.
@@ -41,18 +44,24 @@ export function buildManualDisbursalTransferJson(input: {
   };
 }
 
-export function isManualBankDisbursal(gatewayTransferJson: unknown): boolean {
+function gatewayTransferSource(gatewayTransferJson: unknown): string | null {
   let value = gatewayTransferJson;
   if (typeof value === 'string') {
     try {
       value = JSON.parse(value) as unknown;
     } catch {
-      return false;
+      return null;
     }
   }
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    (value as { source?: unknown }).source === MANUAL_BANK_DISBURSAL_SOURCE
-  );
+  if (typeof value !== 'object' || value === null) return null;
+  const source = (value as { source?: unknown }).source;
+  return typeof source === 'string' ? source : null;
+}
+
+export function isManualBankDisbursal(gatewayTransferJson: unknown): boolean {
+  return gatewayTransferSource(gatewayTransferJson) === MANUAL_BANK_DISBURSAL_SOURCE;
+}
+
+export function isRejectedCaseDisbursal(gatewayTransferJson: unknown): boolean {
+  return gatewayTransferSource(gatewayTransferJson) === REJECTED_CASE_DISBURSAL_SOURCE;
 }

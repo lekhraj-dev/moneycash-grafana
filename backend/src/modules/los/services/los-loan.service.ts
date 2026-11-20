@@ -27,6 +27,7 @@ import { roundInr2 } from '../../../common/loan/loan-repayment-outstanding.util'
 import { isCollectedRepaymentStatus } from '../../../common/constants/loan-repayment.constants';
 import { computeFeeAmountsFromLoanDetail } from '../../../common/loan/loan-disbursement-view.util';
 import { NocLetterService } from '../../../common/noc/noc-letter.service';
+import { kfsLenderCodesFromFilter, nbfcPartnerFromCode } from '../../../common/constants/loan-document.constants';
 import { formatLosPersonName } from '../format-los-person-name';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
@@ -61,6 +62,7 @@ const LOAN_DUMP_HEADERS = [
   'Email',
   'Grade',
   'Customer type',
+  'NBFC',
   'Principal',
   'Net disbursed',
   'Interest rate %',
@@ -151,6 +153,7 @@ export class LosLoanService {
             gstPercentage: true,
             interestRate: true,
             expectedRepaymentDays: true,
+            kfsLender: true,
           },
         },
         lead: {
@@ -245,6 +248,7 @@ export class LosLoanService {
           loan.application.lead.leadDetail?.bureauReport?.cibilCreditAssessment?.category ?? null,
         customerType,
         customerTypeLabel: customerTypeLabel,
+        ...nbfcPartnerFromCode(details?.kfsLender),
         mobileNumber: loan.customer.mobileNumber,
         email: details?.emailId ?? null,
         principalAmount: loan.principalAmount.toString(),
@@ -430,6 +434,8 @@ export class LosLoanService {
           return { totalRepaymentAmount: sortDir };
         case 'repayBy':
           return { loanMaturityDate: sortDir };
+        case 'utr':
+          return { utr: sortDir };
         case 'waived':
           return { waivedAmount: sortDir };
         case 'overdueDays':
@@ -453,6 +459,7 @@ export class LosLoanService {
       loan.email,
       loan.cibilCreditAssessmentCategory,
       loan.customerTypeLabel,
+      loan.nbfcName,
       toExcelNumber(loan.principalAmount),
       toExcelNumber(loan.netDisbursedAmount),
       toExcelNumber(loan.interestRate),
@@ -571,6 +578,11 @@ export class LosLoanService {
       and.push({ application: { lead: { customerType: { customerTypeKey: { in: customerTypes } } } } });
     }
 
+    const nbfcPartners = kfsLenderCodesFromFilter(query.nbfc);
+    if (nbfcPartners) {
+      and.push({ application: { details: { kfsLender: { in: nbfcPartners } } } });
+    }
+
     const repayByRange = parseExportDateRange(query.repayBy, 'repayBy');
     if (repayByRange) {
       and.push({ loanMaturityDate: { gte: repayByRange.start, lte: repayByRange.end } });
@@ -589,6 +601,11 @@ export class LosLoanService {
     const mobile = query.mobile?.trim();
     if (mobile) {
       and.push({ customer: { mobileNumber: { contains: mobile } } });
+    }
+
+    const utr = query.utr?.trim();
+    if (utr) {
+      and.push({ utr: { contains: utr } });
     }
 
     return and.length > 0 ? { AND: and } : {};
@@ -654,6 +671,7 @@ export class LosLoanService {
                 expectedRepaymentDate: true,
                 loanDocumentsAcceptedAt: true,
                 keyFactPdfRelativePath: true,
+                kfsLender: true,
                 reasonForLoan: { select: { name: true } },
               },
             },
@@ -887,6 +905,7 @@ export class LosLoanService {
         loan.application.applicationStatus.name,
         loan.application.applicationStatus.displayName,
       ),
+      ...nbfcPartnerFromCode(details?.kfsLender),
       loanDocumentsAcceptedAt: details?.loanDocumentsAcceptedAt?.toISOString() ?? null,
       keyFactReady: Boolean(details?.keyFactPdfRelativePath?.trim()),
       isNocSent: loan.isNocSent === true,

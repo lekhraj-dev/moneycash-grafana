@@ -71,19 +71,18 @@ export async function approveAadhaarNameMatch(
   );
 }
 
-// Easebuzz LOS disburse disabled.
-// export async function disburseApplication(
-//   token: string,
-//   applicationUuid: string,
-// ): Promise<DisburseApplicationResult> {
-//   return authorizedLosRequest(
-//     token,
-//     `/applications/${encodeURIComponent(applicationUuid)}/disburse`,
-//     { method: 'POST' },
-//     'Failed to disburse loan.',
-//     90_000,
-//   );
-// }
+export async function disburseApplication(
+  token: string,
+  applicationUuid: string,
+): Promise<DisburseApplicationResult> {
+  return authorizedLosRequest(
+    token,
+    `/applications/${encodeURIComponent(applicationUuid)}/disburse`,
+    { method: 'POST' },
+    'Failed to disburse loan.',
+    90_000,
+  );
+}
 
 export type DisbursalStatusCheckOutcome =
   | 'disbursed'

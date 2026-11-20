@@ -5,7 +5,7 @@
 model Application {
   id                    BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
   uuid                  String    @unique @default(uuid()) @db.Char(36)
-  /// Public alphanumeric reference (exactly 12 chars, e.g. APP2026K7M2Q). Same value as `lead.lead_id`; becomes loan_number at disbursement.
+  /// Public alphanumeric reference (exactly 12 chars). New ids use MCA (e.g. MCA2026K7M2Q); stored ids may start with APP. Same value as `lead.lead_id`; becomes loan_number at disbursement.
   applicationNumber     String    @unique @map("application_number") @db.VarChar(12)
   customerId            BigInt    @map("customer_id") @db.UnsignedBigInt
   leadId                BigInt    @map("lead_id") @db.UnsignedBigInt
@@ -65,6 +65,8 @@ model ApplicationDetail {
   /// Customer agreed to loan docs on /loan-documents (no OTP). OTP acceptance is loanDocumentsAcceptedAt.
   loanDocumentsReviewedAt      DateTime?              @map("loan_documents_reviewed_at") @db.DateTime(3)
   loanDocumentsReviewedIp      String?                @map("loan_documents_reviewed_ip") @db.VarChar(45)
+  /// Sanction cum KFS letterhead. AASRA when the KYC-letter checkbox was already saved; ZONEX otherwise.
+  kfsLender                    KfsLender              @default(ZONEX) @map("kfs_lender")
   pennyDropAttempts            Int                    @default(0) @map("penny_drop_attempts") @db.SmallInt
   pennyDropVendorJson          Json?                  @map("penny_drop_vendor_json")
   /// Easebuzz unique_request_number for the latest disbursement payout.

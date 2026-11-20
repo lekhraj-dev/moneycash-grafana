@@ -4,6 +4,7 @@ import { LeadAttributionChannel, LeadSourceType, Prisma, type PrismaClient } fro
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
 import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
+import { kfsLenderCodesFromFilter, nbfcPartnerFromCode } from '../../../common/constants/loan-document.constants';
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
 import { attributionOwnerSourceLabel } from '../../../common/lead/lead-attribution.util';
 import { generateLeadNumber } from '../../../common/loan/application-number.util';
@@ -19,7 +20,7 @@ import { SmsService } from '../../../common/sms/sms.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { formatLosPersonName } from '../format-los-person-name';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
-import { TENACIO_SERVICE_PAN_NAME_DOB } from '../../../common/vendor/tenacio/tenacio-client.service';
+import { panNsdlVendorServiceNames } from '../../../common/vendor/pan-nsdl-snapshot.util';
 import { resolveCibilVendorDisplayName } from '../../../common/vendor/cibil-vendor.util';
 import {
   exportNumberRangeBounds,
@@ -76,13 +77,7 @@ function bureauFetchedStatusLabel(code: number): string {
   }
 }
 
-function panNsdlServiceNames(): string[] {
-  return [...new Set(
-    [(process.env.TENACIO_PAN_NSDL_SERVICE ?? '').trim(), TENACIO_SERVICE_PAN_NAME_DOB].filter(Boolean),
-  )];
-}
-
-/** Reads Tenacio NSDL `data.nameMatch` from a stored vendor_api_log payload. */
+/** Reads PAN NSDL `data.nameMatch` from a stored vendor_api_log payload. */
 function extractNsdlNameMatch(payload: unknown): boolean | null {
   if (!payload || typeof payload !== 'object') return null;
   const root = payload as Record<string, unknown>;
@@ -220,6 +215,7 @@ const LEAD_DUMP_HEADERS = [
   'Occupation',
   'City',
   'Customer type',
+  'NBFC',
   'Status',
   'Rejection reason',
   'Rejection note',
@@ -279,7 +275,7 @@ export class LosLeadService {
       take: 1,
       select: {
         applicationNumber: true,
-        details: { select: { emailId: true } },
+        details: { select: { emailId: true, kfsLender: true } },
       },
     },
   } satisfies Prisma.LeadInclude;
@@ -293,6 +289,7 @@ export class LosLeadService {
     const cibilScore = detail?.bureauReport?.cibilScore ?? null;
     const customerType = lead.customerType.customerTypeKey;
     const customerTypeLabel = lead.customerType.displayName;
+    const nbfc = nbfcPartnerFromCode(lead.applications[0]?.details?.kfsLender);
     const ownerSource = attributionOwnerSourceLabel(
       lead.attributionChannel,
       ownerUtm?.utmSource,
@@ -314,6 +311,8 @@ export class LosLeadService {
       cibilScore,
       customerType,
       customerTypeLabel: customerTypeLabel,
+      kfsLender: nbfc.kfsLender,
+      nbfcName: nbfc.nbfcName,
       panVerified: detail?.panVerified ?? 0,
       panVerifiedLabel: panVerifiedStatusLabel(detail?.panVerified ?? 0),
       rejectionReason: toRejectionReasonDto(lead.rejectionReason),
@@ -464,6 +463,7 @@ export class LosLeadService {
           lead.occupation,
           lead.city,
           lead.customerTypeLabel,
+          lead.nbfcName,
           lead.statusLabel,
           lead.rejectionReason?.label ?? null,
           lead.leadStatusNote,
@@ -532,6 +532,11 @@ export class LosLeadService {
       and.push({ customerType: { customerTypeKey: { in: customerTypes } } });
     }
 
+    const nbfcPartners = kfsLenderCodesFromFilter(query.nbfc);
+    if (nbfcPartners) {
+      and.push({ applications: { some: { details: { kfsLender: { in: nbfcPartners } } } } });
+    }
+
     const panVerifiedValues = parseExportMultiSelect(query['pan-verified']).map(Number);
     if (panVerifiedValues.length > 0) {
       if (panVerifiedValues.some((value) => !Number.isInteger(value))) {
@@ -591,12 +596,12 @@ export class LosLeadService {
         applications: {
           include: {
             applicationStatus: { select: { name: true, displayName: true } },
-            details: { select: { selectedLoanAmount: true, expectedRepaymentDays: true, emailId: true } },
+            details: { select: { selectedLoanAmount: true, expectedRepaymentDays: true, emailId: true, kfsLender: true } },
           },
           orderBy: { createdAt: 'desc' },
         },
         vendorApiLogs: {
-          where: { serviceName: { in: panNsdlServiceNames() } },
+          where: { serviceName: { in: panNsdlVendorServiceNames() } },
           orderBy: [{ respondedAt: 'desc' }, { id: 'desc' }],
           take: 1,
           select: { responsePayload: true },
@@ -618,6 +623,7 @@ export class LosLeadService {
       ownerUtm?.utmSource,
       lead.source?.name,
     );
+    const nbfc = nbfcPartnerFromCode(lead.applications[0]?.details?.kfsLender);
 
     return {
       uuid: lead.uuid,
@@ -637,6 +643,8 @@ export class LosLeadService {
       rejectionReason: toRejectionReasonDto(lead.rejectionReason),
       sourceName: lead.source?.name ?? null,
       sourceType: lead.source?.type ?? null,
+      kfsLender: nbfc.kfsLender,
+      nbfcName: nbfc.nbfcName,
       attributionChannel: lead.attributionChannel,
       ownerSource,
       latestSource: lead.latestSource,
@@ -685,16 +693,21 @@ export class LosLeadService {
             vendorName: resolveCibilVendorDisplayName({ storedVendorName: currentBureau.vendorName }),
           }
         : null,
-      applications: lead.applications.map((application) => ({
-        uuid: application.uuid,
-        applicationNumber: application.applicationNumber,
-        statusCode: application.applicationStatus.name,
-        statusLabel: displayName(application.applicationStatus.name, application.applicationStatus.displayName),
-        loanAmount: application.details?.selectedLoanAmount?.toString() ?? null,
-        loanTenure: application.details?.expectedRepaymentDays ?? null,
-        createdAt: application.createdAt.toISOString(),
-        updatedAt: application.updatedAt.toISOString(),
-      })),
+      applications: lead.applications.map((application) => {
+        const applicationNbfc = nbfcPartnerFromCode(application.details?.kfsLender);
+        return {
+          uuid: application.uuid,
+          applicationNumber: application.applicationNumber,
+          statusCode: application.applicationStatus.name,
+          statusLabel: displayName(application.applicationStatus.name, application.applicationStatus.displayName),
+          loanAmount: application.details?.selectedLoanAmount?.toString() ?? null,
+          loanTenure: application.details?.expectedRepaymentDays ?? null,
+          kfsLender: applicationNbfc.kfsLender,
+          nbfcName: applicationNbfc.nbfcName,
+          createdAt: application.createdAt.toISOString(),
+          updatedAt: application.updatedAt.toISOString(),
+        };
+      }),
     };
   }
 

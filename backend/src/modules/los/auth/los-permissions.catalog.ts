@@ -87,7 +87,7 @@ export const LOS_PERMISSION_CATALOG: readonly LosPermissionDefinition[] = [
   { key: P.APPLICATIONS_APPROVE_AUTO_APPROVED, module: 'Applications', label: 'Approve auto-approved', description: 'Promote AUTO_APPROVED applications to APPROVED after eSign auto-approve gates passed.', defaultGrant: 'admin' },
   { key: P.APPLICATIONS_RETRY_STEPS, module: 'Applications', label: 'Grant KYC / bank retries', description: 'Enable re-KYC and Aadhaar re-attempts, and grant customers a penny-drop re-attempt.', defaultGrant: 'admin' },
   { key: P.APPLICATIONS_RECHECK_BANK, module: 'Applications', label: 'Recheck bank details', description: 'Re-run penny drop on the last submitted bank account (Recheck button).', defaultGrant: 'team_lead' },
-  { key: P.APPLICATIONS_BULK_DISBURSALS, module: 'Applications', label: 'Bulk disbursal tools', description: 'Bulk disbursal status checks and manual disbursal download / upload.', defaultGrant: 'admin' },
+  { key: P.APPLICATIONS_BULK_DISBURSALS, module: 'Applications', label: 'Bulk disbursal tools', description: 'Bulk disbursal status checks, manual disbursal download / upload, and marking rejected cases disbursed.', defaultGrant: 'admin' },
 
   { key: P.CIBIL_CHECK, module: 'Credit Bureau', label: 'Check CIBIL score', description: 'Pull CIBIL and run production post-BRE from LOS.', defaultGrant: 'admin' },
   { key: P.RECORDS_MARK_INTERNAL_TESTING, module: 'Leads & Applications', label: 'Mark internal testing', description: 'Flag a lead or application as internal testing.', defaultGrant: 'admin' },
@@ -112,7 +112,7 @@ export const LOS_PERMISSION_CATALOG: readonly LosPermissionDefinition[] = [
   { key: P.ROLES_MANAGE_PERMISSIONS, module: 'Team', label: 'Manage role permissions', description: 'Choose which permissions each role has.', defaultGrant: 'admin' },
 
   { key: P.MASTERS_MANAGE, module: 'Configuration', label: 'Manage masters & settings', description: 'Configuration, Sources & UTM: edit masters, settings, SMS templates and vendor APIs.', defaultGrant: 'admin' },
-  { key: P.BRE_MANAGE, module: 'BRE', label: 'Manage BRE', description: 'Edit eligibility criteria, credit limit tiers, negative lists, and mobiles that skip post-BRE.', defaultGrant: 'admin' },
+  { key: P.BRE_MANAGE, module: 'BRE', label: 'Manage BRE', description: 'Edit eligibility criteria, credit limit tiers, mobiles that skip post-BRE, and negative pincode / city / state lists.', defaultGrant: 'admin' },
   { key: P.BRE_POST_BUREAU_CHECK, module: 'BRE', label: 'Run post-bureau check', description: 'Run the post-bureau BRE check on a CIBIL report.', defaultGrant: 'agent' },
   { key: P.DEVELOPER_TOOLS_ACCESS, module: 'Developer Tool', label: 'Use developer tools', description: 'Vendor API logs and vendor / BRE test tools.', defaultGrant: 'admin' },
 ];

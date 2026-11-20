@@ -29,6 +29,7 @@ import {
 import { isCustomerSessionRequiredMessage } from '@/lib/customer-session-required';
 import { cn } from '@/lib/cn';
 import { formatIsoDateDdMmYyyy } from '@/lib/format-date';
+import { openRazorpayCheckout } from '@/lib/razorpay-checkout';
 
 type AccountTab = 'overview' | 'history';
 
@@ -484,6 +485,17 @@ function ActiveLoanCard({
       const result = await initiateCustomerRepayment(loan.applicationUuid, amountInr);
       if (!result?.success) {
         setPayError('Payment was unsuccessful. Please try again.');
+        return;
+      }
+      if (result.vendor === 'razorpay') {
+        if (!result.razorpay) {
+          await refresh();
+          onPaid?.();
+          return;
+        }
+        await openRazorpayCheckout(loan.applicationUuid, result.razorpay);
+        await refresh();
+        onPaid?.();
         return;
       }
       if (result.paymentUrl) {

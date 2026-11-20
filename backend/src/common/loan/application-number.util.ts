@@ -5,19 +5,22 @@ import { randomBytes } from 'node:crypto';
  * `application.application_number` and `loan_account.loan_number`.
  *
  * Format (exactly 12 alphanumeric chars, no hyphens):
- *   APP + YYYY + 5 chars from [A-HJ-NP-Z2-9] (excludes I/O/0/1)
+ *   MCA + YYYY + 5 chars from [A-HJ-NP-Z2-9] (excludes I/O/0/1)
+ * Ids already stored may still use the legacy APP prefix.
  *
- * Example: `APP2026K7M2Q`
+ * Example: `MCA2026K7M2Q`
  */
-export const APPLICATION_NUMBER_PREFIX = 'APP';
+export const APPLICATION_NUMBER_PREFIX = 'MCA';
+/** Prefix on journey ids allocated before the MCA switch. Not used for new ids. */
+export const LEGACY_APPLICATION_NUMBER_PREFIX = 'APP';
 export const APPLICATION_NUMBER_SUFFIX_LENGTH = 5;
-/** Exact length of every application number (APP + YYYY + suffix). */
+/** Exact length of every application number (prefix + YYYY + suffix). */
 export const APPLICATION_NUMBER_LENGTH = 12;
 export const APPLICATION_NUMBER_MAX_LENGTH = APPLICATION_NUMBER_LENGTH;
 
 const SUFFIX_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const APPLICATION_NUMBER_PATTERN = new RegExp(
-  `^${APPLICATION_NUMBER_PREFIX}\\d{4}[A-HJ-NP-Z2-9]{${APPLICATION_NUMBER_SUFFIX_LENGTH}}$`,
+  `^(?:${APPLICATION_NUMBER_PREFIX}|${LEGACY_APPLICATION_NUMBER_PREFIX})\\d{4}[A-HJ-NP-Z2-9]{${APPLICATION_NUMBER_SUFFIX_LENGTH}}$`,
 );
 
 function randomSuffix(length: number): string {
@@ -46,7 +49,7 @@ export function generateLeadNumber(now: Date = new Date()): string {
   return generateApplicationNumber(now);
 }
 
-/** True when the value is a public journey ID (`APP` + year + 5 chars). */
+/** True when the value is a public journey ID (`MCA` or legacy `APP` + year + 5 chars). */
 export function isApplicationNumber(value: string): boolean {
   return APPLICATION_NUMBER_PATTERN.test(value.trim().toUpperCase());
 }
@@ -68,10 +71,10 @@ export function loanAccountNumberForApplication(applicationNumber: string): stri
   return value;
 }
 
-/** Stable backfill shape for existing rows (unique by numeric id). */
+/** Stable backfill shape for existing rows (unique by numeric id). Always uses the legacy APP prefix. */
 export function applicationNumberFromLegacyId(id: bigint | number, createdAt: Date): string {
   const year = createdAt.getUTCFullYear();
   const base36 = BigInt(id).toString(36).toUpperCase().padStart(APPLICATION_NUMBER_SUFFIX_LENGTH, '0');
   const suffix = base36.slice(-APPLICATION_NUMBER_SUFFIX_LENGTH);
-  return `${APPLICATION_NUMBER_PREFIX}${year}${suffix}`;
+  return `${LEGACY_APPLICATION_NUMBER_PREFIX}${year}${suffix}`;
 }
