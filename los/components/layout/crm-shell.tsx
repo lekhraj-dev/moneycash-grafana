@@ -238,6 +238,7 @@ const BREADCRUMBS: Record<string, string> = {
   '/developer-tools/get-payment-status': 'Get Payment Status',
   '/developer-tools/check-disbursement-status': 'Check Disbursement Status',
   '/developer-tools/vendor-api-logs': 'Vendor API Logs',
+  '/developer-tools/vendor-api-stats': 'Vendor API stats',  // Added by lekh
   ...Object.fromEntries(ELIGIBILITY_SECTION_DEFINITIONS.map((item) => [item.href, item.label])),
   '/eligibility-criteria/credit-limit-eligibility-check': 'Credit Limit Tier',
 };

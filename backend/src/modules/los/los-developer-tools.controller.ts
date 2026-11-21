@@ -38,6 +38,9 @@ import { LosNameMatchDevToolsService } from './services/los-name-match-dev-tools
 import { LosPanDevToolsService } from './services/los-pan-dev-tools.service';
 import { LosTenacioFaceDevToolsService } from './services/los-tenacio-face-dev-tools.service';
 import { EXPORT_FILTER_KEYS, LosVendorApiLogService } from './services/los-vendor-api-log.service';
+import { VendorApiLogStatsQueryDto } from './dto/vendor-api-log-stats-query.dto';
+import { LosVendorApiLogStatsService } from './services/los-vendor-api-log-stats.service';
+
 import {
   buildFilteredExportFilename,
   cleanExportFilterValue,
@@ -72,7 +75,8 @@ export class LosDeveloperToolsController {
     private readonly tenacioFaceDevTools: LosTenacioFaceDevToolsService,
     private readonly easebuzzDevTools: LosEasebuzzDevToolsService,
     private readonly vendorApiLogs: LosVendorApiLogService,
-  ) {}
+    private readonly vendorApiLogStats: LosVendorApiLogStatsService,
+  ) { }
 
   @Get('vendor-api-logs')
   @ApiOperation({
@@ -109,6 +113,11 @@ export class LosDeveloperToolsController {
   @ApiOperation({ summary: 'Distinct provider/service names for the Vendor API Logs filter dropdowns' })
   getVendorApiLogFilterOptions() {
     return this.vendorApiLogs.listFilterOptions();
+  }
+
+  @Get('vendor-api-logs/stats')         
+  getVendorApiLogStats(@Query() query: VendorApiLogStatsQueryDto) {
+    return this.vendorApiLogStats.getStats(query);
   }
 
   @Get('vendor-api-logs/:uuid')
