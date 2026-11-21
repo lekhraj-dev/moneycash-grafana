@@ -8,12 +8,26 @@ import {
   LOS_LISTING_PAGE_SIZE_OPTIONS,
   type ColumnFilters,
   type DataTableColumn,
+  type DataTableRowKey,
   type SortState,
 } from '@/components/ui/data-table';
 import { CIBIL_SCORE_RANGE_FILTER } from '@/lib/constants/cibil-score-filter';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
-import { getNewLeads, downloadLeadsExport, getMasters, markLeadInternalTesting, type LosLead } from '@/lib/api';
-import { LOS_PERMISSIONS } from '@/lib/permissions';
+import {
+  checkLeadCibilScore,
+  getNewLeads,
+  downloadLeadsExport,
+  getMasters,
+  markLeadInternalTesting,
+  type LosLead,
+} from '@/lib/api';
+import {
+  formatBulkRecheckCibilSummary,
+  isRecoverableBureauSoftPullRejectionRow,
+  runBulkRecheckCibil,
+  type BulkRecheckCibilSummary,
+} from '@/lib/bureau-soft-pull';
+import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { formatCibilScoreLabel, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
 import { getLosToken as getToken } from '@/lib/auth';
 import { formatPersonName } from '@/lib/format-person-name';
@@ -162,6 +176,9 @@ export function LeadsPanel() {
   const [occupationNames, setOccupationNames] = useState<string[]>([]);
   const [masterCities, setMasterCities] = useState<string[]>([]);
   const [busyUuid, setBusyUuid] = useState<string | null>(null);
+  const [selectedRows, setSelectedRows] = useState<Map<string, LosLead>>(() => new Map());
+  const [cibilRecheckProgress, setCibilRecheckProgress] = useState<{ done: number; total: number } | null>(null);
+  const [cibilRecheckSummary, setCibilRecheckSummary] = useState<BulkRecheckCibilSummary | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(LOS_LISTING_PAGE_SIZE);
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
@@ -169,6 +186,20 @@ export function LeadsPanel() {
   const debouncedFilters = useDebouncedValue(filters, 300);
   const requestSeq = useRef(0);
   const canMarkTesting = useCanMarkInternalTesting();
+  const canRecheckCibil = useLosPermission(LOS_PERMISSIONS.CIBIL_CHECK);
+  const selectedKeys = useMemo(() => new Set<DataTableRowKey>(selectedRows.keys()), [selectedRows]);
+  const selectedLeads = useMemo(() => [...selectedRows.values()], [selectedRows]);
+  const selectedSoftPullRecheck = useMemo(
+    () =>
+      selectedLeads.filter((row) =>
+        isRecoverableBureauSoftPullRejectionRow({
+          leadStatusCode: row.statusCode,
+          rejectionReasonCode: row.rejectionReason?.code,
+          leadStatusNote: row.leadStatusNote,
+        }),
+      ),
+    [selectedLeads],
+  );
 
   const loadLeads = useCallback(async () => {
     const seq = ++requestSeq.current;
@@ -197,6 +228,17 @@ export function LeadsPanel() {
       setPanVerified(leadsRes.panVerified);
       setHighCibil(leadsRes.highCibil);
       if (leadsRes.page !== page) setPage(leadsRes.page);
+      setSelectedRows((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const next = new Map(prev);
+        for (const row of leadsRes.leads) {
+          if (!next.has(row.uuid)) continue;
+          next.set(row.uuid, row);
+          changed = true;
+        }
+        return changed ? next : prev;
+      });
     } catch (err) {
       if (seq !== requestSeq.current) return;
       setFetchError(err instanceof Error ? err.message : 'Failed to load leads');
@@ -252,6 +294,29 @@ export function LeadsPanel() {
       setBusyUuid(null);
     }
   }, [loadLeads]);
+
+  const recheckSelectedCibil = useCallback(async () => {
+    const token = getToken();
+    if (!token) {
+      setFetchError('Session expired — please log in again.');
+      return;
+    }
+    const targets = selectedSoftPullRecheck;
+    if (targets.length === 0) return;
+
+    setCibilRecheckSummary(null);
+    setCibilRecheckProgress({ done: 0, total: targets.length });
+    const summary = await runBulkRecheckCibil({
+      targets,
+      onProgress: (done, total) => setCibilRecheckProgress({ done, total }),
+      check: (lead) => checkLeadCibilScore(token, lead.uuid),
+      labelOf: (lead) => lead.leadNumber,
+    });
+    setCibilRecheckProgress(null);
+    setCibilRecheckSummary(summary);
+    setSelectedRows(new Map());
+    await loadLeads();
+  }, [selectedSoftPullRecheck, loadLeads]);
 
   const occupationOptions = useMemo(() => namedOptions(occupationNames), [occupationNames]);
   const cityOptions = useMemo(() => namedOptions(masterCities), [masterCities]);
@@ -501,10 +566,57 @@ export function LeadsPanel() {
         </div>
       )}
 
+      {cibilRecheckSummary ? (
+        <div className="flex items-start gap-3 rounded-[12px] border border-[rgba(20,150,243,0.22)] bg-[rgba(20,150,243,0.06)] px-4 py-3 text-[0.82rem] text-brand-text">
+          <div className="min-w-0 flex-1">
+            <p className="m-0 font-bold">
+              Rechecked CIBIL for {cibilRecheckSummary.checked}: {formatBulkRecheckCibilSummary(cibilRecheckSummary)}.
+            </p>
+            {cibilRecheckSummary.errors.length > 0 ? (
+              <ul className="m-0 mt-1.5 list-disc pl-5 text-[0.78rem] text-[#8d3434]">
+                {cibilRecheckSummary.errors.map((e) => (
+                  <li key={e.label}>
+                    <span className="font-mono font-semibold">{e.label}</span>: {e.message}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={() => setCibilRecheckSummary(null)}
+            className="cursor-pointer border-0 bg-transparent p-0 text-[0.9rem] font-bold text-brand-muted hover:text-brand-text"
+            aria-label="Dismiss"
+          >
+            ✕
+          </button>
+        </div>
+      ) : null}
+
       <DataTable
         items={leads}
         columns={columns}
         getRowKey={(lead) => lead.uuid}
+        selectedKeys={canRecheckCibil ? selectedKeys : undefined}
+        onSelectedKeysChange={
+          canRecheckCibil
+            ? (keys) => {
+                setSelectedRows((prev) => {
+                  const next = new Map<string, LosLead>();
+                  for (const key of keys) {
+                    const id = String(key);
+                    const fromPage = leads.find((row) => row.uuid === id);
+                    if (fromPage) next.set(id, fromPage);
+                    else {
+                      const kept = prev.get(id);
+                      if (kept) next.set(id, kept);
+                    }
+                  }
+                  return next;
+                });
+              }
+            : undefined
+        }
         entityLabel="leads"
         variant="queue"
         tableId="leads"
@@ -538,6 +650,36 @@ export function LeadsPanel() {
         }}
         toolbarActions={
           <div className="flex items-center gap-2">
+            {canRecheckCibil && selectedRows.size > 0 ? (
+              <span className="whitespace-nowrap text-[0.78rem] font-semibold text-brand-muted">
+                {selectedRows.size} selected
+                <button
+                  type="button"
+                  onClick={() => setSelectedRows(new Map())}
+                  disabled={cibilRecheckProgress != null}
+                  className="ml-1.5 cursor-pointer border-0 bg-transparent p-0 text-[0.78rem] font-bold text-brand-blue hover:underline disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Clear
+                </button>
+              </span>
+            ) : null}
+            {canRecheckCibil && selectedSoftPullRecheck.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => void recheckSelectedCibil()}
+                disabled={cibilRecheckProgress != null}
+                title={
+                  selectedSoftPullRecheck.length < selectedLeads.length
+                    ? `Recheck CIBIL for ${selectedSoftPullRecheck.length} Bureau soft-pull failed ${selectedSoftPullRecheck.length === 1 ? 'lead' : 'leads'}; ${selectedLeads.length - selectedSoftPullRecheck.length} other selected will be skipped`
+                    : `Recheck CIBIL and run post-BRE for ${selectedSoftPullRecheck.length} selected ${selectedSoftPullRecheck.length === 1 ? 'lead' : 'leads'}`
+                }
+                className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(245,158,11,0.4)] bg-[rgba(245,158,11,0.08)] px-3 text-[0.8rem] font-bold text-[#b45309] transition-colors hover:bg-[rgba(245,158,11,0.14)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[rgba(245,158,11,0.08)]"
+              >
+                {cibilRecheckProgress
+                  ? `Rechecking CIBIL ${cibilRecheckProgress.done}/${cibilRecheckProgress.total}…`
+                  : `Recheck CIBIL (${selectedSoftPullRecheck.length})`}
+              </button>
+            ) : null}
             <DownloadDumpButton
               filtersActive={filtersActive}
               loading={loading || filters !== debouncedFilters}
