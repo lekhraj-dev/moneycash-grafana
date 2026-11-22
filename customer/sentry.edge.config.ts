@@ -1,4 +1,4 @@
-import { sentryDsn, sentryEnvironment, sentryTracesSampleRate } from './lib/sentry-env';
+import { sentryDataCollection, sentryDsn, sentryEnvironment, sentryTracesSampleRate } from './lib/sentry-env';
 
 const dsn = sentryDsn();
 
@@ -9,7 +9,7 @@ void import('@sentry/nextjs')
       enabled: Boolean(dsn),
       environment: sentryEnvironment(),
       tracesSampleRate: sentryTracesSampleRate(),
-      sendDefaultPii: false,
+      dataCollection: sentryDataCollection(),
     });
   })
   .catch(() => {

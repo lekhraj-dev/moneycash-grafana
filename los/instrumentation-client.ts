@@ -1,4 +1,4 @@
-import { sentryDsn, sentryEnvironment, sentryTracesSampleRate } from './lib/sentry-env';
+import { sentryDataCollection, sentryDsn, sentryEnvironment, sentryTracesSampleRate } from './lib/sentry-env';
 
 const dsn = sentryDsn();
 
@@ -27,7 +27,7 @@ async function initSentryClient() {
       enabled: Boolean(dsn),
       environment: sentryEnvironment(),
       tracesSampleRate: sentryTracesSampleRate(),
-      sendDefaultPii: false,
+      dataCollection: sentryDataCollection(),
       ignoreErrors: ['EmptyRanges'],
       integrations: [
         Sentry.replayIntegration({
