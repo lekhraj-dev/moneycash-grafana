@@ -8,8 +8,6 @@
       "DOM.Iterable"
     ],
     "strict": true,
-    "composite": true,
-    "declaration": true,
     "tsBuildInfoFile": "/tmp/moneyCash-customer.tsbuildinfo",
     "esModuleInterop": true,
     "jsx": "preserve",

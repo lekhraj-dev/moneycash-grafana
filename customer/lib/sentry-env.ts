@@ -26,3 +26,23 @@ export function sentryTracesSampleRate(): number {
   }
   return sentryEnvironment() === 'production' ? 0.1 : 1;
 }
+
+/**
+ * Sentry v11 collects more by default. Keep the restrictive v10 posture that
+ * `sendDefaultPii: false` previously implied (financial app).
+ */
+export function sentryDataCollection() {
+  return {
+    userInfo: false,
+    cookies: false,
+    httpHeaders: {
+      request: { deny: ['forwarded', '-ip', 'remote-', 'via', '-user'] },
+      response: { deny: ['forwarded', '-ip', 'remote-', 'via', '-user'] },
+    },
+    httpBodies: [],
+    urlQueryParams: { deny: ['forwarded', '-ip', 'remote-', 'via', '-user'] },
+    genAI: { inputs: false, outputs: false },
+    databaseQueryData: false,
+    graphQL: { document: false, variables: false },
+  } as const;
+}

@@ -1,6 +1,9 @@
 # ── Stage 0: Base (pins npm for every stage) ──
 FROM node:22-trixie-slim AS base
-RUN npm install -g npm@12.2.1 --no-audit --no-fund
+# Slim images exclude /usr/share/man; xz-utils then warns in update-alternatives.
+# Re-include man1 for apt installs (stripped again in the runner stage).
+RUN printf 'path-include /usr/share/man/man1/*\n' > /etc/dpkg/dpkg.cfg.d/include-man1 \
+    && npm install -g npm@12.2.1 --no-audit --no-fund
 
 # ── Stage 1: Build ──
 FROM base AS builder
@@ -34,6 +37,8 @@ RUN npm prune --omit=dev
 # Pinned build with a checksum: a changed download fails the image build.
 # To update, change the version in the URL and replace the SHA-256 together.
 FROM node:22-trixie-slim AS chrome
+# Same man1 include as base — this stage does not inherit from base.
+RUN printf 'path-include /usr/share/man/man1/*\n' > /etc/dpkg/dpkg.cfg.d/include-man1
 ADD --checksum=sha256:547dcd374e02961bf998f6046a267644f8502225c36bb78ca307dab32a0b3eb4 \
     https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.80/linux64/chrome-headless-shell-linux64.zip \
     /tmp/chrome.zip
@@ -43,6 +48,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip \
 # ── Stage 3: Production runtime ──
 FROM node:22-trixie-slim AS runner
 WORKDIR /app
+
+# Same man1 include as base — this stage does not inherit from base.
+RUN printf 'path-include /usr/share/man/man1/*\n' > /etc/dpkg/dpkg.cfg.d/include-man1
 
 # Package managers are build-time only; dropping them removes their bundled
 # dependencies from the runtime image and from image scans.
@@ -81,11 +89,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     libstdc++6 \
     && apt-get upgrade -y --no-install-recommends \
     && dpkg --purge --force-depends \
-       mesa-libgallium libllvm19 libxml2 libelf1t64
+       mesa-libgallium libllvm19 libxml2 libelf1t64 \
+    && rm -rf /usr/share/man
 
 # Separate step: apt's purge script cannot delete /var/cache/apt while it is a cache mount.
+# Also remove leftover apt dirs so dpkg does not warn that /var/log/apt and
+# /etc/apt/sources.list.d are non-empty.
 RUN dpkg --purge --force-depends --force-remove-essential apt libapt-pkg7.0 \
-    && rm -rf /var/lib/apt /var/cache/apt
+    && rm -rf /var/lib/apt /var/cache/apt /var/log/apt /etc/apt
 
 # `apt-get upgrade` pulls Debian security fixes newer than the base image.
 # The purge removes packages the API never loads, so they are not in image scans:

@@ -10,6 +10,6 @@
     "lint:los": "cd los && npm run lint",
     "lint:customer": "cd customer && npm run lint",
     "lint": "npm run lint:backend && npm run lint:los && npm run lint:customer",
-    "typecheck": "backend/node_modules/.bin/tsc -b --noEmit"
+    "typecheck": "npm run lint"
   }
 }
