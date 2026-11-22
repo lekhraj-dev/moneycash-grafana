@@ -12,10 +12,10 @@ export class WafModule implements NestModule {
       .apply(WafMiddleware)
       .exclude(
         { path: 'docs', method: RequestMethod.ALL },
-        { path: 'docs/(.*)', method: RequestMethod.ALL },
+        { path: 'docs/{*path}', method: RequestMethod.ALL },
         { path: 'health', method: RequestMethod.ALL },
         { path: 'api/health', method: RequestMethod.ALL },
       )
-      .forRoutes('*');
+      .forRoutes('{*path}');
   }
 }

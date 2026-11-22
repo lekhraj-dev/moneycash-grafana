@@ -74,6 +74,44 @@ docker compose exec backend node scripts/ensure-puppeteer-chrome.mjs --check && 
 docker compose exec backend tail -f .cache/puppeteer-setup.log
 ```
 
+### Docker (production image)
+
+`backend/Dockerfile` does not install Debian's `chromium` package. The `chrome` stage downloads a pinned Chrome for Testing `chrome-headless-shell` build (`linux64`) and verifies it with a SHA-256 checksum. It is copied to `/opt/chrome`, and `PUPPETEER_EXECUTABLE_PATH` points to `/opt/chrome/chrome-headless-shell`.
+
+Chrome is not updated automatically, and Docker Scout may not scan this binary, so a clean scan does not prove Chrome is current. Scout also misses OS findings: it reports 0 for the distroless Customer and LOS images, so check images with a second scanner such as Grype. Keep the version up to date by hand:
+
+1. Pick the latest stable version from the [known-good versions list](https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json).
+2. Get the SHA-256 of its `chrome-headless-shell` `linux64` zip:
+
+```powershell
+$version = "<VERSION>"
+$url = "https://storage.googleapis.com/chrome-for-testing-public/$version/linux64/chrome-headless-shell-linux64.zip"
+$file = "$env:TEMP\chrome-headless-shell-linux64.zip"
+Invoke-WebRequest $url -OutFile $file
+(Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+```
+
+3. In the `chrome` stage of `backend/Dockerfile`, update the version and the SHA-256 together. The hash must be lowercase.
+4. Build under a test tag, from the repository root:
+
+```powershell
+docker build --pull -t moneycash-api:chrome-test .\backend
+```
+
+5. Check that Chrome starts and has no missing libraries:
+
+```powershell
+docker run --rm --network none --entrypoint sh moneycash-api:chrome-test -c "/opt/chrome/chrome-headless-shell --version; ldd /opt/chrome/chrome-headless-shell | grep 'not found' || echo no-missing-libraries"
+```
+
+6. Before release, compare a real KFS and loan agreement with the current image: page count, fonts, Hindi text, NOC letter and digital signing with the real DSC. Then run `docker scout cves moneycash-api:chrome-test --only-severity critical,high`.
+
+If a new Chrome reports a missing library, add it to the `apt-get install` list in the runner stage. Do not add desktop packages such as GTK, because they can bring back packages like `libtiff6`. Keep `fontconfig` and the `fonts-*` packages: without them PDFs still generate, but fonts and text layout change. Always compare a real PDF with the current image, because a build or a "PDF generated" check will not catch this.
+
+The runner stage uses Debian trixie. It runs `apt-get upgrade`, then removes packages the API never loads: Mesa's software GPU driver (`mesa-libgallium`, `libllvm19`, `libxml2`, `libelf1t64`) and `apt`. Keep system OpenSSL (`libssl3t64`): Prisma's migrate `schema-engine` dynamically links `libssl.so.3` / `libcrypto.so.3`. Node and Chrome still use their own TLS for HTTP. `libgbm.so.1` only loads libgallium with dlopen for GPU rendering, and Chrome runs with `--disable-gpu`; fontconfig uses expat, not libxml2. The build fails if Chrome, libgbm, fontconfig, or the Prisma schema-engine has a missing library (`ldd`) or there is no Hindi font. Before release, also generate a real KFS or loan agreement PDF with the new image (step 6 above). If Puppeteer's launch flags change and `--disable-gpu` is removed, retest PDFs. The image has no package manager, so do not add `apt-get` steps after the purge.
+
+This applies to the production image only. `backend/Dockerfile.dev` still uses Debian's `chromium`, and PM2 servers follow the checklist below.
+
 ### VPS / staging checklist
 
 1. Run the setup script (installs Google Chrome + libraries on Ubuntu 24.04+):
