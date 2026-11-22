@@ -10,7 +10,7 @@ function withOptionalSentry(config: NextConfig): NextConfig {
   try {
     // Optional until `npm install` has pulled `@sentry/nextjs` into node_modules.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { withSentryConfig } = require('@sentry/nextjs') as {
+    const { withSentryConfig } = require('@sentry/nextjs/config') as {
       withSentryConfig: (cfg: NextConfig, opts: Record<string, unknown>) => NextConfig;
     };
     return withSentryConfig(config, {

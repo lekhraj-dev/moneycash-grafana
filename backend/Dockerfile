@@ -81,8 +81,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     libstdc++6 \
     && apt-get upgrade -y --no-install-recommends \
     && dpkg --purge --force-depends \
-       mesa-libgallium libllvm19 libxml2 libelf1t64 \
-       openssl openssl-provider-legacy libssl3t64
+       mesa-libgallium libllvm19 libxml2 libelf1t64
 
 # Separate step: apt's purge script cannot delete /var/cache/apt while it is a cache mount.
 RUN dpkg --purge --force-depends --force-remove-essential apt libapt-pkg7.0 \
@@ -93,19 +92,13 @@ RUN dpkg --purge --force-depends --force-remove-essential apt libapt-pkg7.0 \
 # - mesa-libgallium, libllvm19, libxml2, libelf1t64: Mesa's software GPU driver. libgbm.so.1
 #   does not link it (it loads it with dlopen for GPU rendering only), and Chrome runs with
 #   --disable-gpu. fontconfig uses expat, not libxml2.
-# - openssl, libssl3t64: Node and Chrome bundle their own TLS. Only apt, the openssl CLI and
-#   coreutils' *sum tools link the system libssl.
+# Keep system OpenSSL (libssl3t64): Prisma's migrate schema-engine dynamically links
+# libssl.so.3 / libcrypto.so.3. Node and Chrome still use their own TLS stacks for HTTP.
 # - apt: build-time only. Do not add apt-get after this line; the image has no package manager.
-# The checks below fail the build if this leaves Chrome, libgbm or fontconfig with a
-# missing library, or no Hindi font.
+# The checks below fail the build if this leaves Chrome, libgbm, fontconfig, or the Prisma
+# schema-engine with a missing library, or no Hindi font.
 
 COPY --from=chrome /opt/chrome-headless-shell-linux64 /opt/chrome
-
-# Fail the build if Chrome (or a library it loads) has a missing shared library,
-# or fontconfig has no Hindi font.
-RUN missing="$(for f in /opt/chrome/chrome-headless-shell /usr/lib/x86_64-linux-gnu/libgbm.so.1 /usr/lib/x86_64-linux-gnu/libfontconfig.so.1; do ldd "$f" | grep 'not found'; done || true)" \
-    && if [ -n "$missing" ]; then echo "Missing libraries:"; echo "$missing"; exit 1; fi \
-    && fc-list :lang=hi family | grep -q . || { echo "fontconfig found no Hindi font"; exit 1; }
 
 ENV NODE_ENV=production
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
@@ -130,6 +123,15 @@ COPY --from=builder --chown=appuser:appuser /app/package.json ./
 
 # Copy assets (loan document templates, etc.)
 COPY --from=builder --chown=appuser:appuser /app/assets ./assets
+
+# Fail the build if Chrome, libgbm, fontconfig, or Prisma's migrate schema-engine has a
+# missing shared library, or fontconfig has no Hindi font. schema-engine is checked after
+# node_modules are copied because it lives under @prisma/engines.
+RUN schema_engine="$(ls /app/node_modules/@prisma/engines/schema-engine-* 2>/dev/null | head -n 1)" \
+    && if [ -z "$schema_engine" ]; then echo "Prisma schema-engine binary not found"; exit 1; fi \
+    && missing="$(for f in /opt/chrome/chrome-headless-shell /usr/lib/x86_64-linux-gnu/libgbm.so.1 /usr/lib/x86_64-linux-gnu/libfontconfig.so.1 "$schema_engine"; do ldd "$f" | grep 'not found'; done || true)" \
+    && if [ -n "$missing" ]; then echo "Missing libraries:"; echo "$missing"; exit 1; fi \
+    && fc-list :lang=hi family | grep -q . || { echo "fontconfig found no Hindi font"; exit 1; }
 
 # Signing PFX is not in the image. The API task writes it here at start.
 RUN install -d -o appuser -g appuser /app/storage/digital-signin
