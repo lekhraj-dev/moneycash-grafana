@@ -6,11 +6,11 @@ import type { VendorApiLogStatsQueryDto } from '../dto/vendor-api-log-stats-quer
 const MAX_RANGE_DAYS = 366;
 
 type Row = {
-  date: string; // 'YYYY-MM-DD' in IST
+  date: string;
   providerName: string;
   serviceName: string;
   httpStatus: number | null;
-  count: bigint | number; // MySQL COUNT(*) comes back as BigInt through Prisma
+  count: bigint | number; 
 };
 
 type Bucket = {
@@ -33,7 +33,6 @@ const emptyBucket = (): Bucket => ({
   noResponse: 0,
 });
 
-// One place that defines the rules, so cards, status table, service table and day table always agree.
 function add(b: Bucket, status: number | null, n: number) {
   b.total += n;
   if (status == null) {
@@ -73,7 +72,6 @@ export class LosVendorApiLogStatsService {
       }
     }
 
-    // Day boundaries are India midnight (IST has no DST). Prisma sends these Dates to MySQL as UTC.
     const startUtc = from ? new Date(`${from}T00:00:00+05:30`) : null;
     const endUtcExclusive = to ? new Date(Date.parse(`${to}T00:00:00+05:30`) + 86_400_000) : null;
 
@@ -84,8 +82,6 @@ export class LosVendorApiLogStatsService {
     if (endUtcExclusive) conds.push(Prisma.sql`requested_at < ${endUtcExclusive}`);
     const where = conds.length ? Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}` : Prisma.empty;
 
-    // MySQL. requested_at is stored in UTC, so +330 minutes gives the IST calendar day.
-    // Check the real column names via @map in schema.prisma if this errors.
     const rows = await this.prisma.read.$queryRaw<Row[]>(Prisma.sql`
       SELECT DATE_FORMAT(DATE_ADD(requested_at, INTERVAL 330 MINUTE), '%Y-%m-%d') AS date,
              provider_name AS providerName,
@@ -102,7 +98,6 @@ export class LosVendorApiLogStatsService {
     const byServiceMap = new Map<string, Bucket & { providerName: string; serviceName: string }>();
     const byStatusMap = new Map<string, number>();
 
-    // Pre-fill every day so days with zero calls still show up as a row.
     if (from && to) for (const d of eachDay(from, to)) byDayMap.set(d, emptyBucket());
 
     for (const r of rows) {
@@ -137,7 +132,7 @@ export class LosVendorApiLogStatsService {
         }))
         .sort((a, b) => b.total - a.total),
       byDay: [...byDayMap]
-        .sort(([a], [b]) => (a < b ? -1 : 1)) // oldest first; the panel reverses it
+        .sort(([a], [b]) => (a < b ? -1 : 1)) 
         .map(([date, b]) => ({ date, ...b })),
     };
   }

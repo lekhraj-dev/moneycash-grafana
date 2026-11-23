@@ -58,4 +58,4 @@ backend/storage/digital-signin/
 *.pfx
 *.p12
 
-docker.compose.override.yml
+docker-compose.override.yml
