@@ -118,6 +118,8 @@ export type CustomerSessionResponse =
       hasOpenLoan: boolean;
       /** True when empty profile fields were filled from a previous repaid (CLOSED) loan. */
       profilePrefillFromPriorApplication?: boolean;
+      /** Max digits for income / turnover / profit (backend `LEAD_INR_AMOUNT_MAX_DIGITS`). */
+      inrAmountMaxDigits?: number;
     }
   | { authenticated: false };
 
