@@ -911,7 +911,7 @@ export class LosDataController {
   @ApiOperation({
     summary: 'List applications for LOS application management',
     description:
-      'One page of the queue. Aadhaar JSON is not loaded; name-match and capture flags are read with JSON_EXTRACT. `piles` counts the three agent piles after the column filters (documents via lean stage classify, not a full-row scan).',
+      'One page of the queue. Aadhaar JSON is not loaded; name-match and capture flags are read with JSON_EXTRACT. `piles.needs` / `piles.ready` are SQL counts; `piles.documents` on Needs/Ready is the status candidate count (exact stage filter runs when pile=documents).',
   })
   applications(@Query() query: ListApplicationsQueryDto) {
     return this.losApplication.listApplications(query);

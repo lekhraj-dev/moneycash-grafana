@@ -834,8 +834,9 @@ export class LosApplicationService {
    * Stage, rejection reason, and the blank-name label are applied after mapping, same as the export.
    * Aadhaar JSON is not selected; capture and name-match flags come from JSON_EXTRACT.
    *
-   * Documents-pile membership depends on derived stage, so badge counts use a lean classify
-   * query (not the full list include). Page rows load in parallel with pile counts.
+   * Documents badge on Needs/Ready uses a fast SQL candidate count. Exact stage membership
+   * (lean classify) runs only when listing the Documents pile. Page rows load in parallel
+   * with pile counts.
    */
   async listApplications(query: ListApplicationsQueryDto = {}) {
     const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 100));
@@ -950,19 +951,35 @@ export class LosApplicationService {
     return {
       NOT: {
         OR: [
-          { lead: { leadStatus: { name: { contains: 'REJECT' } } } },
-          { applicationStatus: { name: { contains: 'REJECT' } } },
-          { applicationStatus: { name: { in: ['KYC_FAILED', 'PENNYDROP_FAILED'] } } },
+          { lead: { leadStatus: { name: { in: [LEAD_STATUS.REJECTED, LEAD_STATUS.BLACKLISTED] } } } },
+          {
+            applicationStatus: {
+              name: {
+                in: [
+                  APPLICATION_STATUS.REJECTED,
+                  APPLICATION_STATUS.KYC_FAILED,
+                  APPLICATION_STATUS.PENNYDROP_FAILED,
+                ],
+              },
+            },
+          },
         ],
       },
     };
   }
+
+  /** Short TTL so page flips / pile switches do not re-scan customer_kyc JSON every time. */
+  private aadhaarReviewIdsCache: { at: number; ids: bigint[] } | null = null;
 
   /**
    * Applications whose Aadhaar JSON is waiting on a name review, without loading that JSON.
    * Scoped to open, non-testing queue candidates so we do not scan terminal/rejected history.
    */
   private async aadhaarNameReviewApplicationIds(): Promise<bigint[]> {
+    const now = Date.now();
+    const cached = this.aadhaarReviewIdsCache;
+    if (cached && now - cached.at < 30_000) return cached.ids;
+
     const terminalAndReady = [...TERMINAL_QUEUE_STATUSES, ...READY_QUEUE_STATUSES];
     const rows = await this.prisma.read.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
       SELECT DISTINCT a.id AS id
@@ -974,11 +991,18 @@ export class LosApplicationService {
       WHERE l.is_internal_testing = 0
         AND JSON_UNQUOTE(JSON_EXTRACT(ck.aadhaar_data, '$._nameMismatchPendingReview')) IN ('true', '1')
         AND ast.name NOT IN (${Prisma.join(terminalAndReady.map((name) => Prisma.sql`${name}`))})
-        AND ast.name NOT IN ('KYC_FAILED', 'PENNYDROP_FAILED')
-        AND ast.name NOT LIKE ${'%REJECT%'}
-        AND ls.name NOT LIKE ${'%REJECT%'}
+        AND ast.name NOT IN (${Prisma.join(
+          [APPLICATION_STATUS.REJECTED, APPLICATION_STATUS.KYC_FAILED, APPLICATION_STATUS.PENNYDROP_FAILED].map(
+            (name) => Prisma.sql`${name}`,
+          ),
+        )})
+        AND ls.name NOT IN (${Prisma.join(
+          [LEAD_STATUS.REJECTED, LEAD_STATUS.BLACKLISTED].map((name) => Prisma.sql`${name}`),
+        )})
     `);
-    return rows.map((row) => row.id);
+    const ids = rows.map((row) => row.id);
+    this.aadhaarReviewIdsCache = { at: now, ids };
+    return ids;
   }
 
   private needsPileWhere(reviewIds: bigint[]): Prisma.ApplicationWhereInput {
@@ -1105,20 +1129,15 @@ export class LosApplicationService {
     loanAccount: { select: { disbursedAt: true } },
   } satisfies Prisma.ApplicationSelect;
 
+  /**
+   * Badge count for Documents while listing Needs/Ready.
+   * Uses the SQL candidate set (status-based) — O(1) index-friendly count.
+   * Exact stage membership is applied only when opening the Documents pile itself.
+   */
   private async countDocumentPile(columnWhere: Prisma.ApplicationWhereInput): Promise<number> {
-    const rows = await this.prisma.read.application.findMany({
+    return this.prisma.read.application.count({
       where: { AND: [columnWhere, this.documentsCandidateWhere()] },
-      select: this.queuePileLeanSelect,
     });
-    if (rows.length === 0) return 0;
-    const bundles = await this.loadAadhaarBundles(rows.map((row) => row.customerId));
-    let documents = 0;
-    for (const row of rows) {
-      if (this.leanQueuePile(row, bundles.get(row.customerId.toString()) ?? []) === 'documents') {
-        documents += 1;
-      }
-    }
-    return documents;
   }
 
   /**
