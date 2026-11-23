@@ -40,6 +40,7 @@ import { LosBureauReportService } from './services/los-bureau-report.service';
 import { LosLeadReportService } from './services/los-lead-report.service';
 import { LosTransactionReportService } from './services/los-transaction-report.service';
 import { LosCicReportService } from './services/los-cic-report.service';
+import { LosCibilPullSummaryService } from './services/los-cibil-pull-summary.service';
 import { LosCibilDevToolsService } from './services/los-cibil-dev-tools.service';
 import { LosEasebuzzDevToolsService } from './services/los-easebuzz-dev-tools.service';
 import { LosFaceLivenessDevToolsService } from './services/los-face-liveness-dev-tools.service';
@@ -94,6 +95,7 @@ import { LosVendorApiLogStatsService } from './services/los-vendor-api-log-stats
     LosLeadReportService,
     LosTransactionReportService,
     LosCicReportService,
+    LosCibilPullSummaryService,
     LosCibilDevToolsService,
     LosEasebuzzDevToolsService,
     LosFaceLivenessDevToolsService,

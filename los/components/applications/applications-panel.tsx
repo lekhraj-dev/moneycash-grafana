@@ -14,8 +14,10 @@ import {
 import { CIBIL_SCORE_RANGE_FILTER } from '@/lib/constants/cibil-score-filter';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
+import { NBFC_PARTNER_FILTER_OPTIONS } from '@/lib/nbfc-partner';
 import { ManualDisbursalUploadButton } from '@/components/applications/manual-disbursal-upload-button';
 import {
+  checkApplicationCibilScore,
   checkDisbursementStatus,
   getApplications,
   downloadApplicationsExport,
@@ -25,6 +27,12 @@ import {
   type DisbursalStatusCheckOutcome,
   type LosApplication,
 } from '@/lib/api';
+import {
+  formatBulkRecheckCibilSummary,
+  isRecoverableBureauSoftPullRejectionRow,
+  runBulkRecheckCibil,
+  type BulkRecheckCibilSummary,
+} from '@/lib/bureau-soft-pull';
 import { LOS_PERMISSIONS, useLosPermission } from '@/lib/permissions';
 import { formatCibilScoreLabel, isDisplayedNtcCibilScore } from '@/lib/application-review-format';
 import { getLosToken as getToken } from '@/lib/auth';
@@ -240,6 +248,8 @@ export function ApplicationsPanel() {
   const [selectedRows, setSelectedRows] = useState<Map<string, LosApplication>>(() => new Map());
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
   const [bulkSummary, setBulkSummary] = useState<BulkDisbursalCheckSummary | null>(null);
+  const [cibilRecheckProgress, setCibilRecheckProgress] = useState<{ done: number; total: number } | null>(null);
+  const [cibilRecheckSummary, setCibilRecheckSummary] = useState<BulkRecheckCibilSummary | null>(null);
   const [manualDisbursalDownloading, setManualDisbursalDownloading] = useState(false);
   const [pile, setPile] = useState<ApplicationPile | null>('needs');
   const [page, setPage] = useState(1);
@@ -253,6 +263,9 @@ export function ApplicationsPanel() {
   const requestSeq = useRef(0);
   const canMarkTesting = useCanMarkInternalTesting();
   const canManageDisbursals = useLosPermission(LOS_PERMISSIONS.APPLICATIONS_BULK_DISBURSALS);
+  const canRecheckCibil = useLosPermission(LOS_PERMISSIONS.CIBIL_CHECK);
+  const canSelectRows = canManageDisbursals || canRecheckCibil;
+  const bulkBusy = bulkProgress != null || cibilRecheckProgress != null;
   const selectedKeys = useMemo(() => new Set<DataTableRowKey>(selectedRows.keys()), [selectedRows]);
 
   useEffect(() => {
@@ -326,6 +339,18 @@ export function ApplicationsPanel() {
     [selectedApplications],
   );
 
+  const selectedSoftPullRecheck = useMemo(
+    () =>
+      selectedApplications.filter((row) =>
+        isRecoverableBureauSoftPullRejectionRow({
+          leadStatusCode: row.leadStatusCode,
+          rejectionReasonCode: row.leadRejectionReason?.code,
+          leadStatusNote: row.leadStatusNote,
+        }),
+      ),
+    [selectedApplications],
+  );
+
   const downloadManualDisbursal = useCallback(async () => {
     const token = getToken();
     if (!token) {
@@ -381,6 +406,29 @@ export function ApplicationsPanel() {
     setBulkSummary(summary);
     await loadApplications();
   }, [selectedApplications, loadApplications]);
+
+  const recheckSelectedCibil = useCallback(async () => {
+    const token = getToken();
+    if (!token) {
+      setFetchError('Session expired — please log in again.');
+      return;
+    }
+    const targets = selectedSoftPullRecheck;
+    if (targets.length === 0) return;
+
+    setCibilRecheckSummary(null);
+    setCibilRecheckProgress({ done: 0, total: targets.length });
+    const summary = await runBulkRecheckCibil({
+      targets,
+      onProgress: (done, total) => setCibilRecheckProgress({ done, total }),
+      check: (app) => checkApplicationCibilScore(token, app.uuid),
+      labelOf: (app) => app.applicationNumber,
+    });
+    setCibilRecheckProgress(null);
+    setCibilRecheckSummary(summary);
+    setSelectedRows(new Map());
+    await loadApplications();
+  }, [selectedSoftPullRecheck, loadApplications]);
 
   const markAsInternalTesting = useCallback(async (applicationUuid: string) => {
     const token = getToken();
@@ -548,6 +596,19 @@ export function ApplicationsPanel() {
       render: (row) => <CustomerTypeBadge label={row.customerTypeLabel} />,
     },
     {
+      key: 'nbfc',
+      label: 'NBFC',
+      sortable: false,
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.kfsLender ?? '',
+      filter: {
+        type: 'multi-select',
+        placeholder: 'NBFC',
+        options: [...NBFC_PARTNER_FILTER_OPTIONS],
+      },
+      render: (row) => row.nbfcName ?? '—',
+    },
+    {
       key: 'reason',
       label: 'Rejection reason',
       headerClassName: 'min-w-[320px]',
@@ -689,13 +750,40 @@ export function ApplicationsPanel() {
         </div>
       ) : null}
 
+      {cibilRecheckSummary ? (
+        <div className="flex items-start gap-3 rounded-[12px] border border-[rgba(20,150,243,0.22)] bg-[rgba(20,150,243,0.06)] px-4 py-3 text-[0.82rem] text-brand-text">
+          <div className="min-w-0 flex-1">
+            <p className="m-0 font-bold">
+              Rechecked CIBIL for {cibilRecheckSummary.checked}: {formatBulkRecheckCibilSummary(cibilRecheckSummary)}.
+            </p>
+            {cibilRecheckSummary.errors.length > 0 ? (
+              <ul className="m-0 mt-1.5 list-disc pl-5 text-[0.78rem] text-[#8d3434]">
+                {cibilRecheckSummary.errors.map((e) => (
+                  <li key={e.label}>
+                    <span className="font-mono font-semibold">{e.label}</span>: {e.message}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={() => setCibilRecheckSummary(null)}
+            className="cursor-pointer border-0 bg-transparent p-0 text-[0.9rem] font-bold text-brand-muted hover:text-brand-text"
+            aria-label="Dismiss"
+          >
+            ✕
+          </button>
+        </div>
+      ) : null}
+
       <DataTable
         items={applications}
         columns={columns}
         getRowKey={(app) => app.uuid}
-        selectedKeys={canManageDisbursals ? selectedKeys : undefined}
+        selectedKeys={canSelectRows ? selectedKeys : undefined}
         onSelectedKeysChange={
-          canManageDisbursals
+          canSelectRows
             ? (keys) => {
                 setSelectedRows((prev) => {
                   const next = new Map<string, LosApplication>();
@@ -756,25 +844,42 @@ export function ApplicationsPanel() {
         }
         toolbarActions={
           <div className="flex items-center gap-2">
-            {canManageDisbursals && selectedRows.size > 0 ? (
+            {canSelectRows && selectedRows.size > 0 ? (
               <span className="whitespace-nowrap text-[0.78rem] font-semibold text-brand-muted">
                 {selectedRows.size} selected
                 <button
                   type="button"
                   onClick={() => setSelectedRows(new Map())}
-                  disabled={bulkProgress != null}
+                  disabled={bulkBusy}
                   className="ml-1.5 cursor-pointer border-0 bg-transparent p-0 text-[0.78rem] font-bold text-brand-blue hover:underline disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Clear
                 </button>
               </span>
             ) : null}
+            {canRecheckCibil && selectedSoftPullRecheck.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => void recheckSelectedCibil()}
+                disabled={bulkBusy}
+                title={
+                  selectedSoftPullRecheck.length < selectedApplications.length
+                    ? `Recheck CIBIL for ${selectedSoftPullRecheck.length} Bureau soft-pull failed ${selectedSoftPullRecheck.length === 1 ? 'application' : 'applications'}; ${selectedApplications.length - selectedSoftPullRecheck.length} other selected will be skipped`
+                    : `Recheck CIBIL and run post-BRE for ${selectedSoftPullRecheck.length} selected ${selectedSoftPullRecheck.length === 1 ? 'application' : 'applications'}`
+                }
+                className="h-[32px] cursor-pointer whitespace-nowrap rounded-[8px] border border-[rgba(245,158,11,0.4)] bg-[rgba(245,158,11,0.08)] px-3 text-[0.8rem] font-bold text-[#b45309] transition-colors hover:bg-[rgba(245,158,11,0.14)] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[rgba(245,158,11,0.08)]"
+              >
+                {cibilRecheckProgress
+                  ? `Rechecking CIBIL ${cibilRecheckProgress.done}/${cibilRecheckProgress.total}…`
+                  : `Recheck CIBIL (${selectedSoftPullRecheck.length})`}
+              </button>
+            ) : null}
             {canManageDisbursals ? (
               <>
                 <button
                   type="button"
                   onClick={() => void checkSelectedDisbursalStatus()}
-                  disabled={bulkProgress != null || selectedApplications.length === 0}
+                  disabled={bulkBusy || selectedApplications.length === 0}
                   title={
                     selectedApplications.length === 0
                       ? 'Select applications to check their Easebuzz disbursal status'
@@ -789,7 +894,7 @@ export function ApplicationsPanel() {
                 <button
                   type="button"
                   onClick={() => void downloadManualDisbursal()}
-                  disabled={manualDisbursalDownloading || bulkProgress != null || selectedManualDisbursal.length === 0}
+                  disabled={manualDisbursalDownloading || bulkBusy || selectedManualDisbursal.length === 0}
                   title={
                     selectedManualDisbursal.length === 0
                       ? 'Select Approved or Disbursal failed applications to download the IDFC bulk payment (BLKPAY) file'

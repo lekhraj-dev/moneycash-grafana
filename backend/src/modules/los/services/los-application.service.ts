@@ -52,7 +52,7 @@ import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import { LoanDocumentApplicationService } from '../../auth/application/services/loan-document-application.service';
-import { LOAN_DOCUMENT_ACCEPTANCE_NAME, LOAN_DOCUMENT_TYPE, type LoanDocumentType } from '../../../common/constants/loan-document.constants';
+import { kfsLenderCodesFromFilter, LOAN_DOCUMENT_ACCEPTANCE_NAME, LOAN_DOCUMENT_TYPE, nbfcPartnerFromCode, type LoanDocumentType } from '../../../common/constants/loan-document.constants';
 import {
   computeFeeAmountsFromLoanDetail,
   mapLosDisbursementApiView,
@@ -127,6 +127,7 @@ const loanDocumentApplicationSelect = {
       keyFactDisbursementPdfRelativePath: true,
       keyFactDisbursementEsigned: true,
       loanAgreementPdfRelativePath: true,
+      kfsLender: true,
       selectedLoanAmount: true,
       interestRate: true,
       processingFeePercentage: true,
@@ -612,6 +613,7 @@ const APPLICATION_DUMP_HEADERS = [
   'CIBIL score',
   'Grade',
   'Customer type',
+  'NBFC',
   'Eligible loan amount',
   'Selected loan amount',
   'Repay date',
@@ -712,6 +714,7 @@ export class LosApplicationService {
         emailVerifiedAt: true,
         loanDocumentsReviewedAt: true,
         loanDocumentsAcceptedAt: true,
+        kfsLender: true,
       },
     },
     kyc: {
@@ -771,6 +774,7 @@ export class LosApplicationService {
         cibilCreditAssessmentCategory: application.lead.leadDetail?.bureauReport?.cibilCreditAssessment?.category ?? null,
         customerType,
         customerTypeLabel: customerTypeLabel,
+        ...nbfcPartnerFromCode(appDetails?.kfsLender),
         eligibleLoanAmount,
         selectedLoanAmount: appDetails?.selectedLoanAmount?.toString() ?? null,
         repayDate: loanAccount
@@ -1169,6 +1173,7 @@ export class LosApplicationService {
       toExcelNumber(app.cibilScore),
       app.cibilCreditAssessmentCategory,
       app.customerTypeLabel,
+      app.nbfcName,
       toExcelNumber(app.eligibleLoanAmount),
       toExcelNumber(app.selectedLoanAmount),
       app.repayDate,
@@ -1279,6 +1284,11 @@ export class LosApplicationService {
     const customerTypes = await this.customerTypeService.parseFilterOrThrow(query.customerType);
     if (customerTypes) {
       and.push({ lead: { customerType: { customerTypeKey: { in: customerTypes } } } });
+    }
+
+    const nbfcPartners = kfsLenderCodesFromFilter(query.nbfc);
+    if (nbfcPartners) {
+      and.push({ details: { kfsLender: { in: nbfcPartners } } });
     }
 
     const emailText = query.email?.trim();
@@ -1658,6 +1668,7 @@ export class LosApplicationService {
       emailVerifiedAt: application.details?.emailVerifiedAt?.toISOString() ?? null,
       statusCode: application.applicationStatus.name,
       statusLabel: displayName(application.applicationStatus.name, application.applicationStatus.displayName),
+      ...nbfcPartnerFromCode(application.details?.kfsLender),
       autoApprovedAt: application.autoApprovedAt?.toISOString() ?? null,
       isAutoApproved: application.autoApprovedAt != null,
       nameMatchPendingReview: isBankNameMatchReviewPending({
@@ -2323,6 +2334,7 @@ export class LosApplicationService {
     const existingKeyFact = this.loanDocs.relativePathForType(docType, docCtx);
     const keyFactExists =
       Boolean(existingKeyFact?.trim()) && (await this.kycFiles.exists(existingKeyFact!.trim()));
+    const keepAcceptedAasraPdf = docCtx.details?.kfsLender === 'AASRA' && keyFactExists;
 
     if (!keyFactExists) {
       await this.loanDocs.ensurePdf(
@@ -2337,7 +2349,7 @@ export class LosApplicationService {
         false,
       );
       generated.push(docType);
-    } else if (!digitallySignAcceptance) {
+    } else if (!digitallySignAcceptance && !keepAcceptedAasraPdf) {
       // Pre-acceptance refresh: write a new uniquely named file; keep the prior object in storage.
       await this.loanDocs.ensurePdf(
         docType,
@@ -3191,6 +3203,7 @@ function toLoanDocumentContext(
       keyFactPdfRelativePath: string | null;
       keyFactDisbursementPdfRelativePath?: string | null;
       loanAgreementPdfRelativePath: string | null;
+      kfsLender?: 'AASRA' | 'ZONEX' | null;
       selectedLoanAmount: { toString(): string } | null;
       interestRate: { toString(): string } | null;
       processingFeePercentage: { toString(): string } | null;

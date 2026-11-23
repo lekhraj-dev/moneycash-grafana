@@ -86,6 +86,7 @@ const navGroups: { section: string; color: string; items: NavItem[] }[] = [
           { href: '/reports/transaction-report', label: 'Transaction Report' },
           { href: '/reports/bureau-report', label: 'Bureau Report' },
           { href: '/reports/cic-report', label: 'CIC Report' },
+          { href: '/reports/cibil-pull-summary', label: 'CIBIL Pull Summary' },
         ],
       },
     ],
@@ -205,6 +206,7 @@ const BREADCRUMBS: Record<string, string> = {
   '/reports/transaction-report': 'Transaction Report',
   '/reports/bureau-report': 'Bureau Report',
   '/reports/cic-report': 'CIC Report',
+  '/reports/cibil-pull-summary': 'CIBIL Pull Summary',
   '/partners': 'Partners',
   '/agents': 'Agent Management',
   '/roles': 'Role Management',
@@ -237,6 +239,7 @@ const BREADCRUMBS: Record<string, string> = {
   '/developer-tools/tenacio-face-match-check': 'Tenacio Face Match',
   '/developer-tools/get-payment-status': 'Get Payment Status',
   '/developer-tools/check-disbursement-status': 'Check Disbursement Status',
+  '/developer-tools/rejected-disbursal': 'Rejected Disbursal',
   '/developer-tools/vendor-api-logs': 'Vendor API Logs',
   '/developer-tools/vendor-api-stats': 'Vendor API stats',  // Added by lekh
   ...Object.fromEntries(ELIGIBILITY_SECTION_DEFINITIONS.map((item) => [item.href, item.label])),

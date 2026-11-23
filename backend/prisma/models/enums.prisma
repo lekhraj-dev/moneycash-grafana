@@ -46,10 +46,19 @@ enum LoanRepaymentPaymentMode {
   NEFT
   IMPS
   CASH
+  CARD
+  NETBANKING
+  WALLET
 }
 
 enum LoanRepaymentStatus {
   SUCCESS
   FAILED
   PARTIAL
+}
+
+/// Letterhead on the Sanction cum KFS. Locked when the customer ticks the KYC letter.
+enum KfsLender {
+  AASRA
+  ZONEX
 }

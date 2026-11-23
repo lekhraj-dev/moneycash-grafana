@@ -75,7 +75,8 @@ export async function getApplicationCibilHits(
 export async function checkLeadCibilScore(
   token: string,
   leadUuid: string,
-  vendor: LosCibilRecheckVendor,
+  /** Omit to follow the configured `cibil_fetch` vendor chain. */
+  vendor?: LosCibilRecheckVendor,
 ): Promise<LosCheckCibilResult> {
   return authorizedLosRequest<LosCheckCibilResult>(
     token,
@@ -83,7 +84,7 @@ export async function checkLeadCibilScore(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ vendor }),
+      body: JSON.stringify(vendor ? { vendor } : {}),
     },
     'Failed to check CIBIL score.',
     CHECK_CIBIL_TIMEOUT_MS,
@@ -118,7 +119,8 @@ export async function fetchCibilHitPdf(
 export async function checkApplicationCibilScore(
   token: string,
   applicationUuid: string,
-  vendor: LosCibilRecheckVendor,
+  /** Omit to follow the configured `cibil_fetch` vendor chain. */
+  vendor?: LosCibilRecheckVendor,
 ): Promise<LosCheckCibilResult> {
   return authorizedLosRequest<LosCheckCibilResult>(
     token,
@@ -126,7 +128,7 @@ export async function checkApplicationCibilScore(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ vendor }),
+      body: JSON.stringify(vendor ? { vendor } : {}),
     },
     'Failed to check CIBIL score.',
     CHECK_CIBIL_TIMEOUT_MS,

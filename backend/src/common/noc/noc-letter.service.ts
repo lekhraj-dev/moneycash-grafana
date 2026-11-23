@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { lenderProfileFor } from '../constants/loan-document.constants';
 import { LOAN_STATUS } from '../constants/loan.constants';
 import { EmailService } from '../email/email.service';
 import { KycFilesService } from '../kyc/kyc-files.service';
@@ -80,7 +81,7 @@ export class NocLetterService {
               id: true,
               uuid: true,
               leadId: true,
-              details: { select: { emailId: true } },
+              details: { select: { emailId: true, kfsLender: true } },
               lead: {
                 select: {
                   leadDetail: {
@@ -132,6 +133,7 @@ export class NocLetterService {
         pincode: detail?.pincode,
       });
 
+      const lender = lenderProfileFor(loan.application.details?.kfsLender);
       const html = await renderNocLetterHtml({
         letterNo,
         dateOfIssuance: formatNocDateShort(sentAt),
@@ -142,7 +144,7 @@ export class NocLetterService {
         productName: 'Personal Loan',
         disbursalDate: formatNocDateShort(loan.disbursedAt),
         loanAmount: formatNocLoanAmountInr(principal),
-        nbfcName: 'Aasra Fincorp Private Limited',
+        nbfcName: lender.nocNbfcName,
         dlaName: 'MoneyCash App',
         dateOfRepayment: formatNocDateLong(repaymentAt),
         dpd: String(overdueDays),
@@ -155,7 +157,7 @@ export class NocLetterService {
         bureauMaskingAmount: 'NA',
         maskingPaymentDate: 'NA',
         amountReceivedDate: formatNocDateLong(repaymentAt),
-      });
+      }, lender.code);
 
       const pdf = await this.htmlPdf.generatePdfFromHtml(html);
       const fileName = `noc-${letterNo}.pdf`;
@@ -188,7 +190,7 @@ export class NocLetterService {
                 contentType: 'application/pdf',
               },
             ],
-            { leadId: loan.application.leadId },
+            { leadId: loan.application.leadId, supportEmail: lender.email },
           );
         } catch (err) {
           this.logger.error(

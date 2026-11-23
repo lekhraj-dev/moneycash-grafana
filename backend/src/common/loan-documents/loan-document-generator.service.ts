@@ -1,8 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
+  lenderProfileFor,
   LOAN_DOCUMENT_PDF_FILES,
   LOAN_DOCUMENT_TYPE,
-  LENDER_SIGNING_NAME,
   type LoanDocumentType,
 } from '../constants/loan-document.constants';
 import { LoanDocumentDigitalSignerService } from './loan-document-digital-signer.service';
@@ -34,11 +34,10 @@ export class LoanDocumentGeneratorService {
     let preparedMerge = merge;
     if (digitallySign) {
       const signedAt = merge.lenderDscSignedAt ?? merge.acceptanceSignedAt ?? new Date();
+      const profile = lenderProfileFor(merge.kfsLender);
       preparedMerge = {
         ...merge,
-        lenderDscSignerName: this.signer.isConfigured()
-          ? this.signer.resolveSigningName()
-          : merge.lenderDscSignerName?.trim() || LENDER_SIGNING_NAME,
+        lenderDscSignerName: merge.lenderDscSignerName?.trim() || profile.signingName,
         lenderDscSignedAt: signedAt,
       };
 

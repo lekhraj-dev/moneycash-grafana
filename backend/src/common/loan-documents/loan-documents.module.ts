@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { LoanDocumentApplicationService } from '../../modules/auth/application/services/loan-document-application.service';
 import { SettleEasebuzzRepaymentService } from '../easebuzz/settle-easebuzz-repayment.service';
+import { RazorpayRepaymentService } from '../razorpay/razorpay-repayment.service';
 import { EmailModule } from '../email/email.module';
 import { BounceChargeTierResolverService } from '../loan/bounce-charge-tier.resolver';
 import { NocLetterService } from '../noc/noc-letter.service';
@@ -14,6 +15,7 @@ import { LoanDocumentHtmlPdfGeneratorService } from './loan-document-html-pdf-ge
   providers: [
     BounceChargeTierResolverService,
     SettleEasebuzzRepaymentService,
+    RazorpayRepaymentService,
     LoanDocumentHtmlPdfGeneratorService,
     LoanDocumentDigitalSignerService,
     LoanDocumentGeneratorService,
@@ -23,6 +25,7 @@ import { LoanDocumentHtmlPdfGeneratorService } from './loan-document-html-pdf-ge
   exports: [
     BounceChargeTierResolverService,
     SettleEasebuzzRepaymentService,
+    RazorpayRepaymentService,
     LoanDocumentGeneratorService,
     LoanDocumentApplicationService,
     LoanDocumentHtmlPdfGeneratorService,

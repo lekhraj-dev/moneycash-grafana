@@ -1,0 +1,25 @@
+/// One row means this Asia/Kolkata day of CIBIL pulls was calculated and must not be recalculated.
+model CibilPullSummaryDay {
+  pulledOn   DateTime           @id @map("pulled_on") @db.Date
+  computedAt DateTime           @default(now()) @map("computed_at") @db.DateTime(3)
+  providers  CibilPullSummary[]
+
+  @@map("cibil_pull_summary_day")
+}
+
+/// Provider totals for a closed day. Days with no pulls have a day row and no provider rows.
+model CibilPullSummary {
+  id           BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
+  pulledOn     DateTime            @map("pulled_on") @db.Date
+  providerName String              @map("provider_name") @db.VarChar(100)
+  totalHits    Int                 @map("total_hits")
+  http4xx      Int                 @map("http_4xx")
+  http5xx      Int                 @map("http_5xx")
+  successful   Int                 @map("successful")
+  unsuccessful Int                 @map("unsuccessful")
+  day          CibilPullSummaryDay @relation(fields: [pulledOn], references: [pulledOn], onDelete: Cascade)
+
+  @@unique([pulledOn, providerName])
+  @@index([pulledOn])
+  @@map("cibil_pull_summary")
+}

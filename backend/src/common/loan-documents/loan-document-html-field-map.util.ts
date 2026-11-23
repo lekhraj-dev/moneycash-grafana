@@ -1,12 +1,5 @@
 import {
-  LENDER_GRO_NAME,
-  LENDER_GRO_PHONE,
-  LENDER_GRO_EMAIL,
-  LENDER_NODAL_NAME,
-  LENDER_NODAL_PHONE,
-  LENDER_NODAL_EMAIL,
-  LENDER_NAME,
-  LENDER_REGISTERED_OFFICE,
+  lenderProfileFor,
   LSP_GRO_NAME,
   LSP_GRO_PHONE,
   LSP_GRO_EMAIL,
@@ -99,6 +92,7 @@ function computeAprPercent(
 
 /** Maps HTML template `input#id` values from application merge data. */
 export function buildLoanDocumentHtmlFieldValues(input: LoanDocumentMergeInput): Record<string, string> {
+  const lender = lenderProfileFor(input.kfsLender);
   const base = buildLoanDocumentReplacements(input);
   const now = input.asOf ?? new Date();
   const dateStr = base.DATE || formatDateDdMmYyyy(now);
@@ -178,19 +172,19 @@ export function buildLoanDocumentHtmlFieldValues(input: LoanDocumentMergeInput):
     nodal_lsp_name: LSP_NODAL_NAME,
     nodal_lsp_phone: LSP_NODAL_PHONE,
     nodal_lsp_email: LSP_NODAL_EMAIL,
-    gro_re_name: LENDER_GRO_NAME,
-    gro_re_phone: LENDER_GRO_PHONE,
-    gro_re_email: LENDER_GRO_EMAIL,
-    nodal_re_name: LENDER_NODAL_NAME,
-    nodal_re_phone: LENDER_NODAL_PHONE,
-    nodal_re_email: LENDER_NODAL_EMAIL,
+    gro_re_name: lender.groName,
+    gro_re_phone: lender.groPhone,
+    gro_re_email: lender.groEmail,
+    nodal_re_name: lender.nodalName,
+    nodal_re_phone: lender.nodalPhone,
+    nodal_re_email: lender.nodalEmail,
     decl_name: borrowerName,
     kfs_sig_name: borrowerName,
     kfs_sig_date: `${dateStr}, India`,
     ct_date: dateStr,
     ct_borrower_name: borrowerName,
     ct_borrower_address: address,
-    ct_lender_office: LENDER_REGISTERED_OFFICE,
+    ct_lender_office: lender.registeredOffice,
     ...(input.acceptanceSignedAt != null
       ? {
           sig_signed_by: borrowerName,
@@ -199,7 +193,7 @@ export function buildLoanDocumentHtmlFieldValues(input: LoanDocumentMergeInput):
           sig_ts: formatAcceptanceTimestamp(input.acceptanceSignedAt),
         }
       : {}),
-    lender_dsc_signer: input.lenderDscSignerName?.trim() || LENDER_NAME,
+    lender_dsc_signer: input.lenderDscSignerName?.trim() || lender.signingName,
     lender_dsc_date:
       input.lenderDscSignedAt != null
         ? formatAcceptanceTimestamp(input.lenderDscSignedAt)

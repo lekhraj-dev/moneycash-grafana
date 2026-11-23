@@ -54,9 +54,36 @@ export type InitiateRepaymentResult = {
   repaymentUuid: string | null;
   loanStatus: string;
   redirectPath: string;
-  /** Easebuzz hosted payout / payment URL — open this to complete Pay Now. */
+  /** Easebuzz hosted checkout URL. Present only for Aasra loans. */
   paymentUrl: string | null;
-  vendor: 'easebuzz' | 'skipped';
+  vendor: 'easebuzz' | 'razorpay' | 'skipped';
+  /** Present when Razorpay Standard Checkout should open. The key secret never leaves the server. */
+  razorpay: RazorpayCheckoutPayload | null;
+  /** Set when an existing Razorpay order was already captured before checkout opened. */
+  loanClosed?: boolean;
+};
+
+export type RazorpayCheckoutPayload = {
+  keyId: string;
+  orderId: string;
+  amountPaise: number;
+  currency: 'INR';
+  name: string;
+  description: string;
+  prefill: {
+    name: string;
+    email: string;
+    contact: string;
+  };
+};
+
+export type VerifyRazorpayRepaymentResult = {
+  success: true;
+  applicationUuid: string;
+  loanClosed: boolean;
+  amountInr: string | null;
+  repaymentUuid: string | null;
+  redirectPath: string;
 };
 
 export type CustomerPaymentHistoryItem = {
@@ -87,6 +114,22 @@ export async function initiateCustomerRepayment(
     `/auth/my-loans/${encodeURIComponent(applicationUuid)}/repay`,
     amountInr != null ? { amountInr } : {},
     'Unable to start repayment right now.',
+  );
+}
+
+export async function verifyCustomerRepayment(
+  applicationUuid: string,
+  body: {
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+  },
+): Promise<VerifyRazorpayRepaymentResult | null> {
+  return apiPost<VerifyRazorpayRepaymentResult>(
+    `/auth/my-loans/${encodeURIComponent(applicationUuid)}/repay/verify`,
+    body,
+    'Unable to confirm this payment.',
+    { timeoutMs: 60_000 },
   );
 }
 

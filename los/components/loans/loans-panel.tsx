@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/data-table';
 import { DownloadDumpButton } from '@/components/ui/download-dump-button';
 import { CustomerTypeBadge } from '@/components/shared/customer-type-badge';
+import { NBFC_PARTNER_FILTER_OPTIONS } from '@/lib/nbfc-partner';
 import { getLoans, downloadLoansExport, getMasters, markApplicationInternalTesting, refreshLoanPayment, type LosLoan, type LosLoanListResult, sendLoanNocLetter } from '@/lib/api';
 import { LOS_PERMISSIONS } from '@/lib/permissions';
 import { getLosToken as getToken } from '@/lib/auth';
@@ -387,6 +388,19 @@ export function LoansPanel() {
       render: (row) => <CustomerTypeBadge label={row.customerTypeLabel} />,
     },
     {
+      key: 'nbfc',
+      label: 'NBFC',
+      sortable: false,
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.kfsLender ?? '',
+      filter: {
+        type: 'multi-select',
+        placeholder: 'NBFC',
+        options: [...NBFC_PARTNER_FILTER_OPTIONS],
+      },
+      render: (row) => row.nbfcName ?? '—',
+    },
+    {
       key: 'principal',
       label: 'Principal',
       headerClassName: 'whitespace-nowrap',
@@ -530,6 +544,16 @@ export function LoansPanel() {
       filter: { type: 'date-range', placeholder: 'Date range' },
       cellClassName: 'whitespace-nowrap text-brand-muted',
       render: (loan) => formatDateTime(loan.disbursedAt),
+    },
+    {
+      key: 'utr',
+      label: 'UTR',
+      headerClassName: 'whitespace-nowrap',
+      getFilterValue: (row) => row.utr ?? '',
+      getSortValue: (row) => (row.utr ?? '').toUpperCase(),
+      filter: { type: 'text', placeholder: 'Search UTR…' },
+      cellClassName: 'whitespace-nowrap font-mono text-[0.82rem] text-brand-muted',
+      render: (loan) => loan.utr ?? '—',
     },
     {
       key: 'actions',

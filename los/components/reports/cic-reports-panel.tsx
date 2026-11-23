@@ -107,6 +107,7 @@ export function CicReportsPanel() {
   );
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const collectionDate = debouncedFilters.collectionDate?.trim() || null;
 
   const load = useCallback(async () => {
     const token = getLosToken();
@@ -151,6 +152,19 @@ export function CicReportsPanel() {
         filter: { type: 'datetime-range', placeholder: 'Required date range' },
         render: () => (
           <span className="text-[0.75rem] text-brand-muted">Filter required for rows</span>
+        ),
+      },
+      {
+        key: 'collectionDate',
+        label: 'Collection date',
+        headerClassName: 'min-w-[150px] whitespace-nowrap',
+        getFilterValue: () => null,
+        getSortValue: () => null,
+        filter: { type: 'date', placeholder: 'Status as of' },
+        render: () => (
+          <span className="text-[0.75rem] text-brand-muted">
+            {collectionDate ? `As of ${formatDate(collectionDate)}` : 'As of range end'}
+          </span>
         ),
       },
       {
@@ -256,7 +270,7 @@ export function CicReportsPanel() {
         render: (row) => formatINR(row.outstandingAmount),
       },
     ],
-    [],
+    [collectionDate],
   );
 
   const repaymentActive = Boolean(debouncedFilters.repayment?.trim());
@@ -275,7 +289,8 @@ export function CicReportsPanel() {
       {!repaymentActive && !loading ? (
         <p className="rounded-[10px] border border-[rgba(245,158,11,0.35)] bg-[rgba(245,158,11,0.08)] px-4 py-3 text-[0.88rem] text-[#92400e]">
           Set a <strong>Repayment range</strong> filter to load Overdue loans and
-          Closed/Settled/Written-off loans closed in that period.
+          Closed/Settled/Written-off loans closed in that period. Optionally set a{' '}
+          <strong>Collection date</strong> to count only repayments paid up to that day.
         </p>
       ) : null}
 

@@ -11,6 +11,10 @@ export type PendingRepayIntent = {
   bounceFeeInr: string;
   createdAt: string;
   paymentUrl?: string;
+  vendor?: 'easebuzz' | 'razorpay';
+  razorpayOrderId?: string;
+  amountPaise?: number;
+  description?: string;
 };
 
 /** Reuse the same Easebuzz checkout if the customer taps Pay Now again. */
@@ -132,6 +136,27 @@ export async function findReusableRepayIntent(
     const at = Date.parse(intent.createdAt);
     if (!Number.isFinite(at) || Date.now() - at > REUSE_PENDING_MS) continue;
     if (!best || at > best.at) best = { txnid, intent, at };
+  }
+  return best ? { txnid: best.txnid, intent: best.intent } : null;
+}
+
+/** Reuse an unpaid Razorpay order when the customer taps Pay Now again for the same amount. */
+export async function findReusableRazorpayIntent(
+  redis: RedisService,
+  loanAccountUuid: string,
+  amountInr: string,
+): Promise<{ txnid: string; intent: PendingRepayIntent } | null> {
+  let best: { txnid: string; intent: PendingRepayIntent; at: number } | null = null;
+  for (const txnid of await listLoanRepayTxnids(redis, loanAccountUuid)) {
+    const intent = await loadPendingRepayIntent(redis, txnid);
+    if (!intent) continue;
+    const orderId = intent.razorpayOrderId?.trim() || (txnid.startsWith('order_') ? txnid : '');
+    if (!orderId.startsWith('order_')) continue;
+    if (intent.vendor && intent.vendor !== 'razorpay') continue;
+    if (!amountsMatchInr(intent.amountInr, amountInr)) continue;
+    const at = Date.parse(intent.createdAt);
+    if (!Number.isFinite(at) || Date.now() - at > REUSE_PENDING_MS) continue;
+    if (!best || at > best.at) best = { txnid: orderId, intent, at };
   }
   return best ? { txnid: best.txnid, intent: best.intent } : null;
 }

@@ -241,10 +241,12 @@ function CheckResultBanner({ result }: { result: LosCheckCibilResult }) {
 function RecheckCibilMenu({
   busy,
   className,
+  menuAlign,
   onSelect,
 }: {
   busy: boolean;
   className?: string;
+  menuAlign: 'left' | 'right';
   onSelect: (vendor: LosCibilRecheckVendor) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -267,7 +269,7 @@ function RecheckCibilMenu({
   }, [open]);
 
   return (
-    <div className="relative" ref={rootRef}>
+    <div className="relative w-fit" ref={rootRef}>
       <button
         type="button"
         className={className ?? 'los-btn-primary min-h-[40px] gap-2 px-4'}
@@ -287,7 +289,7 @@ function RecheckCibilMenu({
         <div
           role="menu"
           aria-label="Choose CIBIL vendor"
-          className="absolute right-0 top-[calc(100%+6px)] z-40 min-w-[168px] overflow-hidden rounded-[12px] border border-[rgba(23,44,113,0.12)] bg-white p-1 shadow-[0_12px_36px_rgba(23,44,113,0.14)]"
+          className={`absolute ${menuAlign === 'left' ? 'left-0' : 'right-0'} top-[calc(100%+6px)] z-40 min-w-[168px] overflow-hidden rounded-[12px] border border-[rgba(23,44,113,0.12)] bg-white p-1 shadow-[0_12px_36px_rgba(23,44,113,0.14)]`}
         >
           {CIBIL_RECHECK_VENDORS.map((vendor) => (
             <button
@@ -399,6 +401,7 @@ export function CheckCibilScorePanel({
     <RecheckCibilMenu
       busy={busy}
       className={buttonClassName ? `${buttonClassName} gap-2` : undefined}
+      menuAlign={renderToolbarButton ? 'right' : 'left'}
       onSelect={(vendor) => void handleCheck(vendor)}
     />
   ) : null;

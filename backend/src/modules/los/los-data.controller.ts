@@ -16,7 +16,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import type { Request, Response } from 'express';
 import { LosAuthGuard } from './auth/los-auth.guard';
 import {
@@ -32,6 +32,7 @@ import { RejectWorkspaceRecordDto } from './dto/reject-workspace-record.dto';
 import { WaiveLoanChargesDto } from './dto/waive-loan-charges.dto';
 import { CreateEntityNoteDto } from './dto/create-entity-note.dto';
 import { ManualDisbursalExportDto } from './dto/manual-disbursal-export.dto';
+import { RejectedCaseDisbursalDto } from './dto/rejected-case-disbursal.dto';
 import { LosLeadService } from './services/los-lead.service';
 import { LosApplicationService } from './services/los-application.service';
 import { LosPennyDropRecheckService } from './services/los-penny-drop-recheck.service';
@@ -53,6 +54,7 @@ import { LosBureauReportService } from './services/los-bureau-report.service';
 import { LosLeadReportService } from './services/los-lead-report.service';
 import { LosTransactionReportService } from './services/los-transaction-report.service';
 import { LosCicReportService } from './services/los-cic-report.service';
+import { LosCibilPullSummaryService } from './services/los-cibil-pull-summary.service';
 import { LosCheckCibilService } from './services/los-check-cibil.service';
 import { AutoApproveService } from '../../common/loan/auto-approve.service';
 import {
@@ -96,6 +98,12 @@ export class ExportLoansQueryDto {
   @MaxLength(40)
   customerType?: string;
 
+  /** Comma-separated `AASRA`/`ZONEX` (`application_detail.kfs_lender`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  nbfc?: string;
+
   /** `from|to` date-range value (see `parseExportDatetimeRange`). */
   @IsOptional()
   @IsString()
@@ -112,6 +120,12 @@ export class ExportLoansQueryDto {
   @IsString()
   @MaxLength(40)
   disbursed?: string;
+
+  /** Bank UTR of the disbursal payout (substring match). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  utr?: string;
 
   /** Only used by the export endpoint (download link can't set an Authorization header); ignored otherwise. */
   @IsOptional()
@@ -188,6 +202,12 @@ export class ExportApplicationsQueryDto {
   @IsString()
   @MaxLength(40)
   customerType?: string;
+
+  /** Comma-separated `AASRA`/`ZONEX` (`application_detail.kfs_lender`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  nbfc?: string;
 
   /** `min|max` number range (see `parseExportNumberRange`). */
   @IsOptional()
@@ -317,6 +337,12 @@ export class ExportLeadsQueryDto {
   @IsString()
   @MaxLength(40)
   customerType?: string;
+
+  /** Comma-separated `AASRA`/`ZONEX` (`application_detail.kfs_lender`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  nbfc?: string;
 
   @IsOptional()
   @IsString()
@@ -588,9 +614,16 @@ function describeTransactionReportsExportFilters(query: ExportTransactionReports
 /**
  * CIC (CIBIL TUDF) report filters. `repayment` is required (ISO `from|to` datetime range) and
  * selects Overdue loans as of range end plus Closed/Settled/Written-off with `closedAt` in range.
+ * `collectionDate` (`YYYY-MM-DD`, IST) is the status snapshot day: DPD / Date Reported / overdue
+ * flag use that day, and only repayments paid on or before it count toward balance / last payment.
+ * When omitted, Date Reported falls back to repayment-range end and every collected repayment up to
+ * now is counted.
  */
 export class ExportCicReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(40) repayment?: string;
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'collectionDate must be a YYYY-MM-DD date.' })
+  collectionDate?: string;
   @IsOptional() @IsString() @MaxLength(60) loan?: string;
   @IsOptional() @IsString() @MaxLength(120) customer?: string;
   @IsOptional() @IsString() @MaxLength(20) mobile?: string;
@@ -606,6 +639,30 @@ export class ListCicReportsQueryDto extends ExportCicReportsQueryDto {
 }
 
 function describeCicReportsExportFilters(query: ExportCicReportsQueryDto): string | null {
+  return joinExportFilterSummary(
+    Object.entries(query).map(([key, value]) =>
+      value ? `${key} ${cleanExportFilterValue(value, 60)}` : null,
+    ),
+  );
+}
+
+/**
+ * CIBIL pull summary. `pulledAt` is a required ISO `from|to` datetime range (IST).
+ * `provider` narrows the vendor name. Each row is one provider's hit totals.
+ */
+export class ExportCibilPullSummaryQueryDto {
+  @IsOptional() @IsString() @MaxLength(40) pulledAt?: string;
+  @IsOptional() @IsString() @MaxLength(100) provider?: string;
+}
+
+export class ListCibilPullSummaryQueryDto extends ExportCibilPullSummaryQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) pageSize?: number;
+  @IsOptional() @IsString() @MaxLength(40) sortBy?: string;
+  @IsOptional() @IsIn(['asc', 'desc']) sortDir?: 'asc' | 'desc';
+}
+
+function describeCibilPullSummaryExportFilters(query: ExportCibilPullSummaryQueryDto): string | null {
   return joinExportFilterSummary(
     Object.entries(query).map(([key, value]) =>
       value ? `${key} ${cleanExportFilterValue(value, 60)}` : null,
@@ -635,6 +692,7 @@ export class LosDataController {
     private readonly losLeadReport: LosLeadReportService,
     private readonly losTransactionReport: LosTransactionReportService,
     private readonly losCicReport: LosCicReportService,
+    private readonly losCibilPullSummary: LosCibilPullSummaryService,
     private readonly losCheckCibil: LosCheckCibilService,
     private readonly autoApprove: AutoApproveService,
   ) {}
@@ -791,6 +849,34 @@ export class LosDataController {
     await this.losCicReport.exportCicReportsWorkbook(query, res);
   }
 
+  @Get('cibil-pull-summary')
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_VIEW)
+  @ApiOperation({
+    summary: 'CIBIL pull summary by day and provider for a date range',
+    description:
+      'One row per Asia/Kolkata calendar day in the range, for each provider. Days with no pulls are included as zeros. The range must end by yesterday. HTTP 400–499 and HTTP 500+ are separate. Successful is HTTP 200 with a fetched bureau report. Unsuccessful is HTTP 200 without a fetched report. A closed day is stored once. pendingClassification is how many HTTP 200 rows in missing days are not saved yet.',
+  })
+  cibilPullSummary(@Query() query: ListCibilPullSummaryQueryDto) {
+    return this.losCibilPullSummary.listCibilPullSummary(query);
+  }
+
+  @Get('cibil-pull-summary/export')
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_EXPORT)
+  @ApiOperation({
+    summary: 'Download the CIBIL pull summary as an Excel workbook (.xlsx)',
+    description: 'Requires a pulled-at date range. One row per day and provider, including days with no pulls.',
+  })
+  async cibilPullSummaryExport(
+    @Query() query: ExportCibilPullSummaryQueryDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const filename = buildFilteredExportFilename(
+      'CIBIL pull summary',
+      describeCibilPullSummaryExportFilters(query),
+    );
+    await this.losCibilPullSummary.exportCibilPullSummaryWorkbook(query, res, filename);
+  }
+
   @Get('leads/new')
   @RequireLosPermission(LOS_PERMISSIONS.LEADS_VIEW)
   @ApiOperation({
@@ -889,6 +975,25 @@ export class LosDataController {
       file,
       dryRun: dryRun !== 'false',
       uploadedByEmail: req.losUser.email,
+    });
+  }
+
+  @Post('applications/rejected-disbursal')
+  @HttpCode(HttpStatus.OK)
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_BULK_DISBURSALS)
+  @ApiOperation({
+    summary: 'Mark rejected applications disbursed from a payout already made',
+    description:
+      'Creates a loan account for each rejected application number using its selected amount, interest, and bank details. No Easebuzz payout is sent. The same NBFC, disbursed date, and UTR are stored on every loan. The lead is set to CONVERTED so the application list shows Disbursed. When sendSanctionKfs is true, the Sanction cum KFS for that NBFC is emailed; a mail failure is reported on the row and does not undo the loan.',
+  })
+  rejectedCaseDisbursal(@Req() req: LosRequest, @Body() body: RejectedCaseDisbursalDto) {
+    return this.losDisbursement.disburseRejectedApplications({
+      applicationNumbers: body.applicationNumbers,
+      nbfc: body.nbfc,
+      disbursedDate: body.disbursedDate,
+      utr: body.utr,
+      sendSanctionKfs: body.sendSanctionKfs,
+      recordedByEmail: req.losUser.email,
     });
   }
 

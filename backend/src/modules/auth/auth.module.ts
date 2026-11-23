@@ -19,6 +19,7 @@ import { GetCustomerLoansDashboardUseCase } from './application/use-cases/get-cu
 import { GetCustomerPaymentHistoryUseCase } from './application/use-cases/get-customer-payment-history.use-case';
 import { LosModule } from '../los/los.module';
 import { InitiateCustomerRepaymentUseCase } from './application/use-cases/initiate-customer-repayment.use-case';
+import { VerifyRazorpayRepaymentUseCase } from './application/use-cases/verify-razorpay-repayment.use-case';
 import { HandleEasebuzzRepaymentCallbackUseCase } from './application/use-cases/handle-easebuzz-repayment-callback.use-case';
 import { RefreshCustomerRepaymentUseCase } from './application/use-cases/refresh-customer-repayment.use-case';
 import { ServeCustomerNocPdfUseCase } from './application/use-cases/serve-customer-noc-pdf.use-case';
@@ -69,6 +70,7 @@ import { SettingsRepository } from './infrastructure/repositories/settings.repos
 import { CustomerSessionService } from './infrastructure/session/customer-session.service';
 import { AuthController } from './presentation/auth.controller';
 import { EasebuzzRepaymentWebhookController } from './presentation/easebuzz-repayment-webhook.controller';
+import { RazorpayRepaymentWebhookController } from './presentation/razorpay-repayment-webhook.controller';
 import { CustomerLeadsController } from './presentation/customer-leads.controller';
 import { ApplicationsController } from './presentation/applications.controller';
 import { LoansController } from './presentation/loans.controller';
@@ -93,6 +95,7 @@ import { RequiredCustomerSessionGuard } from './presentation/guards/required-cus
     LoansController,
     LookupController,
     EasebuzzRepaymentWebhookController,
+    RazorpayRepaymentWebhookController,
   ],
   providers: [
     RedisIpRateLimitGuard,
@@ -154,6 +157,7 @@ import { RequiredCustomerSessionGuard } from './presentation/guards/required-cus
     GetCustomerLoansDashboardUseCase,
     GetCustomerPaymentHistoryUseCase,
     InitiateCustomerRepaymentUseCase,
+    VerifyRazorpayRepaymentUseCase,
     HandleEasebuzzRepaymentCallbackUseCase,
     RefreshCustomerRepaymentUseCase,
     ServeCustomerNocPdfUseCase,

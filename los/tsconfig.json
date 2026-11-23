@@ -8,8 +8,6 @@
       "DOM.Iterable"
     ],
     "strict": true,
-    "composite": true,
-    "declaration": true,
     "tsBuildInfoFile": "/tmp/moneyCash-los.tsbuildinfo",
     "esModuleInterop": true,
     "jsx": "preserve",
@@ -20,8 +18,6 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "baseUrl": ".",
-    "ignoreDeprecations": "6.0",
     "plugins": [
       {
         "name": "next"

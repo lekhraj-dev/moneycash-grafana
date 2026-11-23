@@ -1664,6 +1664,10 @@ export function ReviewTimelinePanel({ row }: { row: LosApplicationDetails }) {
           <div className="mv">{formatReviewDateTime(row.createdAt)}</div>
         </div>
         <div className="meta">
+          <div className="mk">NBFC</div>
+          <div className="mv">{row.nbfcName ?? '—'}</div>
+        </div>
+        <div className="meta">
           <div className="mk">Updated</div>
           <div className="mv">{formatReviewDateTime(row.updatedAt)}</div>
         </div>

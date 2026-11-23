@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MoneyCash — Loan Agreement Document</title>
+<title>__LSP_NAME__ — Loan Agreement Document</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Serif:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -560,7 +560,7 @@ th.teal-hdr { background: var(--teal); }
      TOOLBAR
      ============================================================ -->
 <div class="toolbar">
-  <div class="toolbar-brand">MoneyCash</div>
+  <div class="toolbar-brand">__LSP_NAME__</div>
   <div class="toolbar-label">Loan Document</div>
   <div class="legend">
     <span class="leg-dot"><span class="leg-swatch lf"></span>Filled by Lender</span>
@@ -586,38 +586,38 @@ th.teal-hdr { background: var(--teal); }
 
   <!-- Letterhead -->
   <div class="letterhead">
-    <img class="letterhead-logo" src="__LENDER_LOGO_SRC__" alt="MoneyCash">
+    <img class="letterhead-logo" src="__LENDER_LOGO_SRC__" alt="__LENDER_BRAND_NAME__">
     <div class="letterhead-info">
-      <div class="lh-company">AASRA FINCORP PRIVATE LIMITED</div>
-      <div class="lh-address">16/3/8B Amar Nath Jha Marg, George Town, Prayagraj, Uttar Pradesh, India, 221508</div>
+      <div class="lh-company">__LENDER_LEGAL_NAME__</div>
+      <div class="lh-address">__LENDER_REGISTERED_OFFICE__</div>
       <div class="lh-sub">Regulated Entity (Lender) &nbsp;·&nbsp; RBI Digital Lending Guidelines</div>
-      <div class="lh-partner">Lending partner: <strong>moneycash</strong> (NIMBUS FINTECH PRIVATE LIMITED)</div>
-      <div class="lh-email">support@aasrafincorp.com</div>
+      <div class="lh-partner">Lending partner: <strong>__LSP_BRAND_LABEL__</strong> (__LSP_LEGAL_NAME__)</div>
+      <div class="lh-email">__LENDER_EMAIL__</div>
     </div>
   </div>
   <div class="doc-rule"></div>
 
-  <div class="sec-band"><div class="sec-band-title">Sanction Letter</div><div class="sec-sub">Short Term Loan</div></div>
+  <div class="sec-band"><div class="sec-band-title">Sanction Letter</div><div class="sec-sub">__LOAN_PRODUCT_NAME__</div></div>
 
   <p class="para">
     Dear <input type="text" id="sl_borrower_name" class="field cf md" placeholder="Borrower Full Name" title="Filled by Customer / Borrower" autocomplete="off">,
   </p>
   <p class="para">
-    <span class="bold">Sub: Short Term Loan from Aasra Fincorp Pvt. Ltd.</span>
+    <span class="bold">Sub: __LOAN_PRODUCT_NAME__ from __LENDER_NAME__</span>
   </p>
   <p class="para">
-    With reference to your application dated <input type="text" id="sl_app_date" class="field lf date" placeholder="DD-MM-YYYY" title="Filled by moneycash / Lender" autocomplete="off"> for a
-    Short Term Loan, we have the pleasure of sanctioning you an amount of:
+    With reference to your application dated <input type="text" id="sl_app_date" class="field lf date" placeholder="DD-MM-YYYY" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"> for a
+    __LOAN_PRODUCT_NAME__, we have the pleasure of sanctioning you an amount of:
   </p>
 
   <table style="width:100%;border-collapse:collapse;margin:14px 0;">
     <tr>
       <td style="width:200px;padding:8px 12px;font-family:var(--font-ui);font-weight:600;font-size:12.5px;color:var(--muted);border:1px solid var(--border);">Amount (in figures)</td>
-      <td style="padding:8px 12px;border:1px solid var(--border);">₹<input type="text" id="sl_amount_fig" class="field lf lg" placeholder="e.g. 10,000" title="Filled by moneycash / Lender" autocomplete="off"></td>
+      <td style="padding:8px 12px;border:1px solid var(--border);">₹<input type="text" id="sl_amount_fig" class="field lf lg" placeholder="e.g. 10,000" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
     </tr>
     <tr>
       <td style="padding:8px 12px;font-family:var(--font-ui);font-weight:600;font-size:12.5px;color:var(--muted);border:1px solid var(--border);">Amount (in words)</td>
-      <td style="padding:8px 12px;border:1px solid var(--border);"><input type="text" id="sl_amount_words" class="field lf xl" placeholder="e.g. Ten Thousand Only" title="Filled by moneycash / Lender" autocomplete="off"></td>
+      <td style="padding:8px 12px;border:1px solid var(--border);"><input type="text" id="sl_amount_words" class="field lf xl" placeholder="e.g. Ten Thousand Only" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
     </tr>
   </table>
 
@@ -625,19 +625,19 @@ th.teal-hdr { background: var(--teal); }
 
   <p class="charge-title">Interest on the Loan</p>
   <p class="para">
-    <input type="text" id="sl_interest_rate" class="field lf sm" placeholder="e.g. 1% per day" title="Filled by moneycash / Lender" autocomplete="off"> from the date of disbursal until the date of repayment.
+    <input type="text" id="sl_interest_rate" class="field lf sm" placeholder="e.g. 1% per day" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"> from the date of disbursal until the date of repayment.
   </p>
 
   <p class="charge-title">Processing Fee</p>
   <p class="para">
-    The Lender will charge a processing fee up to <input type="text" id="sl_proc_fee_pct" class="field lf xs" placeholder="_%" title="Filled by moneycash / Lender" autocomplete="off"> of the Sanctioned loan amount, plus applicable taxes.
+    The Lender will charge a processing fee up to <input type="text" id="sl_proc_fee_pct" class="field lf xs" placeholder="_%" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"> of the Sanctioned loan amount, plus applicable taxes.
   </p>
 
   <p class="charge-title">Penal Charges</p>
   <p class="para">
     In case of delay in payment of the amount due, Penal charges shall be
-    <input type="text" id="sl_penal_rate" class="field lf xs" placeholder="_%" title="Filled by moneycash / Lender" autocomplete="off"> on Principal outstanding, subject to a minimum of
-    ₹ <input type="text" id="sl_penal_min" class="field lf xs" placeholder="Min ₹" title="Filled by moneycash / Lender" autocomplete="off"> and a maximum of ₹<input type="text" id="sl_penal_max" class="field lf sm" placeholder="Max ₹" title="Filled by moneycash / Lender" autocomplete="off">, excluding taxes.
+    <input type="text" id="sl_penal_rate" class="field lf xs" placeholder="_%" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"> on Principal outstanding, subject to a minimum of
+    ₹ <input type="text" id="sl_penal_min" class="field lf xs" placeholder="Min ₹" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"> and a maximum of ₹<input type="text" id="sl_penal_max" class="field lf sm" placeholder="Max ₹" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off">, excluding taxes.
   </p>
 
   <p class="charge-title">Bounce Charges</p>
@@ -657,7 +657,7 @@ th.teal-hdr { background: var(--teal); }
 
   <p class="charge-title">Maximum Interest Rate</p>
   <p class="para">
-    The interest rate on the loan shall not exceed <input type="text" id="sl_max_rate" class="field lf xs" placeholder="e.g. 1" title="Filled by moneycash / Lender" autocomplete="off">% per day.
+    The interest rate on the loan shall not exceed <input type="text" id="sl_max_rate" class="field lf xs" placeholder="e.g. 1" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off">% per day.
   </p>
   <p class="para muted">
     As the Loan sanctioned is a Bullet Loan (one-time repayment), the nature of
@@ -668,11 +668,11 @@ th.teal-hdr { background: var(--teal); }
     on a case-to-case basis.
   </p>
   <p class="para">
-    For any queries, you may write to us at <strong>support@aasrafincorp.com</strong>. We look forward to
+    For any queries, you may write to us at <strong>__LENDER_EMAIL__</strong>. We look forward to
     serving you.
   </p>
   <p class="para lender-dsc-notice">
-    This Sanction Letter is digitally signed by <strong>Aasra Fincorp Pvt. Ltd.</strong> using a
+    This Sanction Letter is digitally signed by <strong>__LENDER_NAME__</strong> using a
     Digital Signature Certificate (DSC) issued under the <strong>Information Technology Act, 2000</strong>.
     A physical wet signature is not required for validity. When signed, the NBFC digital signature
     stamp (with date and DSC serial) appears at the bottom-right of the final page and is
@@ -689,10 +689,10 @@ th.teal-hdr { background: var(--teal); }
 
   <!-- Letterhead -->
   <div class="letterhead">
-    <img class="letterhead-logo" src="__LENDER_LOGO_SRC__" alt="MoneyCash">
+    <img class="letterhead-logo" src="__LENDER_LOGO_SRC__" alt="__LENDER_BRAND_NAME__">
     <div class="letterhead-info">
-      <div class="lh-company">AASRA FINCORP PRIVATE LIMITED</div>
-      <div class="lh-address">16/3/8B Amar Nath Jha Marg, George Town, Prayagraj, Uttar Pradesh, India, 221508</div>
+      <div class="lh-company">__LENDER_LEGAL_NAME__</div>
+      <div class="lh-address">__LENDER_REGISTERED_OFFICE__</div>
     </div>
   </div>
   <div class="doc-rule"></div>
@@ -714,12 +714,12 @@ th.teal-hdr { background: var(--teal); }
     </div>
     <div class="addr-row">
       <span class="addr-label">Date:</span>
-      <input type="text" id="kfs_date" class="field lf date" placeholder="DD-MM-YYYY" title="Filled by moneycash / Lender" autocomplete="off">
+      <input type="text" id="kfs_date" class="field lf date" placeholder="DD-MM-YYYY" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off">
     </div>
   </div>
 
   <p class="para">
-    We hereby confirm that your loan has been approved by <strong>Aasra Fincorp Pvt. Ltd.</strong>
+    We hereby confirm that your loan has been approved by <strong>__LENDER_NAME__</strong>
     (the "Lender") on the terms and conditions set out below. The sanctioned amount will
     be credited to the bank account specified herein.
   </p>
@@ -736,7 +736,7 @@ th.teal-hdr { background: var(--teal); }
       <tr>
         <td class="td-sr">1</td>
         <td class="td-label">Name of the Lender</td>
-        <td class="td-val fixed-val">Aasra Fincorp Pvt. Ltd.</td>
+        <td class="td-val fixed-val">__LENDER_NAME__</td>
       </tr>
       <tr>
         <td class="td-sr">2</td>
@@ -746,57 +746,57 @@ th.teal-hdr { background: var(--teal); }
       <tr>
         <td class="td-sr">3</td>
         <td class="td-label">Name of the Lending Service Provider (LSP)</td>
-        <td class="td-val fixed-val">NIMBUS FINTECH PRIVATE LIMITED</td>
+        <td class="td-val fixed-val">__LSP_LEGAL_NAME__</td>
       </tr>
       <tr>
         <td class="td-sr">4</td>
         <td class="td-label">Name of the Digital Lending Application (DLA)</td>
-        <td class="td-val fixed-val">MoneyCash (moneycash.in)</td>
+        <td class="td-val fixed-val">__DLA_NAME__</td>
       </tr>
       <tr>
         <td class="td-sr">5</td>
         <td class="td-label">Name of the Loan Service Provider acting as recovery agent and authorised to approach the Borrower</td>
-        <td class="td-val fixed-val">NIMBUS FINTECH PRIVATE LIMITED</td>
+        <td class="td-val fixed-val">__RECOVERY_AGENT_LEGAL_NAME__</td>
       </tr>
       <tr>
         <td class="td-sr">6</td>
         <td class="td-label">Purpose of the Loan</td>
-        <td class="td-val"><input type="text" id="kfs_purpose" class="field lf md" placeholder="e.g. Personal / Other" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="td-val"><input type="text" id="kfs_purpose" class="field lf md" placeholder="e.g. Personal / Other" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
       <tr>
         <td class="td-sr">7</td>
         <td class="td-label">Loan proposal / account No.</td>
-        <td class="td-val"><input type="text" id="kfs_account_no" class="field lf md" placeholder="Loan Account Number" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="td-val"><input type="text" id="kfs_account_no" class="field lf md" placeholder="Loan Account Number" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
       <tr>
         <td class="td-sr">8</td>
         <td class="td-label">Type of Loan</td>
-        <td class="td-val fixed-val">Bullet Loan / One-Time Repayment</td>
+        <td class="td-val fixed-val">__LOAN_TYPE__</td>
       </tr>
       <tr>
         <td class="td-sr">9</td>
         <td class="td-label">Sanctioned Loan Amount (₹)</td>
-        <td class="td-val"><input type="text" id="kfs_sanctioned_amt" class="field lf md" placeholder="₹ Amount" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="td-val"><input type="text" id="kfs_sanctioned_amt" class="field lf md" placeholder="₹ Amount" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
       <tr>
         <td class="td-sr">10</td>
         <td class="td-label">Net disbursed amount</td>
-        <td class="td-val">₹ <input type="text" id="kfs_net_disbursed" class="field lf md" placeholder="Net Amount" title="Filled by moneycash / Lender" autocomplete="off"> <span class="muted">(after deduction of Processing Fee + GST)</span></td>
+        <td class="td-val">₹ <input type="text" id="kfs_net_disbursed" class="field lf md" placeholder="Net Amount" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"> <span class="muted">(after deduction of Processing Fee + GST)</span></td>
       </tr>
       <tr>
         <td class="td-sr">11</td>
         <td class="td-label"><strong>Disbursal schedule</strong> — Disbursement in stages or 100% upfront. If stage-wise, mention the clause of the loan agreement having the relevant details.</td>
-        <td class="td-val fixed-val">100% upfront</td>
+        <td class="td-val fixed-val">__LOAN_DISBURSAL_SCHEDULE__</td>
       </tr>
       <tr>
         <td class="td-sr">12</td>
         <td class="td-label">Loan term (year / months / days)</td>
-        <td class="td-val"><input type="text" id="kfs_loan_term" class="field lf sm" placeholder="e.g. 28 days / 45 days" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="td-val"><input type="text" id="kfs_loan_term" class="field lf sm" placeholder="e.g. 28 days / 45 days" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
       <tr>
         <td class="td-sr">13</td>
         <td class="td-label">Cooling-off / Look-up Period</td>
-        <td class="td-val fixed-val">3 days</td>
+        <td class="td-val fixed-val">__LOAN_COOLING_OFF_PERIOD__</td>
       </tr>
     </tbody>
   </table>
@@ -814,8 +814,8 @@ th.teal-hdr { background: var(--teal); }
       <tr>
         <td>Bullet</td>
         <td class="center fixed-val">1</td>
-        <td class="center"><input type="text" id="kfs_epi_amount" class="field lf sm" placeholder="Total Amount" title="Filled by moneycash / Lender" autocomplete="off"></td>
-        <td class="center"><input type="text" id="kfs_commencement" class="field lf xs" placeholder="e.g. 28 days" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="center"><input type="text" id="kfs_epi_amount" class="field lf sm" placeholder="Total Amount" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
+        <td class="center"><input type="text" id="kfs_commencement" class="field lf xs" placeholder="e.g. 28 days" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
     </tbody>
   </table>
@@ -831,12 +831,12 @@ th.teal-hdr { background: var(--teal); }
       <tr>
         <td class="td-sr">15</td>
         <td class="td-label">Interest rate (%) and type (fixed / floating / hybrid)</td>
-        <td class="td-val"><input type="text" id="kfs_interest_rate" class="field lf md" placeholder="e.g. 1% per day, Fixed" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="td-val"><input type="text" id="kfs_interest_rate" class="field lf md" placeholder="e.g. 1% per day, Fixed" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
       <tr>
         <td class="td-sr">15(a)</td>
         <td class="td-label">Total Interest Amount to be charged during the entire loan tenor (₹)</td>
-        <td class="td-val"><input type="text" id="kfs_total_interest" class="field lf md" placeholder="₹ Amount" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="td-val"><input type="text" id="kfs_total_interest" class="field lf md" placeholder="₹ Amount" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
     </tbody>
   </table>
@@ -847,12 +847,12 @@ th.teal-hdr { background: var(--teal); }
     the loan until the expiry of the Cooling-off Period. Upon expiry of the Cooling-off
     Period, the loan terms shall be deemed to have been accepted by you. The Cooling-off
     Period commences from the date of signing / accepting the loan terms / agreement and
-    ends on the third (3rd) day from such acceptance. The Lender shall not levy any
+    ends on the __LOAN_COOLING_OFF_END_DAY__ day from such acceptance. The Lender shall not levy any
     penalty or pre-payment charges for cancellation during the Cooling-off Period.
   </p>
   <p class="para">
     To apply for cancellation of the loan during the Cooling-off Period, a request must
-    be submitted by the Borrower at <strong>support@aasrafincorp.com</strong>. After submission of such
+    be submitted by the Borrower at <strong>__LENDER_EMAIL__</strong>. After submission of such
     request, the Borrower must submit a copy of the bank account statement into which the
     said loan amount was disbursed, along with an undertaking that such loan amount was
     not utilised by the Borrower during the Cooling-off Period.
@@ -865,7 +865,7 @@ th.teal-hdr { background: var(--teal); }
   </p>
 
   <!-- Fee table -->
-  <div class="payable-banner">Payable to Aasra Fincorp Pvt. Ltd.</div>
+  <div class="payable-banner">Payable to __PAYABLE_TO__</div>
   <table>
     <thead><tr>
       <th style="width:36px"></th>
@@ -878,7 +878,7 @@ th.teal-hdr { background: var(--teal); }
         <td class="td-sr">(i)</td>
         <td>Processing Fee</td>
         <td class="center fixed-val">One-time</td>
-        <td class="center"><input type="text" id="fee_processing" class="field lf sm" placeholder="₹ / %" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="center"><input type="text" id="fee_processing" class="field lf sm" placeholder="₹ / %" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
       <tr>
         <td class="td-sr">(ii)</td>
@@ -920,7 +920,7 @@ th.teal-hdr { background: var(--teal); }
       <tr>
         <td class="td-sr">17</td>
         <td class="td-label">Annual Percentage Rate (APR) (%)</td>
-        <td class="td-val"><input type="text" id="kfs_apr" class="field lf md" placeholder="APR %" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="td-val"><input type="text" id="kfs_apr" class="field lf md" placeholder="APR %" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
       <tr>
         <td class="td-sr" rowspan="5" style="vertical-align:middle">18</td>
@@ -945,7 +945,7 @@ th.teal-hdr { background: var(--teal); }
       <tr>
         <td class="td-sr">19</td>
         <td class="td-label">Total Amount to be paid by the Borrower (₹)</td>
-        <td class="td-val"><input type="text" id="kfs_total_payable" class="field lf md" placeholder="₹ Total" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="td-val"><input type="text" id="kfs_total_payable" class="field lf md" placeholder="₹ Total" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
     </tbody>
   </table>
@@ -962,10 +962,10 @@ th.teal-hdr { background: var(--teal); }
     <tbody>
       <tr>
         <td class="center fixed-val">1</td>
-        <td class="center"><input type="text" id="rep_due_date" class="field lf date" placeholder="DD-MM-YYYY" title="Filled by moneycash / Lender" autocomplete="off"></td>
-        <td class="center"><input type="text" id="rep_principal" class="field lf sm" placeholder="Principal ₹" title="Filled by moneycash / Lender" autocomplete="off"></td>
-        <td class="center"><input type="text" id="rep_interest" class="field lf sm" placeholder="Interest ₹" title="Filled by moneycash / Lender" autocomplete="off"></td>
-        <td class="center"><input type="text" id="rep_total" class="field lf md" placeholder="Total Repayable ₹" title="Filled by moneycash / Lender" autocomplete="off"></td>
+        <td class="center"><input type="text" id="rep_due_date" class="field lf date" placeholder="DD-MM-YYYY" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
+        <td class="center"><input type="text" id="rep_principal" class="field lf sm" placeholder="Principal ₹" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
+        <td class="center"><input type="text" id="rep_interest" class="field lf sm" placeholder="Interest ₹" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
+        <td class="center"><input type="text" id="rep_total" class="field lf md" placeholder="Total Repayable ₹" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></td>
       </tr>
     </tbody>
   </table>
@@ -993,10 +993,10 @@ th.teal-hdr { background: var(--teal); }
   <h3 class="sh">Details of Grievance Redressal Mechanism</h3>
   <p class="para">
     In consonance with the guidelines set out by the Reserve Bank of India (RBI) and
-    other regulatory authorities, <strong>Aasra Fincorp Pvt. Ltd.</strong> has formulated a Grievance
+    other regulatory authorities, <strong>__LENDER_NAME__</strong> has formulated a Grievance
     Redressal Policy to address and resolve complaints received from its customers. The
     said Grievance Redressal Policy is available on the official website,
-    <strong>www.aasrafincorp.com/</strong>.
+    <strong>__LENDER_WEBSITE__</strong>.
   </p>
 
   <p class="sub-sh">Level 1 — Grievance Redressal Officer (GRO)</p>
@@ -1011,34 +1011,34 @@ th.teal-hdr { background: var(--teal); }
         <td class="gro-label-cell">LSP</td>
         <td class="gro-cell">
           <div class="gro-sub">Grievance Redressal Officer (GRO)</div>
-          <div class="gro-row"><span class="gro-key">Name:</span> <input type="text" id="gro_lsp_name" class="field lf md" placeholder="GRO Name" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <div class="gro-row"><span class="gro-key">Phone:</span> <input type="text" id="gro_lsp_phone" class="field lf sm" placeholder="Phone" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <div class="gro-row"><span class="gro-key">Email:</span> <input type="text" id="gro_lsp_email" class="field lf md" placeholder="Email" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <p class="para muted mt4" style="font-size:12px">The GRO may be reached on the number provided above any time between 10:00 and 19:00 from Monday to Saturday, except on public holidays, or through the e-mail address above. The GRO shall endeavour to resolve the grievance within fourteen (14) days from the date of receipt of the grievance.</p>
+          <div class="gro-row"><span class="gro-key">Name:</span> <input type="text" id="gro_lsp_name" class="field lf md" placeholder="GRO Name" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <div class="gro-row"><span class="gro-key">Phone:</span> <input type="text" id="gro_lsp_phone" class="field lf sm" placeholder="Phone" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <div class="gro-row"><span class="gro-key">Email:</span> <input type="text" id="gro_lsp_email" class="field lf md" placeholder="Email" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <p class="para muted mt4" style="font-size:12px">The GRO may be reached on the number provided above __GRIEVANCE_CONTACT_HOURS__, or through the e-mail address above. The GRO shall endeavour to resolve the grievance within __GRIEVANCE_RESPONSE_PERIOD__ from the date of receipt of the grievance.</p>
         </td>
         <td class="gro-cell">
           <div class="gro-sub">Nodal Officer</div>
-          <div class="gro-row"><span class="gro-key">Name:</span> <input type="text" id="nodal_lsp_name" class="field lf md" placeholder="Nodal Officer Name" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <div class="gro-row"><span class="gro-key">Phone:</span> <input type="text" id="nodal_lsp_phone" class="field lf sm" placeholder="Phone" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <div class="gro-row"><span class="gro-key">Email:</span> <input type="text" id="nodal_lsp_email" class="field lf md" placeholder="Email" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <p class="para muted mt4" style="font-size:12px">If the Borrower does not receive a response from the GRO within fourteen (14) days of making a representation, or is not satisfied with the response received, the Borrower may reach the Nodal Officer any time between 10:00 and 19:00 from Monday to Saturday, except on public holidays.</p>
+          <div class="gro-row"><span class="gro-key">Name:</span> <input type="text" id="nodal_lsp_name" class="field lf md" placeholder="Nodal Officer Name" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <div class="gro-row"><span class="gro-key">Phone:</span> <input type="text" id="nodal_lsp_phone" class="field lf sm" placeholder="Phone" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <div class="gro-row"><span class="gro-key">Email:</span> <input type="text" id="nodal_lsp_email" class="field lf md" placeholder="Email" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <p class="para muted mt4" style="font-size:12px">If the Borrower does not receive a response from the GRO within __GRIEVANCE_RESPONSE_PERIOD__ of making a representation, or is not satisfied with the response received, the Borrower may reach the Nodal Officer __GRIEVANCE_CONTACT_HOURS__.</p>
         </td>
       </tr>
       <tr>
         <td class="gro-label-cell">RE</td>
         <td class="gro-cell">
           <div class="gro-sub">Grievance Redressal Officer (GRO)</div>
-          <div class="gro-row"><span class="gro-key">Name:</span> <input type="text" id="gro_re_name" class="field lf md" placeholder="GRO Name" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <div class="gro-row"><span class="gro-key">Phone:</span> <input type="text" id="gro_re_phone" class="field lf sm" placeholder="Phone" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <div class="gro-row"><span class="gro-key">Email:</span> <input type="text" id="gro_re_email" class="field lf md" placeholder="Email" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <p class="para muted mt4" style="font-size:12px">The GRO may be reached on the number provided above any time between 10:00 and 19:00 from Monday to Saturday, except on public holidays, or through the e-mail address above. The GRO shall endeavour to resolve the grievance within fourteen (14) days from the date of receipt of the grievance.</p>
+          <div class="gro-row"><span class="gro-key">Name:</span> <input type="text" id="gro_re_name" class="field lf md" placeholder="GRO Name" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <div class="gro-row"><span class="gro-key">Phone:</span> <input type="text" id="gro_re_phone" class="field lf sm" placeholder="Phone" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <div class="gro-row"><span class="gro-key">Email:</span> <input type="text" id="gro_re_email" class="field lf md" placeholder="Email" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <p class="para muted mt4" style="font-size:12px">The GRO may be reached on the number provided above __GRIEVANCE_CONTACT_HOURS__, or through the e-mail address above. The GRO shall endeavour to resolve the grievance within __GRIEVANCE_RESPONSE_PERIOD__ from the date of receipt of the grievance.</p>
         </td>
         <td class="gro-cell">
           <div class="gro-sub">Nodal Officer</div>
-          <div class="gro-row"><span class="gro-key">Name:</span> <input type="text" id="nodal_re_name" class="field lf md" placeholder="Nodal Officer Name" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <div class="gro-row"><span class="gro-key">Phone:</span> <input type="text" id="nodal_re_phone" class="field lf sm" placeholder="Phone" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <div class="gro-row"><span class="gro-key">Email:</span> <input type="text" id="nodal_re_email" class="field lf md" placeholder="Email" title="Filled by moneycash / Lender" autocomplete="off"></div>
-          <p class="para muted mt4" style="font-size:12px">If the Borrower does not receive a response from the GRO within fourteen (14) days of making a representation, or is not satisfied with the response received, the Borrower may reach the Nodal Officer any time between 10:00 and 19:00 from Monday to Saturday, except on public holidays.</p>
+          <div class="gro-row"><span class="gro-key">Name:</span> <input type="text" id="nodal_re_name" class="field lf md" placeholder="Nodal Officer Name" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <div class="gro-row"><span class="gro-key">Phone:</span> <input type="text" id="nodal_re_phone" class="field lf sm" placeholder="Phone" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <div class="gro-row"><span class="gro-key">Email:</span> <input type="text" id="nodal_re_email" class="field lf md" placeholder="Email" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
+          <p class="para muted mt4" style="font-size:12px">If the Borrower does not receive a response from the GRO within __GRIEVANCE_RESPONSE_PERIOD__ of making a representation, or is not satisfied with the response received, the Borrower may reach the Nodal Officer __GRIEVANCE_CONTACT_HOURS__.</p>
         </td>
       </tr>
     </tbody>
@@ -1050,11 +1050,11 @@ th.teal-hdr { background: var(--teal); }
   </p>
   <div class="rbi-box">
     <strong>Reserve Bank of India — The Officer-in-Charge</strong><br>
-    The Officer-in-Charge, Consumer Education and Protection Cell,<br>M.G. Road, Kanpur – 208 001 &nbsp;|&nbsp; Telephone: 0512-2332938
+    __RBI_ESCALATION_OFFICE__<br>__RBI_ESCALATION_ADDRESS__ &nbsp;|&nbsp; Telephone: __RBI_ESCALATION_PHONE__
   </div>
   <p class="para">
     The Designated Officer at Level 1 shall be responsible, inter alia, for representing
-    <strong>Aasra Fincorp Pvt. Ltd.</strong> before the Ombudsman and the Appellate Authority under the
+    <strong>__LENDER_NAME__</strong> before the Ombudsman and the Appellate Authority under the
     Scheme. The Designated Officer at Level 2, appointed at the Head Office of the
     Company, shall be responsible for coordinating and liaising with the Customer
     Education and Protection Department (CEPD), RBI, Central Office.
@@ -1118,11 +1118,11 @@ th.teal-hdr { background: var(--teal); }
       I, <input type="text" id="decl_name" class="field cf lg" placeholder="Customer Full Name" title="Filled by Customer / Borrower" autocomplete="off"> (the "Customer"), hereby declare
       and state that I understand English and have read and understood the terms and
       conditions of this Sanction Letter cum Key Fact Statement. I acknowledge receipt
-      of the Sanction Letter cum Key Fact Statement of <strong>Aasra Fincorp Pvt. Ltd.</strong> for a
-      Short Term Loan.
+      of the Sanction Letter cum Key Fact Statement of <strong>__LENDER_NAME__</strong> for a
+      __LOAN_PRODUCT_NAME__.
     </p>
     <p class="para mt8">
-      For any queries, you may write to us at <strong>support@aasrafincorp.com</strong>.
+      For any queries, you may write to us at <strong>__LENDER_EMAIL__</strong>.
       We look forward to serving you.
     </p>
   </div>
@@ -1133,7 +1133,7 @@ th.teal-hdr { background: var(--teal); }
       <div class="sign-cell-label">Signature of the Borrower</div>
     </div>
     <div class="sign-cell">
-      <input type="text" id="kfs_sig_date" class="field lf full" placeholder="Date & Place" title="Filled by moneycash / Lender" autocomplete="off">
+      <input type="text" id="kfs_sig_date" class="field lf full" placeholder="Date & Place" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off">
       <div class="sign-cell-label">Date &amp; Place</div>
     </div>
   </div>
@@ -1169,10 +1169,10 @@ th.teal-hdr { background: var(--teal); }
 
     <div class="lender-dsc-stamp-wrap hidden" aria-hidden="true">
       <div class="lender-dsc-stamp">
-        <img class="lender-dsc-logo" src="__LENDER_DSC_LOGO_SRC__" alt="Aasra Fincorp">
+        <img class="lender-dsc-logo" src="__LENDER_DSC_LOGO_SRC__" alt="__LENDER_BRAND_NAME__">
         <div class="lender-dsc-body">
           <div class="lender-dsc-muted">Digitally signed by</div>
-          <div class="lender-dsc-name"><input type="text" id="lender_dsc_signer" class="field fx" placeholder="Aasra Fincorp Pvt. Ltd." title="NBFC signer" autocomplete="off"></div>
+          <div class="lender-dsc-name"><input type="text" id="lender_dsc_signer" class="field fx" placeholder="__LENDER_NAME__" title="NBFC signer" autocomplete="off"></div>
           <div class="lender-dsc-line">Date: <input type="text" id="lender_dsc_date" class="field fx" placeholder="On acceptance" title="DSC signing time" autocomplete="off"></div>
           <div class="lender-dsc-line">DSC Serial: <input type="text" id="lender_dsc_serial" class="field fx" placeholder="Certificate serial" title="DSC serial number" autocomplete="off"></div>
           <div class="lender-dsc-legal">Valid under the IT Act, 2000</div>
@@ -1193,7 +1193,7 @@ th.teal-hdr { background: var(--teal); }
   <div class="sec-band"><div class="sec-band-title">Loan cum Commercial Terms</div></div>
 
   <div class="addr-block">
-    <div class="addr-row"><span class="addr-label">Date:</span> <input type="text" id="ct_date" class="field lf date" placeholder="DD-MM-YYYY" title="Filled by moneycash / Lender" autocomplete="off"></div>
+    <div class="addr-row"><span class="addr-label">Date:</span> <input type="text" id="ct_date" class="field lf date" placeholder="DD-MM-YYYY" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></div>
     <div class="addr-row"><span class="addr-label">Borrower:</span> <input type="text" id="ct_borrower_name" class="field cf xl" placeholder="Borrower Full Name" title="Filled by Customer / Borrower" autocomplete="off"></div>
     <div class="addr-row"><span class="addr-label">Address:</span> <input type="text" id="ct_borrower_address" class="field cf full" placeholder="Full Address of the Borrower" title="Filled by Customer / Borrower" autocomplete="off"></div>
   </div>
@@ -1209,8 +1209,8 @@ th.teal-hdr { background: var(--teal); }
     ("Borrower"), which expression shall, unless repugnant to the context or meaning
     thereof, include a natural and juridical person, successors / legal heirs and permitted
     assigns, has approached and requested the grant of a credit facility / loan from
-    <strong>Aasra Fincorp Pvt. Ltd.</strong> having its registered office at
-    <strong><input type="text" id="ct_lender_office" class="field lf xl" placeholder="Registered Office Address of Aasra Fincorp Pvt. Ltd." title="Filled by moneycash / Lender" autocomplete="off"></strong>
+    <strong>__LENDER_NAME__</strong> having its registered office at
+    <strong><input type="text" id="ct_lender_office" class="field lf xl" placeholder="Registered Office Address of __LENDER_NAME__" title="Filled by __LSP_BRAND_LABEL__ / Lender" autocomplete="off"></strong>
     ("Lender") under the terms &amp; conditions disclosed herein.
   </p>
   <p class="para">
@@ -1249,7 +1249,7 @@ th.teal-hdr { background: var(--teal); }
   <!-- Clauses 2–21 -->
   <div class="clause-block">
     <p><span class="clause-num">2.</span><span class="clause-title">Borrower's Representations, Warranties and Undertakings:</span></p>
-    <p class="clause-body">The Borrower hereby represents and warrants that: (a) the Borrower is competent to enter into a contract, of sound mind, has attained majority and is capable of discharging obligations under these Terms; (b) the Borrower is of good financial standing, is in a position to meet his / her ongoing existing obligations, has not been served with (or threatened with) a notice of insolvency or bankruptcy, and is capable of repayment of the Outstanding Amount; (c) the Borrower shall keep sufficient funds in his / her bank account for servicing the EMI until repayment; (d) the Borrower shall be fully responsible for ensuring information security of access to its emails and other modes of communication with the Lender, including acceptance of these Terms; (e) in the event of any disagreement or dispute between the Lender and the Borrower regarding the materiality or reasonableness of any matter, the opinion of the Lender shall be final and binding; (f) the information, details and documents furnished by the Borrower to the Lender are true, complete, correct and not misleading in any respect; (g) the Borrower authorises the Lender to access data and information including location, CIBIL history, or any other access necessary for the purpose of granting the Loan, on-boarding, collection and verification of KYC, collection of repayment and related recovery processes; (h) the Borrower agrees that the Lender shall store the Essential Data for five (5) to eight (8) years as per applicable laws / regulations; and (i) the Borrower confirms that the Loan shall be utilised only for the Purpose declared in the Application Form and agreed in the KFS, and shall submit an end-use certificate as and when required by the Lender.</p>
+    <p class="clause-body">The Borrower hereby represents and warrants that: (a) the Borrower is competent to enter into a contract, of sound mind, has attained majority and is capable of discharging obligations under these Terms; (b) the Borrower is of good financial standing, is in a position to meet his / her ongoing existing obligations, has not been served with (or threatened with) a notice of insolvency or bankruptcy, and is capable of repayment of the Outstanding Amount; (c) the Borrower shall keep sufficient funds in his / her bank account for servicing the EMI until repayment; (d) the Borrower shall be fully responsible for ensuring information security of access to its emails and other modes of communication with the Lender, including acceptance of these Terms; (e) in the event of any disagreement or dispute between the Lender and the Borrower regarding the materiality or reasonableness of any matter, the opinion of the Lender shall be final and binding; (f) the information, details and documents furnished by the Borrower to the Lender are true, complete, correct and not misleading in any respect; (g) the Borrower authorises the Lender to access data and information including location, CIBIL history, or any other access necessary for the purpose of granting the Loan, on-boarding, collection and verification of KYC, collection of repayment and related recovery processes; (h) the Borrower agrees that the Lender shall store the Essential Data for __LOAN_DATA_RETENTION_PERIOD__ as per applicable laws / regulations; and (i) the Borrower confirms that the Loan shall be utilised only for the Purpose declared in the Application Form and agreed in the KFS, and shall submit an end-use certificate as and when required by the Lender.</p>
   </div>
 
   <div class="clause-block">
@@ -1326,12 +1326,12 @@ th.teal-hdr { background: var(--teal); }
 
   <div class="clause-block">
     <p><span class="clause-num">15.</span><span class="clause-title">Dispute Resolution:</span></p>
-    <p class="clause-body">Any or all disputes, claims or differences arising out of or in connection with these Terms between the Lender and the Borrower shall be settled by arbitration, referred to a sole arbitrator appointed by the Lender, and the place of arbitration shall be New Delhi.</p>
+    <p class="clause-body">Any or all disputes, claims or differences arising out of or in connection with these Terms between the Lender and the Borrower shall be settled by arbitration, referred to a sole arbitrator appointed by the Lender, and the place of arbitration shall be __LOAN_DISPUTE_CITY__.</p>
   </div>
 
   <div class="clause-block">
     <p><span class="clause-num">16.</span><span class="clause-title">Governing Law:</span></p>
-    <p class="clause-body">These Terms, and any dispute or controversy arising out of the arbitration clause, shall be governed by the laws of India, and the courts at New Delhi shall have sole and exclusive jurisdiction.</p>
+    <p class="clause-body">These Terms, and any dispute or controversy arising out of the arbitration clause, shall be governed by the laws of India, and the courts at __LOAN_DISPUTE_CITY__ shall have sole and exclusive jurisdiction.</p>
   </div>
 
   <div class="clause-block">
@@ -1346,7 +1346,7 @@ th.teal-hdr { background: var(--teal); }
 
   <div class="clause-block">
     <p><span class="clause-num">19.</span><span class="clause-title">NACH Mandate:</span></p>
-    <p class="clause-body">The amount mentioned on the NACH Mandate for approval from the Borrower is 250% of the existing sanctioned credit limit / loan amount, as it covers a possible increase of credit limit in the near future, processing fee, interest and other charges levied in the event of default. The Lender may, at its absolute discretion, waive or reduce the charges mentioned above on a case-to-case basis.</p>
+    <p class="clause-body">The amount mentioned on the NACH Mandate for approval from the Borrower is __LOAN_NACH_MANDATE_PERCENT__ of the existing sanctioned credit limit / loan amount, as it covers a possible increase of credit limit in the near future, processing fee, interest and other charges levied in the event of default. The Lender may, at its absolute discretion, waive or reduce the charges mentioned above on a case-to-case basis.</p>
   </div>
 
   <div class="clause-block">
@@ -1361,7 +1361,7 @@ th.teal-hdr { background: var(--teal); }
 
   <p class="para mt24">
     In witness whereof, the Borrower hereby accepts the terms and conditions of this
-    Agreement. For any queries, you may write to us at <strong>support@aasrafincorp.com</strong>.
+    Agreement. For any queries, you may write to us at <strong>__LENDER_EMAIL__</strong>.
     We look forward to serving you.
   </p>
 
