@@ -5,7 +5,7 @@ import {
   canDeactivateConvertedLeadForReapply,
   findLeadIdWithOpenLoanForCustomer,
 } from '../../../../common/loan/customer-open-loan.util';
-import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
+import { LEAD_INR_AMOUNT_MAX_DIGITS, LEAD_STATUS } from '../../../../common/constants/lead.constants';
 import { getRejectedUntilIso } from '../../../../common/lead/lead-reapply-policy.util';
 import { APPLICATION_KYC_STATUS, APPLICATION_STATUS } from '../../../../common/constants/application.constants';
 import { BUREAU_FETCHED } from '../../../../common/constants/bureau-fetch.constants';
@@ -103,6 +103,7 @@ export class GetCustomerSessionUseCase {
       bankVerificationProgress: null,
       hasOpenLoan: false,
       profilePrefillFromPriorApplication: false,
+      inrAmountMaxDigits: LEAD_INR_AMOUNT_MAX_DIGITS,
     };
 
     const hasOpenLoan = await customerHasOpenLoan(this.prisma.client, customer.id);
@@ -595,6 +596,7 @@ export class GetCustomerSessionUseCase {
       bankVerificationProgress,
       hasOpenLoan,
       profilePrefillFromPriorApplication: Boolean(priorLeadDetail),
+      inrAmountMaxDigits: LEAD_INR_AMOUNT_MAX_DIGITS,
     };
   }
 

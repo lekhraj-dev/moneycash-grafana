@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { useRouter } from 'next/navigation';
 import { SessionRequiredAlert } from '@/components/auth/session-required-alert';
+import { useCustomerSession } from '@/components/providers/customer-session-provider';
 import { AlertBanner } from '@/components/ui/alert-banner';
 import { FlowLoader } from '@/components/ui/flow-loader';
 import type { CityInputChange } from '@/components/ui/searchable-city-input';
@@ -42,6 +43,8 @@ export type PersonalDetailsStepProps = {
 };
 
 const DRAFT_KEY_PREFIX = 'mc:details:draft:';
+/** Fallback only — the real value comes from the session (`inrAmountMaxDigits`, backend `LEAD_INR_AMOUNT_MAX_DIGITS`). */
+const DEFAULT_LEAD_INR_AMOUNT_MAX_DIGITS = 10;
 const PROFILE_FIELDS: Array<keyof Fields> = ['fullName', 'gender', 'dob', 'panNumber', 'occupation', 'monthlyIncome', 'annualTurnover', 'annualProfit'];
 const ELIGIBILITY_CHECK_STEPS = [
   'Saving your address',
@@ -130,6 +133,9 @@ export function PersonalDetailsStep(
   const [cityFromPincode, setCityFromPincode] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const { genderOptions, occupationOptions, isLoading: isLoadingLookups } = useCustomerDetailLookups();
+  const { session } = useCustomerSession();
+  const inrAmountMaxDigits =
+    (session?.authenticated ? session.inrAmountMaxDigits : undefined) ?? DEFAULT_LEAD_INR_AMOUNT_MAX_DIGITS;
 
   const setCompletion01 = useJourneyProgressOptional()?.setCompletion01;
   const lastPincodeRef = useRef<string | null>(null);
@@ -264,7 +270,7 @@ export function PersonalDetailsStep(
     (key: Exclude<keyof Fields, 'creditConsentAccepted'>) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
       if (lockIdentityFields && (key === 'fullName' || key === 'gender' || key === 'dob')) return;
       let v = e.target.value;
-      if (['monthlyIncome', 'annualTurnover', 'annualProfit'].includes(key)) v = v.replace(/\D/g, '').slice(0, 12);
+      if (['monthlyIncome', 'annualTurnover', 'annualProfit'].includes(key)) v = v.replace(/\D/g, '').slice(0, inrAmountMaxDigits);
       else if (key === 'pincode') v = v.replace(/\D/g, '').slice(0, 6);
       else if (key === 'emailId') v = v.replace(/\s/g, '').toLowerCase().slice(0, 150);
       else if (key === 'fullName') v = sanitizePersonNameInput(v);
@@ -279,7 +285,7 @@ export function PersonalDetailsStep(
       });
       setSubmitError('');
       setErrors((prev) => ({ ...prev, [key]: undefined, ...(key === 'occupation' ? { monthlyIncome: undefined, annualTurnover: undefined, annualProfit: undefined } : {}) }));
-    }, [lockIdentityFields]);
+    }, [lockIdentityFields, inrAmountMaxDigits]);
 
   const handlePanChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {

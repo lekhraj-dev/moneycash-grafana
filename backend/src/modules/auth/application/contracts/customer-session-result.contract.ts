@@ -157,5 +157,7 @@ export type CustomerSessionResult =
        * (disbursed and CLOSED). Consent and PAN verification are never copied.
        */
       profilePrefillFromPriorApplication: boolean;
+      /** Max digits for lead income / turnover / profit (`LEAD_INR_AMOUNT_MAX_DIGITS`). */
+      inrAmountMaxDigits: number;
     }
   | { authenticated: false };
