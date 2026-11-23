@@ -85,7 +85,7 @@ export class LoanDocumentPdfGeneratorService {
       await this.embedNbfcLogo(pdfDoc, pages[0]);
     }
 
-    // useObjectStreams: false produces classic xref tables required by node-signpdf
+    // useObjectStreams: false produces classic xref tables required by @signpdf
     const bytes = await pdfDoc.save({ useObjectStreams: false });
     return Buffer.from(bytes);
   }

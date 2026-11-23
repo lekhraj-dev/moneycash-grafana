@@ -131,18 +131,3 @@ export async function drawLenderSignatureAppearance(
   const bytes = await pdfDoc.save({ useObjectStreams: false });
   return { pdf: Buffer.from(bytes), widgetRect };
 }
-
-/** node-signpdf v2 creates an invisible widget; align it with the drawn stamp. */
-export function alignSignatureWidgetRect(pdfBuffer: Buffer, rect: [number, number, number, number]): Buffer {
-  const needle = '/Rect [0 0 0 0]';
-  const idx = pdfBuffer.lastIndexOf(needle);
-  if (idx === -1) {
-    throw new Error('Signature widget placeholder rect not found in PDF.');
-  }
-  const rectValue = `[${rect.map((n) => Number(n.toFixed(2))).join(' ')}]`;
-  return Buffer.concat([
-    pdfBuffer.subarray(0, idx),
-    Buffer.from(`/Rect ${rectValue}`, 'latin1'),
-    pdfBuffer.subarray(idx + needle.length),
-  ]);
-}

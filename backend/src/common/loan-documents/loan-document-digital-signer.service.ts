@@ -2,7 +2,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { SignPdf, plainAddPlaceholder } from 'node-signpdf';
+import { pdflibAddPlaceholder } from '@signpdf/placeholder-pdf-lib';
+import signpdf from '@signpdf/signpdf';
+import { P12Signer } from '@signpdf/signer-p12';
 import {
   LOAN_DOCUMENT_SIGNING_REASON,
   LOAN_DOCUMENT_SIGNATURE_PLACEHOLDER_LENGTH,
@@ -12,7 +14,6 @@ import {
 } from '../constants/loan-document.constants';
 import { readPfxCertificateMetadata } from './loan-document-pfx-cert.util';
 import {
-  alignSignatureWidgetRect,
   drawLenderSignatureAppearance,
   lenderSignatureWidgetRect,
 } from './loan-document-signature-appearance.util';
@@ -106,31 +107,33 @@ export class LoanDocumentDigitalSignerService {
         pdfForPlaceholder = drawn.pdf;
         widgetRect = drawn.widgetRect;
       } else {
-        const pdfDoc = await PDFDocument.load(pdfBuffer);
-        const lastPage = pdfDoc.getPages().at(-1);
+        const sized = await PDFDocument.load(pdfBuffer);
+        const lastPage = sized.getPages().at(-1);
         if (!lastPage) {
           throw new Error('Loan document PDF has no pages.');
         }
-        const { width: pageWidth } = lastPage.getSize();
-        widgetRect = lenderSignatureWidgetRect(pageWidth);
+        widgetRect = lenderSignatureWidgetRect(lastPage.getSize().width);
       }
 
-      // plainAddPlaceholder requires classic xref tables; ensure pdf-lib saved with useObjectStreams:false.
-      let pdfWithPlaceholder = plainAddPlaceholder({
-        pdfBuffer: pdfForPlaceholder,
+      // useObjectStreams: false — @signpdf needs classic xref tables.
+      const pdfDoc = await PDFDocument.load(pdfForPlaceholder);
+      const lastPage = pdfDoc.getPages().at(-1);
+      if (!lastPage) {
+        throw new Error('Loan document PDF has no pages.');
+      }
+      pdflibAddPlaceholder({
+        pdfPage: lastPage,
         reason: LOAN_DOCUMENT_SIGNING_REASON,
         name: signingName,
         location: signingLocation,
         contactInfo: signingContact,
         signatureLength: LOAN_DOCUMENT_SIGNATURE_PLACEHOLDER_LENGTH,
-      }) as Buffer;
+        widgetRect,
+      });
+      const pdfWithPlaceholder = Buffer.from(await pdfDoc.save({ useObjectStreams: false }));
 
-      pdfWithPlaceholder = alignSignatureWidgetRect(pdfWithPlaceholder, widgetRect);
-
-      const signer = new SignPdf();
-      let signed = signer.sign(pdfWithPlaceholder, pfxBuffer, {
-        passphrase,
-      }) as Buffer;
+      const p12Signer = new P12Signer(pfxBuffer, { passphrase });
+      let signed = (await signpdf.sign(pdfWithPlaceholder, p12Signer)) as Buffer;
 
       this.logger.log(
         `[E-SIGN] PDF digitally signed with visible appearance (name="${signingName}", location="${signingLocation}", dscSerial="${certMeta.serialNumber}").`,

@@ -145,7 +145,7 @@ export class LoanDocumentHtmlPdfGeneratorService {
     }
   }
 
-  /** Classic xref tables required by node-signpdf. */
+  /** Classic xref tables required by @signpdf. */
   private async normalizePdfForSigning(pdfBuffer: Buffer): Promise<Buffer> {
     const pdfDoc = await PDFDocument.load(pdfBuffer);
     const bytes = await pdfDoc.save({ useObjectStreams: false });

@@ -24,7 +24,8 @@
     "@tensorflow/tfjs-node": {
       "@mapbox/node-pre-gyp": "^2.0.3",
       "adm-zip": "^0.6.1",
-      "rimraf": "2.7.1"
+      "rimraf": "2.7.1",
+      "tar": "^7.5.23"
     },
     "@nestjs/cli": {
       "minimatch": "^11.0.3"
@@ -72,6 +73,9 @@
     "@prisma/client": "^7.10.1",
     "@sentry/nestjs": "^10.65.0",
     "@sentry/node": "^10.65.0",
+    "@signpdf/placeholder-pdf-lib": "^3.2.4",
+    "@signpdf/signpdf": "^3.2.4",
+    "@signpdf/signer-p12": "^3.2.4",
     "@tensorflow/tfjs-node": "^4.22.0",
     "@vladmandic/face-api": "^1.7.15",
     "bcrypt": "^6.0.0",
@@ -83,7 +87,6 @@
     "helmet": "^8.1.0",
     "ioredis": "^5.10.1",
     "node-forge": "^1.4.3",
-    "node-signpdf": "^2.0.0",
     "nodemailer": "10.3.1",
     "pdf-lib": "^1.17.1",
     "pdf-rfc3161": "^0.1.4",
