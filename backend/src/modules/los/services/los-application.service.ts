@@ -833,6 +833,9 @@ export class LosApplicationService {
    * One page of the Applications queue. Column filters that map to columns are applied in SQL.
    * Stage, rejection reason, and the blank-name label are applied after mapping, same as the export.
    * Aadhaar JSON is not selected; capture and name-match flags come from JSON_EXTRACT.
+   *
+   * Documents-pile membership depends on derived stage, so badge counts use a lean classify
+   * query (not the full list include). Page rows load in parallel with pile counts.
    */
   async listApplications(query: ListApplicationsQueryDto = {}) {
     const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 100));
@@ -840,8 +843,11 @@ export class LosApplicationService {
     const sortDir = query.sortDir === 'asc' ? 'asc' : 'desc';
     const sortBy = query.sortBy?.trim() || 'created';
     const pile = query.pile ?? null;
-    const columnWhere = this.applicationQueueWhere(await this.buildExportWhere(query));
-    const reviewIds = await this.aadhaarNameReviewApplicationIds();
+    const [exportWhere, reviewIds] = await Promise.all([
+      this.buildExportWhere(query),
+      this.aadhaarNameReviewApplicationIds(),
+    ]);
+    const columnWhere = this.applicationQueueWhere(exportWhere);
     const derived = Boolean(query.stage?.trim() || query.reason?.trim() || query.name?.trim());
     const memorySort = sortBy === 'stage' || sortBy === 'email' || sortBy === 'reason';
 
@@ -858,41 +864,65 @@ export class LosApplicationService {
       return this.pageQueueItems(items, requestedPage, pageSize, piles);
     }
 
+    const needsWhere = { AND: [columnWhere, this.needsPileWhere(reviewIds)] };
+    const readyWhere = { AND: [columnWhere, this.readyPileWhere()] };
+
     if (pile === 'documents') {
-      const [matched, needs, ready] = await Promise.all([
-        this.matchingDocumentRows(columnWhere, sortBy, sortDir),
-        this.prisma.read.application.count({ where: { AND: [columnWhere, this.needsPileWhere(reviewIds)] } }),
-        this.prisma.read.application.count({ where: { AND: [columnWhere, this.readyPileWhere()] } }),
+      const [documentIds, needs, ready] = await Promise.all([
+        this.documentPileApplicationIds(columnWhere, sortBy, sortDir),
+        this.prisma.read.application.count({ where: needsWhere }),
+        this.prisma.read.application.count({ where: readyWhere }),
       ]);
-      return this.pageQueueItems(matched, requestedPage, pageSize, {
-        needs,
-        documents: matched.length,
-        ready,
-      });
+      const documents = documentIds.length;
+      const totalPages = Math.max(1, Math.ceil(documents / pageSize));
+      const page = Math.min(requestedPage, totalPages);
+      const pageIds =
+        documents === 0 ? [] : documentIds.slice((page - 1) * pageSize, page * pageSize);
+      return {
+        items: await this.hydrateQueuePage(pageIds),
+        page,
+        pageSize,
+        total: documents,
+        totalPages,
+        piles: { needs, documents, ready },
+      };
     }
 
     const pageWhere =
-      pile === 'needs'
-        ? { AND: [columnWhere, this.needsPileWhere(reviewIds)] }
-        : pile === 'ready'
-          ? { AND: [columnWhere, this.readyPileWhere()] }
-          : columnWhere;
+      pile === 'needs' ? needsWhere : pile === 'ready' ? readyWhere : columnWhere;
+    const skip = (requestedPage - 1) * pageSize;
 
-    const [filteredTotal, needs, ready, documents] = await Promise.all([
-      this.prisma.read.application.count({ where: pageWhere }),
-      this.prisma.read.application.count({ where: { AND: [columnWhere, this.needsPileWhere(reviewIds)] } }),
-      this.prisma.read.application.count({ where: { AND: [columnWhere, this.readyPileWhere()] } }),
+    const [needs, ready, documents, filteredTotalOrNull, provisionalRows] = await Promise.all([
+      this.prisma.read.application.count({ where: needsWhere }),
+      this.prisma.read.application.count({ where: readyWhere }),
       this.countDocumentPile(columnWhere),
+      pile === 'needs' || pile === 'ready'
+        ? Promise.resolve(null)
+        : this.prisma.read.application.count({ where: pageWhere }),
+      this.prisma.read.application.findMany({
+        where: pageWhere,
+        orderBy: this.applicationOrderBy(sortBy, sortDir),
+        skip,
+        take: pageSize,
+        include: this.queueInclude(),
+      }),
     ]);
+
+    const filteredTotal =
+      pile === 'needs' ? needs : pile === 'ready' ? ready : (filteredTotalOrNull as number);
     const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
     const page = Math.min(requestedPage, totalPages);
-    const rows = await this.prisma.read.application.findMany({
-      where: pageWhere,
-      orderBy: this.applicationOrderBy(sortBy, sortDir),
-      skip: filteredTotal === 0 ? 0 : (page - 1) * pageSize,
-      take: pageSize,
-      include: this.queueInclude(),
-    });
+    const rows =
+      page === requestedPage || filteredTotal === 0
+        ? provisionalRows
+        : await this.prisma.read.application.findMany({
+            where: pageWhere,
+            orderBy: this.applicationOrderBy(sortBy, sortDir),
+            skip: (page - 1) * pageSize,
+            take: pageSize,
+            include: this.queueInclude(),
+          });
+
     return {
       items: await this.mapQueueRows(rows),
       page,
@@ -928,13 +958,25 @@ export class LosApplicationService {
     };
   }
 
-  /** Applications whose Aadhaar JSON is waiting on a name review, without loading that JSON. */
+  /**
+   * Applications whose Aadhaar JSON is waiting on a name review, without loading that JSON.
+   * Scoped to open, non-testing queue candidates so we do not scan terminal/rejected history.
+   */
   private async aadhaarNameReviewApplicationIds(): Promise<bigint[]> {
+    const terminalAndReady = [...TERMINAL_QUEUE_STATUSES, ...READY_QUEUE_STATUSES];
     const rows = await this.prisma.read.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
       SELECT DISTINCT a.id AS id
       FROM application a
       INNER JOIN customer_kyc ck ON ck.customer_id = a.customer_id
-      WHERE JSON_EXTRACT(ck.aadhaar_data, '$._nameMismatchPendingReview') = CAST('true' AS JSON)
+      INNER JOIN application_status ast ON ast.id = a.application_status_id
+      INNER JOIN lead l ON l.id = a.lead_id
+      INNER JOIN lead_status ls ON ls.id = l.lead_status_id
+      WHERE l.is_internal_testing = 0
+        AND JSON_UNQUOTE(JSON_EXTRACT(ck.aadhaar_data, '$._nameMismatchPendingReview')) IN ('true', '1')
+        AND ast.name NOT IN (${Prisma.join(terminalAndReady.map((name) => Prisma.sql`${name}`))})
+        AND ast.name NOT IN ('KYC_FAILED', 'PENNYDROP_FAILED')
+        AND ast.name NOT LIKE ${'%REJECT%'}
+        AND ls.name NOT LIKE ${'%REJECT%'}
     `);
     return rows.map((row) => row.id);
   }
@@ -1021,23 +1063,159 @@ export class LosApplicationService {
     return [primary, { id: 'desc' }];
   }
 
+  /** Fields needed to derive stage / pile — not the full Applications-table row. */
+  private readonly queuePileLeanSelect = {
+    id: true,
+    customerId: true,
+    createdAt: true,
+    applicationStatusNote: true,
+    autoApprovedAt: true,
+    applicationStatus: { select: { name: true, displayName: true } },
+    lead: {
+      select: {
+        leadStatusNote: true,
+        leadDetail: {
+          select: {
+            fullName: true,
+            panVerified: true,
+            bureauFetched: true,
+          },
+        },
+        leadStatus: { select: { name: true, displayName: true } },
+      },
+    },
+    details: {
+      select: {
+        selectedLoanAmount: true,
+        emailVerifiedAt: true,
+        loanDocumentsReviewedAt: true,
+        loanDocumentsAcceptedAt: true,
+        bankAccountNumber: true,
+      },
+    },
+    kyc: {
+      select: {
+        kycStatus: true,
+        kycCompletedAt: true,
+        livenessPassed: true,
+        livenessSelfiePath: true,
+      },
+    },
+    _count: { select: { references: true } },
+    loanAccount: { select: { disbursedAt: true } },
+  } satisfies Prisma.ApplicationSelect;
+
   private async countDocumentPile(columnWhere: Prisma.ApplicationWhereInput): Promise<number> {
-    const matched = await this.matchingDocumentRows(columnWhere, 'created', 'desc');
-    return matched.length;
+    const rows = await this.prisma.read.application.findMany({
+      where: { AND: [columnWhere, this.documentsCandidateWhere()] },
+      select: this.queuePileLeanSelect,
+    });
+    if (rows.length === 0) return 0;
+    const bundles = await this.loadAadhaarBundles(rows.map((row) => row.customerId));
+    let documents = 0;
+    for (const row of rows) {
+      if (this.leanQueuePile(row, bundles.get(row.customerId.toString()) ?? []) === 'documents') {
+        documents += 1;
+      }
+    }
+    return documents;
   }
 
-  private async matchingDocumentRows(
+  /**
+   * Document-pile IDs in list order. Classifies candidates with a lean select + Aadhaar flag
+   * extract — never loads the full queue include just to count or page.
+   */
+  private async documentPileApplicationIds(
     columnWhere: Prisma.ApplicationWhereInput,
     sortBy: string,
     sortDir: 'asc' | 'desc',
-  ) {
+  ): Promise<bigint[]> {
     const rows = await this.prisma.read.application.findMany({
       where: { AND: [columnWhere, this.documentsCandidateWhere()] },
       orderBy: this.applicationOrderBy(sortBy, sortDir),
+      select: this.queuePileLeanSelect,
+    });
+    if (rows.length === 0) return [];
+    const bundles = await this.loadAadhaarBundles(rows.map((row) => row.customerId));
+    const matched: bigint[] = [];
+    for (const row of rows) {
+      const pile = this.leanQueuePile(row, bundles.get(row.customerId.toString()) ?? []);
+      if (pile === 'documents') matched.push(row.id);
+    }
+    return matched;
+  }
+
+  private leanQueuePile(
+    row: Prisma.ApplicationGetPayload<{ select: LosApplicationService['queuePileLeanSelect'] }>,
+    customerKycs: Array<{
+      aadhaarVerifiedAt: Date | null;
+      aadhaarPhotoPath: string | null;
+      aadhaarData: Record<string, boolean> | null;
+    }>,
+  ): ReturnType<typeof applicationQueuePile> {
+    const statusCode = row.applicationStatus.name;
+    const statusLabel = displayName(row.applicationStatus.name, row.applicationStatus.displayName);
+    const leadStatusCode = row.lead.leadStatus.name;
+    const leadStatusLabel = displayName(row.lead.leadStatus.name, row.lead.leadStatus.displayName);
+    const kycStatus = row.kyc?.kycStatus ?? 0;
+    const customerAadhaar = pickCustomerAadhaarForLos(customerKycs, {
+      applicationCreatedAt: row.createdAt,
+      applicationKycStatus: kycStatus,
+    });
+    const nameMatchPendingReview = isBankNameMatchReviewPending({
+      statusName: statusCode,
+      statusNote: row.applicationStatusNote,
+    });
+    const aadhaarNameMatchPendingReview = isAadhaarNameMismatchPendingReview(customerAadhaar?.aadhaarData);
+    const stageInput = {
+      statusCode,
+      statusLabel,
+      kycStatus,
+      kycStatusLabel: applicationKycStatusLabel(kycStatus),
+      kycCompletedAt: row.kyc?.kycCompletedAt?.toISOString() ?? null,
+      emailVerifiedAt: row.details?.emailVerifiedAt?.toISOString() ?? null,
+      loanDocumentsReviewedAt: row.details?.loanDocumentsReviewedAt?.toISOString() ?? null,
+      loanDocumentsAcceptedAt: row.details?.loanDocumentsAcceptedAt?.toISOString() ?? null,
+      livenessPassed: row.kyc?.livenessPassed ?? false,
+      aadhaarKycCompleted: isAcceptedAadhaarCapture(
+        customerAadhaar?.aadhaarData,
+        customerAadhaar?.aadhaarVerifiedAt,
+        customerAadhaar?.aadhaarPhotoPath,
+      ),
+      selfieCaptured: Boolean(row.kyc?.livenessSelfiePath?.trim()),
+      selectedLoanAmount: row.details?.selectedLoanAmount?.toString() ?? null,
+      referencesCount: row._count.references,
+      bankAccountNumber: row.details?.bankAccountNumber ?? null,
+      disbursedAt: row.loanAccount?.disbursedAt?.toISOString() ?? null,
+      fullName: formatLosPersonName(row.lead.leadDetail?.fullName),
+      leadStatusCode,
+      leadStatusLabel,
+      leadStatusNote: row.lead.leadStatusNote?.trim() || null,
+      panVerified: row.lead.leadDetail?.panVerified ?? 0,
+      bureauFetched: row.lead.leadDetail?.bureauFetched ?? 0,
+      nameMatchPendingReview,
+      isAutoApproved: row.autoApprovedAt != null,
+    };
+    return applicationQueuePile({
+      statusCode,
+      leadStatusCode,
+      nameMatchPendingReview,
+      aadhaarNameMatchPendingReview,
+      stage: dumpApplicationStageLabel(stageInput),
+    });
+  }
+
+  private async hydrateQueuePage(ids: bigint[]) {
+    if (ids.length === 0) return [];
+    const rows = await this.prisma.read.application.findMany({
+      where: { id: { in: ids } },
       include: this.queueInclude(),
     });
-    const items = await this.mapQueueRows(rows);
-    return items.filter((item) => applicationQueuePile(item) === 'documents');
+    const byId = new Map(rows.map((row) => [row.id.toString(), row]));
+    const ordered = ids
+      .map((id) => byId.get(id.toString()))
+      .filter((row): row is NonNullable<typeof row> => row != null);
+    return this.mapQueueRows(ordered);
   }
 
   private applyDerivedQueueFilters<T extends { stage: string; fullName: string | null; leadRejectionReason: { code: string } | null }>(
