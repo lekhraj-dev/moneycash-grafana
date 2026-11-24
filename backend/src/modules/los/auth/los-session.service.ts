@@ -1,5 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
+import {
+  LOS_SESSION_PREFIX,
+  LOS_SESSION_TTL_SECONDS,
+  LOS_USER_SESSIONS_PREFIX,
+} from '../../../common/constants/los-auth.constants';
 import { RedisService } from '../../../common/redis/redis.service';
 
 export type LosSessionPayload = {
@@ -9,9 +14,6 @@ export type LosSessionPayload = {
   roleName: string | null;
   hierarchyLevel?: number | null;
 };
-
-const LOS_SESSION_TTL_SECONDS = 60 * 60 * 24;
-const LOS_SESSION_PREFIX = 'los:session:';
 
 function isLosSessionPayload(value: unknown): value is LosSessionPayload {
   if (typeof value !== 'object' || value === null) return false;
@@ -33,13 +35,24 @@ export class LosSessionService {
 
   async createSession(payload: LosSessionPayload): Promise<string> {
     const token = randomBytes(32).toString('base64url');
-    await this.redis.client.set(
-      `${LOS_SESSION_PREFIX}${token}`,
-      JSON.stringify(payload),
-      'EX',
-      LOS_SESSION_TTL_SECONDS
-    );
+    const userSessionsKey = `${LOS_USER_SESSIONS_PREFIX}${payload.userId}`;
+    await this.redis.client
+      .multi()
+      .set(`${LOS_SESSION_PREFIX}${token}`, JSON.stringify(payload), 'EX', LOS_SESSION_TTL_SECONDS)
+      // The set lives as long as the newest session; stale members just point at expired keys.
+      .sadd(userSessionsKey, token)
+      .expire(userSessionsKey, LOS_SESSION_TTL_SECONDS)
+      .exec();
     return token;
+  }
+
+  /** Signs the user out everywhere (e.g. after a password reset). */
+  async revokeAllSessionsForUser(userId: string): Promise<number> {
+    const userSessionsKey = `${LOS_USER_SESSIONS_PREFIX}${userId}`;
+    const tokens = await this.redis.client.smembers(userSessionsKey);
+    const keys = [...tokens.map((token) => `${LOS_SESSION_PREFIX}${token}`), userSessionsKey];
+    await this.redis.client.del(...keys);
+    return tokens.length;
   }
 
   async getSession(token: string): Promise<LosSessionPayload | null> {

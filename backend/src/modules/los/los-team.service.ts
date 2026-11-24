@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -16,6 +15,7 @@ import type { CreateLosRoleDto } from './dto/create-los-role.dto';
 import type { CreateLosUserDto } from './dto/create-los-user.dto';
 import type { UpdateLosRoleDto } from './dto/update-los-role.dto';
 import type { UpdateLosUserDto } from './dto/update-los-user.dto';
+import { generateLinkToken, maskEmail, resolveLosFrontendUrl } from './auth/los-auth-link.util';
 
 const USER_INCLUDE = {
   userRole: true,
@@ -226,9 +226,7 @@ export class LosTeamService {
   }
 
   private resolveLosFrontendUrl(): string | null {
-    const raw = this.config.get<string>('LOS_FRONTEND_URL')?.trim();
-    if (!raw) return null;
-    return raw.replace(/\/+$/, '');
+    return resolveLosFrontendUrl(this.config);
   }
 
   private assertInvitationEmailReady() {
@@ -241,8 +239,7 @@ export class LosTeamService {
   }
 
   private newInvitation(): InvitationSecrets {
-    const rawToken = randomBytes(32).toString('base64url');
-    const invitationTokenHash = createHash('sha256').update(rawToken).digest('hex');
+    const { rawToken, tokenHash: invitationTokenHash } = generateLinkToken();
     const invitationSentAt = new Date();
     const invitationExpiresAt = new Date(invitationSentAt.getTime() + this.invitationTtlMs());
     return { rawToken, invitationTokenHash, invitationSentAt, invitationExpiresAt };
@@ -435,12 +432,4 @@ export class LosTeamService {
     });
     return this.mapUser(user);
   }
-}
-
-function maskEmail(email: string): string {
-  const [local, domain] = email.split('@');
-  if (!domain || !local) {
-    return '***';
-  }
-  return `${local.slice(0, 2)}***@${domain}`;
 }
