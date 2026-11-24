@@ -1174,8 +1174,8 @@ export class LosApplicationService {
     if (Object.keys(exportWhere).length === 0 && closedLeadIds.length > 0) {
       const rows = await this.prisma.read.$queryRaw<Array<{ n: bigint }>>(Prisma.sql`
         SELECT COUNT(*) AS n
-        FROM application a
-        INNER JOIN lead l ON l.id = a.lead_id
+        FROM \`application\` a
+        INNER JOIN \`lead\` l ON l.id = a.lead_id
         WHERE a.application_status_id IN (${Prisma.join(statusIds)})
           AND l.is_internal_testing = 0
           AND l.lead_status_id NOT IN (${Prisma.join(closedLeadIds)})
