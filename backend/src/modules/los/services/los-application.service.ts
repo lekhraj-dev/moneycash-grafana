@@ -67,7 +67,7 @@ import { overdueDaysFromMaturity } from '../../../common/loan/bounce-charge.util
 import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
 import { APPLICATION_KYC_STATUS, APPLICATION_STATUS } from '../../../common/constants/application.constants';
-import { BANK_DETAIL_FAILED_NOTE, BANK_NAME_REVIEW_NOTE, isBankNameMatchReviewPending, PENNY_DROP_FAILED_NOTE } from '../../../common/constants/bank.constants';
+import { BANK_DETAIL_FAILED_NOTE, isBankNameMatchReviewPending, PENNY_DROP_FAILED_NOTE } from '../../../common/constants/bank.constants';
 import { SettingKey } from '../../../common/constants/setting.constants';
 import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { REJECTION_REASON, toRejectionReasonDto } from '../../../common/constants/rejection-reason.constants';
@@ -543,6 +543,13 @@ const TERMINAL_QUEUE_STATUSES = ['DISBURSED', 'CANCELLED', 'ACTIVE', 'DISBURSAL_
 const READY_QUEUE_STATUSES = ['APPROVED', 'DISBURSAL_FAILED'];
 const NEEDS_QUEUE_STATUSES = ['IN_REVIEW', 'AUTO_APPROVED', 'INTERNAL_ERROR'];
 
+type QueueStatusIds = {
+  needs: number[];
+  ready: number[];
+  documents: number[];
+  closedLead: number[];
+};
+
 type AadhaarFlagRow = {
   customer_id: bigint;
   aadhaar_verified_at: Date | null;
@@ -831,9 +838,10 @@ export class LosApplicationService {
    * Stage, rejection reason, and the blank-name label are applied after mapping, same as the export.
    * Aadhaar JSON is not selected; capture and name-match flags come from JSON_EXTRACT on the page only.
    *
-   * Needs is status-indexed (`IN_REVIEW` / `AUTO_APPROVED` / `INTERNAL_ERROR`) —
-   * no full-table `customer_kyc` JSON scan. Documents badge on Needs/Ready is a SQL candidate
-   * count; exact stage membership runs only when listing the Documents pile.
+   * Needs is status-id indexed (`IN_REVIEW` / `AUTO_APPROVED` / `INTERNAL_ERROR`) —
+   * no full-table `customer_kyc` JSON scan. The Documents badge is not on this critical path:
+   * a warm count is returned, otherwise the client loads it from `GET /applications/piles`.
+   * Exact stage membership runs only when listing the Documents pile.
    */
   async listApplications(query: ListApplicationsQueryDto = {}) {
     const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 50));
@@ -841,7 +849,8 @@ export class LosApplicationService {
     const sortDir = query.sortDir === 'asc' ? 'asc' : 'desc';
     const sortBy = query.sortBy?.trim() || 'created';
     const pile = query.pile ?? null;
-    const columnWhere = this.applicationQueueWhere(await this.buildExportWhere(query));
+    const exportWhere = await this.buildExportWhere(query);
+    const columnWhere = this.applicationQueueWhere(exportWhere);
     const derived = Boolean(query.stage?.trim() || query.reason?.trim() || query.name?.trim());
     const memorySort = sortBy === 'stage' || sortBy === 'email' || sortBy === 'reason';
 
@@ -858,20 +867,22 @@ export class LosApplicationService {
       return this.pageQueueItems(items, requestedPage, pageSize, piles);
     }
 
-    const needsWhere = { AND: [columnWhere, this.needsPileWhere()] };
-    const readyWhere = { AND: [columnWhere, this.readyPileWhere()] };
+    const ids = await this.queueStatusIds();
+    const needsWhere = this.pileWhere(exportWhere, ids.needs, ids.closedLead);
+    const readyWhere = this.pileWhere(exportWhere, ids.ready, ids.closedLead);
 
     if (pile === 'documents') {
-      const [documentIds, pileCounts] = await Promise.all([
-        this.documentPileApplicationIdsCached(columnWhere, sortBy, sortDir),
-        this.queuePileCountsCached(columnWhere, needsWhere, readyWhere),
+      const [documentIds, needs, ready] = await Promise.all([
+        this.documentPileApplicationIdsCached(exportWhere, ids, sortBy, sortDir),
+        this.countPile(exportWhere, ids.needs, ids.closedLead),
+        this.countPile(exportWhere, ids.ready, ids.closedLead),
       ]);
-      const { needs, ready } = pileCounts;
       const documents = documentIds.length;
       const totalPages = Math.max(1, Math.ceil(documents / pageSize));
       const page = Math.min(requestedPage, totalPages);
       const pageIds =
         documents === 0 ? [] : documentIds.slice((page - 1) * pageSize, page * pageSize);
+      this.rememberDocuments(this.documentsCacheKey(exportWhere, ids), documents);
       return {
         items: await this.hydrateQueuePage(pageIds),
         page,
@@ -885,9 +896,17 @@ export class LosApplicationService {
     const pageWhere =
       pile === 'needs' ? needsWhere : pile === 'ready' ? readyWhere : columnWhere;
     const skip = (requestedPage - 1) * pageSize;
+    const documentsKey = this.documentsCacheKey(exportWhere, ids);
+    const documents = this.cachedDocuments(documentsKey);
+    if (documents.fresh == null) {
+      void this.loadDocumentsCount(documentsKey, () =>
+        this.countDocumentPile(exportWhere, ids),
+      ).catch(() => undefined);
+    }
 
-    const [pileCounts, filteredTotalOrNull, provisionalRows] = await Promise.all([
-      this.queuePileCountsCached(columnWhere, needsWhere, readyWhere),
+    const [needs, ready, filteredTotalOrNull, provisionalRows] = await Promise.all([
+      this.countPile(exportWhere, ids.needs, ids.closedLead),
+      this.countPile(exportWhere, ids.ready, ids.closedLead),
       pile === 'needs' || pile === 'ready'
         ? Promise.resolve(null)
         : this.prisma.read.application.count({ where: pageWhere }),
@@ -899,7 +918,6 @@ export class LosApplicationService {
         include: this.queueInclude(),
       }),
     ]);
-    const { needs, ready, documents } = pileCounts;
 
     const filteredTotal =
       pile === 'needs' ? needs : pile === 'ready' ? ready : (filteredTotalOrNull as number);
@@ -922,8 +940,21 @@ export class LosApplicationService {
       pageSize,
       total: filteredTotal,
       totalPages,
-      piles: { needs, documents, ready },
+      piles: { needs, documents: documents.fresh ?? documents.known, ready },
     };
+  }
+
+  /** Badge counts only. The list call does not wait on the Documents candidate count. */
+  async applicationPileCounts(query: ListApplicationsQueryDto = {}) {
+    const exportWhere = await this.buildExportWhere(query);
+    const ids = await this.queueStatusIds();
+    const documentsKey = this.documentsCacheKey(exportWhere, ids);
+    const [needs, ready, documents] = await Promise.all([
+      this.countPile(exportWhere, ids.needs, ids.closedLead),
+      this.countPile(exportWhere, ids.ready, ids.closedLead),
+      this.loadDocumentsCount(documentsKey, () => this.countDocumentPile(exportWhere, ids)),
+    ]);
+    return { needs, documents, ready };
   }
 
   /** List include without `customer_kyc.aadhaar_data`. Export keeps the full JSON include. */
@@ -939,67 +970,22 @@ export class LosApplicationService {
     };
   }
 
-  private openApplicationWhere(): Prisma.ApplicationWhereInput {
-    return {
-      NOT: {
-        OR: [
-          { lead: { leadStatus: { name: { in: [LEAD_STATUS.REJECTED, LEAD_STATUS.BLACKLISTED] } } } },
-          {
-            applicationStatus: {
-              name: {
-                in: [
-                  APPLICATION_STATUS.REJECTED,
-                  APPLICATION_STATUS.KYC_FAILED,
-                  APPLICATION_STATUS.PENNYDROP_FAILED,
-                ],
-              },
-            },
-          },
-        ],
-      },
-    };
-  }
-
   /**
-   * Credit queue: status-indexed only.
-   * Bank / Aadhaar name holds promote to IN_REVIEW before they need an agent,
-   * so we do not OR in a full-table `customer_kyc` JSON scan or an unindexed status-note match.
+   * One lead join: not internal testing, and not a rejected/blacklisted lead.
+   * Status membership is `application_status_id IN (...)`, which can use the status index.
    */
-  private needsPileWhere(): Prisma.ApplicationWhereInput {
+  private pileWhere(
+    exportWhere: Prisma.ApplicationWhereInput,
+    statusIds: number[],
+    closedLeadIds: number[],
+  ): Prisma.ApplicationWhereInput {
     return {
-      AND: [
-        this.openApplicationWhere(),
-        { applicationStatus: { name: { in: NEEDS_QUEUE_STATUSES } } },
-      ],
-    };
-  }
-
-  private readyPileWhere(): Prisma.ApplicationWhereInput {
-    return {
-      AND: [
-        this.openApplicationWhere(),
-        { applicationStatus: { name: { in: READY_QUEUE_STATUSES } } },
-      ],
-    };
-  }
-
-  /** Draft-like rows that might be waiting on a document stage. Stage is checked after mapping. */
-  private documentsCandidateWhere(): Prisma.ApplicationWhereInput {
-    return {
-      AND: [
-        this.openApplicationWhere(),
-        {
-          applicationStatus: {
-            name: { notIn: [...TERMINAL_QUEUE_STATUSES, ...READY_QUEUE_STATUSES, ...NEEDS_QUEUE_STATUSES] },
-          },
-        },
-        {
-          OR: [
-            { applicationStatusNote: null },
-            { applicationStatusNote: { not: BANK_NAME_REVIEW_NOTE } },
-          ],
-        },
-      ],
+      applicationStatusId: { in: statusIds.length > 0 ? statusIds : [-1] },
+      lead: {
+        isInternalTesting: false,
+        ...(closedLeadIds.length > 0 ? { leadStatusId: { notIn: closedLeadIds } } : {}),
+      },
+      ...(Object.keys(exportWhere).length > 0 ? { AND: [exportWhere] } : {}),
     };
   }
 
@@ -1079,10 +1065,11 @@ export class LosApplicationService {
     loanAccount: { select: { disbursedAt: true } },
   } satisfies Prisma.ApplicationSelect;
 
-  private pileCountsCache = new Map<
-    string,
-    { at: number; promise: Promise<{ needs: number; documents: number; ready: number }> }
-  >();
+  private queueIdsCache: { at: number; value: QueueStatusIds } | null = null;
+
+  private documentsBadgeCache = new Map<string, { at: number; value: number }>();
+
+  private documentsCountInflight = new Map<string, Promise<number>>();
 
   private documentIdsCache = new Map<
     string,
@@ -1097,40 +1084,121 @@ export class LosApplicationService {
     );
   }
 
-  private async queuePileCountsCached(
-    columnWhere: Prisma.ApplicationWhereInput,
-    needsWhere: Prisma.ApplicationWhereInput,
-    readyWhere: Prisma.ApplicationWhereInput,
-  ): Promise<{ needs: number; documents: number; ready: number }> {
-    const key = this.cacheKey({ columnWhere, needsWhere, readyWhere });
+  private async queueStatusIds(): Promise<QueueStatusIds> {
     const now = Date.now();
-    const cached = this.pileCountsCache.get(key);
-    if (cached && now - cached.at < 30_000) return cached.promise;
-
-    const promise = Promise.all([
-      this.prisma.read.application.count({ where: needsWhere }),
-      this.countDocumentPile(columnWhere),
-      this.prisma.read.application.count({ where: readyWhere }),
-    ]).then(([needs, documents, ready]) => ({ needs, documents, ready }));
-    this.pileCountsCache.set(key, { at: now, promise });
-    if (this.pileCountsCache.size > 30) {
-      const oldest = this.pileCountsCache.keys().next().value as string | undefined;
-      if (oldest) this.pileCountsCache.delete(oldest);
+    if (this.queueIdsCache && now - this.queueIdsCache.at < 10 * 60_000) {
+      return this.queueIdsCache.value;
     }
-    return promise;
+    const [applicationStatuses, leadStatuses] = await Promise.all([
+      this.prisma.read.applicationStatus.findMany({ select: { id: true, name: true } }),
+      this.prisma.read.leadStatus.findMany({ select: { id: true, name: true } }),
+    ]);
+    const applicationId = new Map(applicationStatuses.map((row) => [row.name, row.id]));
+    const leadId = new Map(leadStatuses.map((row) => [row.name, row.id]));
+    const pick = (names: readonly string[]) =>
+      names.flatMap((name) => {
+        const id = applicationId.get(name);
+        return id == null ? [] : [id];
+      });
+    const closedApplication = new Set<string>([
+      ...TERMINAL_QUEUE_STATUSES,
+      ...READY_QUEUE_STATUSES,
+      ...NEEDS_QUEUE_STATUSES,
+      APPLICATION_STATUS.REJECTED,
+      APPLICATION_STATUS.KYC_FAILED,
+      APPLICATION_STATUS.PENNYDROP_FAILED,
+    ]);
+    const value: QueueStatusIds = {
+      needs: pick(NEEDS_QUEUE_STATUSES),
+      ready: pick(READY_QUEUE_STATUSES),
+      documents: applicationStatuses
+        .filter((row) => !closedApplication.has(row.name))
+        .map((row) => row.id),
+      closedLead: [LEAD_STATUS.REJECTED, LEAD_STATUS.BLACKLISTED].flatMap((name) => {
+        const id = leadId.get(name);
+        return id == null ? [] : [id];
+      }),
+    };
+    this.queueIdsCache = { at: now, value };
+    return value;
+  }
+
+  private documentsCacheKey(exportWhere: Prisma.ApplicationWhereInput, ids: QueueStatusIds): string {
+    return this.cacheKey({
+      exportWhere,
+      documents: ids.documents,
+      closedLead: ids.closedLead,
+    });
+  }
+
+  private cachedDocuments(key: string): { fresh: number | null; known: number | null } {
+    const hit = this.documentsBadgeCache.get(key);
+    if (!hit) return { fresh: null, known: null };
+    const fresh = Date.now() - hit.at <= 60_000 ? hit.value : null;
+    return { fresh, known: hit.value };
+  }
+
+  private rememberDocuments(key: string, value: number) {
+    this.documentsBadgeCache.set(key, { at: Date.now(), value });
+    if (this.documentsBadgeCache.size > 30) {
+      const oldest = this.documentsBadgeCache.keys().next().value as string | undefined;
+      if (oldest) this.documentsBadgeCache.delete(oldest);
+    }
+  }
+
+  private loadDocumentsCount(key: string, loader: () => Promise<number>): Promise<number> {
+    const { fresh } = this.cachedDocuments(key);
+    if (fresh != null) return Promise.resolve(fresh);
+    const inflight = this.documentsCountInflight.get(key);
+    if (inflight) return inflight;
+    const job = loader()
+      .then((value) => {
+        this.rememberDocuments(key, value);
+        this.documentsCountInflight.delete(key);
+        return value;
+      })
+      .catch((error: unknown) => {
+        this.documentsCountInflight.delete(key);
+        throw error;
+      });
+    this.documentsCountInflight.set(key, job);
+    return job;
+  }
+
+  private async countPile(
+    exportWhere: Prisma.ApplicationWhereInput,
+    statusIds: number[],
+    closedLeadIds: number[],
+  ): Promise<number> {
+    if (statusIds.length === 0) return 0;
+    if (Object.keys(exportWhere).length === 0 && closedLeadIds.length > 0) {
+      const rows = await this.prisma.read.$queryRaw<Array<{ n: bigint }>>(Prisma.sql`
+        SELECT COUNT(*) AS n
+        FROM application a
+        INNER JOIN lead l ON l.id = a.lead_id
+        WHERE a.application_status_id IN (${Prisma.join(statusIds)})
+          AND l.is_internal_testing = 0
+          AND l.lead_status_id NOT IN (${Prisma.join(closedLeadIds)})
+      `);
+      return Number(rows[0]?.n ?? 0);
+    }
+    return this.prisma.read.application.count({
+      where: this.pileWhere(exportWhere, statusIds, closedLeadIds),
+    });
   }
 
   private async documentPileApplicationIdsCached(
-    columnWhere: Prisma.ApplicationWhereInput,
+    exportWhere: Prisma.ApplicationWhereInput,
+    ids: QueueStatusIds,
     sortBy: string,
     sortDir: 'asc' | 'desc',
   ): Promise<bigint[]> {
-    const key = this.cacheKey({ columnWhere, sortBy, sortDir });
+    const key = this.cacheKey({ exportWhere, sortBy, sortDir, documents: ids.documents });
     const now = Date.now();
     const cached = this.documentIdsCache.get(key);
     if (cached && now - cached.at < 30_000) return cached.promise;
 
-    const promise = this.documentPileApplicationIds(columnWhere, sortBy, sortDir);
+    const promise = this.documentPileApplicationIds(exportWhere, ids, sortBy, sortDir);
     this.documentIdsCache.set(key, { at: now, promise });
     if (this.documentIdsCache.size > 30) {
       const oldest = this.documentIdsCache.keys().next().value as string | undefined;
@@ -1151,13 +1219,13 @@ export class LosApplicationService {
 
   /**
    * Badge count for Documents while listing Needs/Ready.
-   * Uses the SQL candidate set (status-based) — O(1) index-friendly count.
-   * Exact stage membership is applied only when opening the Documents pile itself.
+   * Status-id count joined to lead once. Exact stage membership runs only on the Documents pile.
    */
-  private async countDocumentPile(columnWhere: Prisma.ApplicationWhereInput): Promise<number> {
-    return this.prisma.read.application.count({
-      where: { AND: [columnWhere, this.documentsCandidateWhere()] },
-    });
+  private countDocumentPile(
+    exportWhere: Prisma.ApplicationWhereInput,
+    ids: QueueStatusIds,
+  ): Promise<number> {
+    return this.countPile(exportWhere, ids.documents, ids.closedLead);
   }
 
   /**
@@ -1165,12 +1233,13 @@ export class LosApplicationService {
    * extract — never loads the full queue include just to count or page.
    */
   private async documentPileApplicationIds(
-    columnWhere: Prisma.ApplicationWhereInput,
+    exportWhere: Prisma.ApplicationWhereInput,
+    ids: QueueStatusIds,
     sortBy: string,
     sortDir: 'asc' | 'desc',
   ): Promise<bigint[]> {
     const rows = await this.prisma.read.application.findMany({
-      where: { AND: [columnWhere, this.documentsCandidateWhere()] },
+      where: this.pileWhere(exportWhere, ids.documents, ids.closedLead),
       orderBy: this.applicationOrderBy(sortBy, sortDir),
       select: this.queuePileLeanSelect,
     });
@@ -1483,12 +1552,13 @@ export class LosApplicationService {
 
     const appIdText = query['app-id']?.trim();
     if (appIdText) {
+      // Prefix match uses the unique indexes. A mid-string LIKE cannot.
       and.push({
         OR: [
-          { applicationNumber: { contains: appIdText } },
-          { lead: { leadNumber: { contains: appIdText } } },
-          { uuid: { contains: appIdText } },
-          { lead: { uuid: { contains: appIdText } } },
+          { applicationNumber: { startsWith: appIdText } },
+          { lead: { leadNumber: { startsWith: appIdText } } },
+          { uuid: { startsWith: appIdText } },
+          { lead: { uuid: { startsWith: appIdText } } },
         ],
       });
     }

@@ -105,7 +105,13 @@ export type LosApplicationListResult = {
   pageSize: number;
   total: number;
   totalPages: number;
-  piles: { needs: number; documents: number; ready: number };
+  piles: { needs: number; documents: number | null; ready: number };
+};
+
+export type LosApplicationPileCounts = {
+  needs: number;
+  documents: number;
+  ready: number;
 };
 
 export type ApplicationListQuery = {
@@ -641,21 +647,39 @@ export async function downloadLeadsExport(
   });
 }
 
-export async function getApplications(
-  token: string,
-  query: ApplicationListQuery = {},
-): Promise<LosApplicationListResult> {
+function applicationListSearch(query: ApplicationListQuery): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value == null || value === '') continue;
     params.set(key, String(value));
   }
-  const qs = params.toString();
+  return params.toString();
+}
+
+export async function getApplications(
+  token: string,
+  query: ApplicationListQuery = {},
+): Promise<LosApplicationListResult> {
+  const qs = applicationListSearch(query);
   return authorizedLosRequest<LosApplicationListResult>(
     token,
     `/applications${qs ? `?${qs}` : ''}`,
     { method: 'GET', cache: 'no-store' },
     'Failed to fetch applications',
+  );
+}
+
+/** Documents badge. The list response omits it when that count is still running. */
+export async function getApplicationPileCounts(
+  token: string,
+  query: ApplicationListQuery = {},
+): Promise<LosApplicationPileCounts> {
+  const qs = applicationListSearch(query);
+  return authorizedLosRequest<LosApplicationPileCounts>(
+    token,
+    `/applications/piles${qs ? `?${qs}` : ''}`,
+    { method: 'GET', cache: 'no-store' },
+    'Failed to fetch application queue counts',
   );
 }
 

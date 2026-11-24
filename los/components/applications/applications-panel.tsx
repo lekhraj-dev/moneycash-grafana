@@ -19,6 +19,7 @@ import { ManualDisbursalUploadButton } from '@/components/applications/manual-di
 import {
   checkApplicationCibilScore,
   checkDisbursementStatus,
+  getApplicationPileCounts,
   getApplications,
   downloadApplicationsExport,
   downloadManualDisbursalWorkbook,
@@ -186,7 +187,11 @@ type ApplicationPile = 'needs' | 'documents' | 'ready';
 /** Hidden until the agent turns them on in Columns. */
 const APPLICATION_QUEUE_HIDDEN = ['mobile', 'email', 'grade', 'customerType', 'reason', 'reasonNote', 'created', 'modified'];
 
-const EMPTY_PILES = { needs: 0, documents: 0, ready: 0 };
+const EMPTY_PILES: { needs: number; documents: number | null; ready: number } = {
+  needs: 0,
+  documents: null,
+  ready: 0,
+};
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -294,18 +299,27 @@ export function ApplicationsPanel() {
       return;
     }
     try {
-      const appsRes = await getApplications(token, {
+      const listQuery = {
         page,
         pageSize,
         sortBy: sort?.key,
         sortDir: sort?.dir,
         pile: pile ?? undefined,
         ...debouncedFilters,
-      });
+      };
+      const appsRes = await getApplications(token, listQuery);
       if (seq !== requestSeq.current) return;
       setApplications(appsRes.items);
       setTotal(appsRes.total);
       setPiles(appsRes.piles);
+      if (appsRes.piles.documents == null) {
+        void getApplicationPileCounts(token, listQuery)
+          .then((counts) => {
+            if (seq !== requestSeq.current) return;
+            setPiles(counts);
+          })
+          .catch(() => {});
+      }
       setQueueReady(true);
       if (appsRes.page !== page) setPage(appsRes.page);
       setSelectedRows((prev) => {
@@ -709,7 +723,9 @@ export function ApplicationsPanel() {
                 }`}
               >
                 {item.label}
-                <span className={active ? 'tabular-nums text-brand-blue' : 'tabular-nums text-brand-muted'}>{piles[item.id]}</span>
+                <span className={active ? 'tabular-nums text-brand-blue' : 'tabular-nums text-brand-muted'}>
+                  {piles[item.id] == null ? '…' : piles[item.id]}
+                </span>
               </button>
             );
           })}

@@ -911,10 +911,21 @@ export class LosDataController {
   @ApiOperation({
     summary: 'List applications for LOS application management',
     description:
-      'One page of the queue. Needs is status-indexed (no KYC JSON scan). Aadhaar flags are JSON_EXTRACT’d only for the page rows. `piles.documents` on Needs/Ready is a SQL candidate count; exact stage filter runs when pile=documents.',
+      'One page of the queue. Needs is status-id indexed (no KYC JSON scan). Aadhaar flags are JSON_EXTRACT’d only for the page rows. `piles.documents` is a cached candidate count, or null while that count is still running — load `GET /applications/piles` for the badge. Exact stage filter runs when pile=documents.',
   })
   applications(@Query() query: ListApplicationsQueryDto) {
     return this.losApplication.listApplications(query);
+  }
+
+  @Get('applications/piles')
+  @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_VIEW)
+  @ApiOperation({
+    summary: 'Application queue badge counts',
+    description:
+      'Needs, Documents-candidate, and Ready counts for the same filters as the list. Documents is the slower count, so the list does not wait for it.',
+  })
+  applicationPiles(@Query() query: ListApplicationsQueryDto) {
+    return this.losApplication.applicationPileCounts(query);
   }
 
   @Get('applications/export')

@@ -32,6 +32,7 @@ model Application {
   @@index([leadId, createdAt])
   @@index([leadId, applicationStatusId])
   @@index([applicationStatusId])
+  @@index([applicationStatusId, createdAt], map: "application_status_created_at_idx")
   @@index([rejectionReasonId])
   @@index([createdAt])
   @@index([updatedAt])
