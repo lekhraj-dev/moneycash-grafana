@@ -541,7 +541,7 @@ const DOCUMENT_PILE_STAGES = new Set([
 
 const TERMINAL_QUEUE_STATUSES = ['DISBURSED', 'CANCELLED', 'ACTIVE', 'DISBURSAL_INPROCESS'];
 const READY_QUEUE_STATUSES = ['APPROVED', 'DISBURSAL_FAILED'];
-const NEEDS_QUEUE_STATUSES = ['IN_REVIEW', 'UNDER_REVIEW', 'AUTO_APPROVED', 'INTERNAL_ERROR'];
+const NEEDS_QUEUE_STATUSES = ['IN_REVIEW', 'AUTO_APPROVED', 'INTERNAL_ERROR'];
 
 type AadhaarFlagRow = {
   customer_id: bigint;
@@ -592,7 +592,6 @@ function applicationQueuePile(app: {
   if (code === 'APPROVED' || code === 'DISBURSAL_FAILED') return 'ready';
   if (
     code === 'IN_REVIEW' ||
-    code === 'UNDER_REVIEW' ||
     code === 'AUTO_APPROVED' ||
     code === 'INTERNAL_ERROR' ||
     app.nameMatchPendingReview ||
@@ -731,8 +730,6 @@ export class LosApplicationService {
         totalRepaymentAmount: true,
         loanMaturityDate: true,
         disbursedAt: true,
-        principalAmount: true,
-        loanAccountNumber: true,
       },
     },
   } satisfies Prisma.ApplicationInclude;
@@ -832,23 +829,19 @@ export class LosApplicationService {
   /**
    * One page of the Applications queue. Column filters that map to columns are applied in SQL.
    * Stage, rejection reason, and the blank-name label are applied after mapping, same as the export.
-   * Aadhaar JSON is not selected; capture and name-match flags come from JSON_EXTRACT.
+   * Aadhaar JSON is not selected; capture and name-match flags come from JSON_EXTRACT on the page only.
    *
-   * Documents badge on Needs/Ready uses a fast SQL candidate count. Exact stage membership
-   * (lean classify) runs only when listing the Documents pile. Page rows load in parallel
-   * with pile counts.
+   * Needs is status-indexed (`IN_REVIEW` / `AUTO_APPROVED` / `INTERNAL_ERROR`) —
+   * no full-table `customer_kyc` JSON scan. Documents badge on Needs/Ready is a SQL candidate
+   * count; exact stage membership runs only when listing the Documents pile.
    */
   async listApplications(query: ListApplicationsQueryDto = {}) {
-    const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 100));
+    const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 50));
     const requestedPage = Math.max(1, query.page ?? 1);
     const sortDir = query.sortDir === 'asc' ? 'asc' : 'desc';
     const sortBy = query.sortBy?.trim() || 'created';
     const pile = query.pile ?? null;
-    const [exportWhere, reviewIds] = await Promise.all([
-      this.buildExportWhere(query),
-      this.aadhaarNameReviewApplicationIds(),
-    ]);
-    const columnWhere = this.applicationQueueWhere(exportWhere);
+    const columnWhere = this.applicationQueueWhere(await this.buildExportWhere(query));
     const derived = Boolean(query.stage?.trim() || query.reason?.trim() || query.name?.trim());
     const memorySort = sortBy === 'stage' || sortBy === 'email' || sortBy === 'reason';
 
@@ -865,7 +858,7 @@ export class LosApplicationService {
       return this.pageQueueItems(items, requestedPage, pageSize, piles);
     }
 
-    const needsWhere = { AND: [columnWhere, this.needsPileWhere(reviewIds)] };
+    const needsWhere = { AND: [columnWhere, this.needsPileWhere()] };
     const readyWhere = { AND: [columnWhere, this.readyPileWhere()] };
 
     if (pile === 'documents') {
@@ -968,58 +961,16 @@ export class LosApplicationService {
     };
   }
 
-  /** Short TTL so page flips / pile switches do not re-scan customer_kyc JSON every time. */
-  private aadhaarReviewIdsCache: { at: number; ids: bigint[] } | null = null;
-
   /**
-   * Applications whose Aadhaar JSON is waiting on a name review, without loading that JSON.
-   * Scoped to open, non-testing queue candidates so we do not scan terminal/rejected history.
+   * Credit queue: status-indexed only.
+   * Bank / Aadhaar name holds promote to IN_REVIEW before they need an agent,
+   * so we do not OR in a full-table `customer_kyc` JSON scan or an unindexed status-note match.
    */
-  private async aadhaarNameReviewApplicationIds(): Promise<bigint[]> {
-    const now = Date.now();
-    const cached = this.aadhaarReviewIdsCache;
-    if (cached && now - cached.at < 30_000) return cached.ids;
-
-    const terminalAndReady = [...TERMINAL_QUEUE_STATUSES, ...READY_QUEUE_STATUSES];
-    const rows = await this.prisma.read.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
-      SELECT DISTINCT a.id AS id
-      FROM application a
-      INNER JOIN customer_kyc ck ON ck.customer_id = a.customer_id
-      INNER JOIN application_status ast ON ast.id = a.application_status_id
-      INNER JOIN lead l ON l.id = a.lead_id
-      INNER JOIN lead_status ls ON ls.id = l.lead_status_id
-      WHERE l.is_internal_testing = 0
-        AND JSON_UNQUOTE(JSON_EXTRACT(ck.aadhaar_data, '$._nameMismatchPendingReview')) IN ('true', '1')
-        AND ast.name NOT IN (${Prisma.join(terminalAndReady.map((name) => Prisma.sql`${name}`))})
-        AND ast.name NOT IN (${Prisma.join(
-          [APPLICATION_STATUS.REJECTED, APPLICATION_STATUS.KYC_FAILED, APPLICATION_STATUS.PENNYDROP_FAILED].map(
-            (name) => Prisma.sql`${name}`,
-          ),
-        )})
-        AND ls.name NOT IN (${Prisma.join(
-          [LEAD_STATUS.REJECTED, LEAD_STATUS.BLACKLISTED].map((name) => Prisma.sql`${name}`),
-        )})
-    `);
-    const ids = rows.map((row) => row.id);
-    this.aadhaarReviewIdsCache = { at: now, ids };
-    return ids;
-  }
-
-  private needsPileWhere(reviewIds: bigint[]): Prisma.ApplicationWhereInput {
-    const or: Prisma.ApplicationWhereInput[] = [
-      { applicationStatus: { name: { in: NEEDS_QUEUE_STATUSES } } },
-      { applicationStatusNote: BANK_NAME_REVIEW_NOTE },
-    ];
-    if (reviewIds.length > 0) or.push({ id: { in: reviewIds } });
+  private needsPileWhere(): Prisma.ApplicationWhereInput {
     return {
       AND: [
         this.openApplicationWhere(),
-        {
-          applicationStatus: {
-            name: { notIn: [...TERMINAL_QUEUE_STATUSES, ...READY_QUEUE_STATUSES] },
-          },
-        },
-        { OR: or },
+        { applicationStatus: { name: { in: NEEDS_QUEUE_STATUSES } } },
       ],
     };
   }
