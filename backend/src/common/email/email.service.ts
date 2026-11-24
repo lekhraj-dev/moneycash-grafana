@@ -437,6 +437,41 @@ export class EmailService {
     });
   }
 
+  async sendLosPasswordResetEmail(
+    to: string,
+    reset: { fullName: string; resetUrl: string; expiresInMinutes: number },
+  ): Promise<void> {
+    const subject = 'Reset your MoneyCash LOS password';
+    const text = [
+      `Hi ${reset.fullName},`,
+      '',
+      'We received a request to reset your MoneyCash LOS password. Open the link below to choose a new one:',
+      reset.resetUrl,
+      '',
+      `This link expires in ${reset.expiresInMinutes} minutes and can be used once.`,
+      'Resetting your password signs you out of LOS on every device.',
+      '',
+      'If you did not request this, you can ignore this email; your password will not change.',
+    ].join('\n');
+
+    const html = `
+      <p>Hi ${escapeHtml(reset.fullName)},</p>
+      <p>We received a request to reset your MoneyCash LOS password. Click the button below to choose a new one.</p>
+      <p><a href="${escapeHtml(reset.resetUrl)}" style="display:inline-block;padding:10px 16px;background:#172c71;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Reset password</a></p>
+      <p style="color:#555;font-size:0.9em;">Or copy this link: ${escapeHtml(reset.resetUrl)}</p>
+      <p style="color:#555;font-size:0.9em;">This link expires in ${reset.expiresInMinutes} minutes and can be used once. Resetting your password signs you out of LOS on every device.</p>
+      <p style="color:#555;font-size:0.85em;">If you did not request this, you can ignore this email; your password will not change.</p>
+    `.trim();
+
+    await this.sendEmail({
+      to,
+      subject,
+      text,
+      html,
+      audit: { serviceName: 'email-los-password-reset' },
+    });
+  }
+
   async sendContactUsNotificationEmail(
     to: string,
     submission: {

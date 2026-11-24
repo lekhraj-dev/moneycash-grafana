@@ -2,7 +2,9 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Req, U
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { AcceptInvitationDto } from './dto/accept-invitation.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LosLoginDto } from './dto/login.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { LosAuthService } from './los-auth.service';
 import { LosAuthGuard } from './los-auth.guard';
 import type { LosSessionPayload } from './los-session.service';
@@ -37,6 +39,32 @@ export class LosAuthController {
   @ApiResponse({ status: 410, description: 'Invitation link has expired' })
   acceptInvitation(@Param('token') token: string, @Body() dto: AcceptInvitationDto) {
     return this.losAuthService.acceptInvitation(token, dto);
+  }
+
+  @Post('password/forgot')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Email a password reset link to a LOS user' })
+  @ApiResponse({ status: 200, description: 'Same response whether or not the account exists' })
+  @ApiResponse({ status: 429, description: 'Too many reset requests' })
+  forgotPassword(@Req() req: Request, @Body() dto: ForgotPasswordDto) {
+    return this.losAuthService.requestPasswordReset(dto, req.ip);
+  }
+
+  @Get('password/reset/:token')
+  @ApiOperation({ summary: 'Validate a LOS password reset token' })
+  @ApiResponse({ status: 200, description: 'Reset token is valid' })
+  @ApiResponse({ status: 410, description: 'Reset link is invalid or has expired' })
+  getPasswordReset(@Param('token') token: string) {
+    return this.losAuthService.getPasswordReset(token);
+  }
+
+  @Post('password/reset/:token')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Set a new password from a reset link and sign out all sessions' })
+  @ApiResponse({ status: 200, description: 'Password reset successfully' })
+  @ApiResponse({ status: 410, description: 'Reset link is invalid or has expired' })
+  resetPassword(@Param('token') token: string, @Body() dto: ResetPasswordDto) {
+    return this.losAuthService.resetPassword(token, dto);
   }
 
   @Get('me')

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { FormEvent, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { LOS_COOKIE_NAME, LOS_STORAGE_KEY } from '@/lib/auth';
@@ -102,9 +103,14 @@ export function LoginForm() {
         />
       </div>
       <div className="grid gap-2">
-        <label htmlFor="password" className="text-[0.92rem] font-bold text-brand-text">
-          Password
-        </label>
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="password" className="text-[0.92rem] font-bold text-brand-text">
+            Password
+          </label>
+          <Link href="/forgot-password" className="text-[0.84rem] font-bold text-brand-blue no-underline">
+            Forgot password?
+          </Link>
+        </div>
         <input
           id="password"
           name="los-password"

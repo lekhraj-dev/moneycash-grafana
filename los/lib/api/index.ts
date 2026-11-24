@@ -13,6 +13,7 @@ export * from './leads';
 export * from './loans';
 export * from './customers';
 export * from './invitations';
+export * from './password-reset';
 export * from './masters';
 export * from './settings';
 export * from './sms-templates';
