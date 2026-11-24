@@ -127,8 +127,13 @@ export function ApplicationReviewDashboard({
   const canApproveNameMatch =
     canDecide && (Boolean(row.nameMatchPendingReview) || statusCode === 'UNDER_REVIEW');
   const canApproveAadhaarName = canDecide && Boolean(row.aadhaarNameMatchPendingReview);
+  // Easebuzz payout from LOS is temporarily off — hide Disburse; use manual disbursal instead.
+  const LOS_EASEBUZZ_DISBURSE_ENABLED = false;
   const canDisburse =
-    canDecide && !row.loanAccount && (statusCode === 'APPROVED' || statusCode === 'DISBURSAL_FAILED');
+    LOS_EASEBUZZ_DISBURSE_ENABLED &&
+    canDecide &&
+    !row.loanAccount &&
+    (statusCode === 'APPROVED' || statusCode === 'DISBURSAL_FAILED');
   const canCheckDisbursal = canDecide && statusCode === 'DISBURSAL_INPROCESS' && !row.loanAccount;
   const canReject = canDecide && canRejectApplicationStatus(row.statusCode);
 

@@ -316,6 +316,14 @@ export class LosDisbursementService {
   }
 
   async disburseApplication(applicationUuid: string) {
+    // Flip to true to re-enable Easebuzz payouts from LOS.
+    const LOS_EASEBUZZ_DISBURSE_ENABLED = false;
+    if (!LOS_EASEBUZZ_DISBURSE_ENABLED) {
+      throw new BadRequestException(
+        'Easebuzz disbursement from LOS is temporarily disabled. Use manual disbursal instead.',
+      );
+    }
+
     const lockKey = `los:disburse:${applicationUuid}`;
     const lockToken = randomUUID();
     const acquired = await this.redis.client.set(

@@ -911,7 +911,7 @@ export class LosDataController {
   @ApiOperation({
     summary: 'List applications for LOS application management',
     description:
-      'One page of the queue. Aadhaar JSON is not loaded; name-match and capture flags are read with JSON_EXTRACT. `piles.needs` / `piles.ready` are SQL counts; `piles.documents` on Needs/Ready is the status candidate count (exact stage filter runs when pile=documents).',
+      'One page of the queue. Needs is status-indexed (no KYC JSON scan). Aadhaar flags are JSON_EXTRACT’d only for the page rows. `piles.documents` on Needs/Ready is a SQL candidate count; exact stage filter runs when pile=documents.',
   })
   applications(@Query() query: ListApplicationsQueryDto) {
     return this.losApplication.listApplications(query);
@@ -1221,7 +1221,7 @@ export class LosDataController {
   @RequireLosPermission(LOS_PERMISSIONS.APPLICATIONS_DECIDE)
   @ApiOperation({
     summary:
-      'Disburse an APPROVED application: one Easebuzz payout in the DISBURSEMENT_PAYMENT_MODE setting (IMPS or NEFT; falls back to EASEBUZZ_WIRE_PAYMENT_MODE). Loan is created and status becomes DISBURSED only when Easebuzz reports Success. Accepted, In Process, Pending, and Unapproved become DISBURSAL_INPROCESS.',
+      'TEMPORARILY DISABLED. Easebuzz payout from LOS is off — use manual disbursal instead. (Normally: one Easebuzz payout for an APPROVED application; loan is created only when Easebuzz reports Success.)',
   })
   disburseApplication(@Param('applicationUuid') applicationUuid: string) {
     return this.losDisbursement.disburseApplication(applicationUuid);
