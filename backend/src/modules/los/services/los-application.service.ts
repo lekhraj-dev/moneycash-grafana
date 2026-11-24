@@ -862,11 +862,11 @@ export class LosApplicationService {
     const readyWhere = { AND: [columnWhere, this.readyPileWhere()] };
 
     if (pile === 'documents') {
-      const [documentIds, needs, ready] = await Promise.all([
-        this.documentPileApplicationIds(columnWhere, sortBy, sortDir),
-        this.prisma.read.application.count({ where: needsWhere }),
-        this.prisma.read.application.count({ where: readyWhere }),
+      const [documentIds, pileCounts] = await Promise.all([
+        this.documentPileApplicationIdsCached(columnWhere, sortBy, sortDir),
+        this.queuePileCountsCached(columnWhere, needsWhere, readyWhere),
       ]);
+      const { needs, ready } = pileCounts;
       const documents = documentIds.length;
       const totalPages = Math.max(1, Math.ceil(documents / pageSize));
       const page = Math.min(requestedPage, totalPages);
@@ -886,10 +886,8 @@ export class LosApplicationService {
       pile === 'needs' ? needsWhere : pile === 'ready' ? readyWhere : columnWhere;
     const skip = (requestedPage - 1) * pageSize;
 
-    const [needs, ready, documents, filteredTotalOrNull, provisionalRows] = await Promise.all([
-      this.prisma.read.application.count({ where: needsWhere }),
-      this.prisma.read.application.count({ where: readyWhere }),
-      this.countDocumentPile(columnWhere),
+    const [pileCounts, filteredTotalOrNull, provisionalRows] = await Promise.all([
+      this.queuePileCountsCached(columnWhere, needsWhere, readyWhere),
       pile === 'needs' || pile === 'ready'
         ? Promise.resolve(null)
         : this.prisma.read.application.count({ where: pageWhere }),
@@ -901,6 +899,7 @@ export class LosApplicationService {
         include: this.queueInclude(),
       }),
     ]);
+    const { needs, ready, documents } = pileCounts;
 
     const filteredTotal =
       pile === 'needs' ? needs : pile === 'ready' ? ready : (filteredTotalOrNull as number);
@@ -1080,6 +1079,76 @@ export class LosApplicationService {
     loanAccount: { select: { disbursedAt: true } },
   } satisfies Prisma.ApplicationSelect;
 
+  private pileCountsCache = new Map<
+    string,
+    { at: number; promise: Promise<{ needs: number; documents: number; ready: number }> }
+  >();
+
+  private documentIdsCache = new Map<
+    string,
+    { at: number; promise: Promise<bigint[]> }
+  >();
+
+  private liveRepayDateCache: { at: number; date: Date } | null = null;
+
+  private cacheKey(value: unknown): string {
+    return JSON.stringify(value, (_key, nested) =>
+      typeof nested === 'bigint' ? nested.toString() : nested,
+    );
+  }
+
+  private async queuePileCountsCached(
+    columnWhere: Prisma.ApplicationWhereInput,
+    needsWhere: Prisma.ApplicationWhereInput,
+    readyWhere: Prisma.ApplicationWhereInput,
+  ): Promise<{ needs: number; documents: number; ready: number }> {
+    const key = this.cacheKey({ columnWhere, needsWhere, readyWhere });
+    const now = Date.now();
+    const cached = this.pileCountsCache.get(key);
+    if (cached && now - cached.at < 30_000) return cached.promise;
+
+    const promise = Promise.all([
+      this.prisma.read.application.count({ where: needsWhere }),
+      this.countDocumentPile(columnWhere),
+      this.prisma.read.application.count({ where: readyWhere }),
+    ]).then(([needs, documents, ready]) => ({ needs, documents, ready }));
+    this.pileCountsCache.set(key, { at: now, promise });
+    if (this.pileCountsCache.size > 30) {
+      const oldest = this.pileCountsCache.keys().next().value as string | undefined;
+      if (oldest) this.pileCountsCache.delete(oldest);
+    }
+    return promise;
+  }
+
+  private async documentPileApplicationIdsCached(
+    columnWhere: Prisma.ApplicationWhereInput,
+    sortBy: string,
+    sortDir: 'asc' | 'desc',
+  ): Promise<bigint[]> {
+    const key = this.cacheKey({ columnWhere, sortBy, sortDir });
+    const now = Date.now();
+    const cached = this.documentIdsCache.get(key);
+    if (cached && now - cached.at < 30_000) return cached.promise;
+
+    const promise = this.documentPileApplicationIds(columnWhere, sortBy, sortDir);
+    this.documentIdsCache.set(key, { at: now, promise });
+    if (this.documentIdsCache.size > 30) {
+      const oldest = this.documentIdsCache.keys().next().value as string | undefined;
+      if (oldest) this.documentIdsCache.delete(oldest);
+    }
+    return promise;
+  }
+
+  private async resolveLiveRepayDate(): Promise<Date> {
+    const now = Date.now();
+    if (this.liveRepayDateCache && now - this.liveRepayDateCache.at < 30_000) {
+      return this.liveRepayDateCache.date;
+    }
+    const date = await resolveRepaymentDueDateUtc(this.prisma.client);
+    this.liveRepayDateCache = { at: now, date };
+    return date;
+  }
+
   /**
    * Badge count for Documents while listing Needs/Ready.
    * Uses the SQL candidate set (status-based) — O(1) index-friendly count.
@@ -1257,7 +1326,7 @@ export class LosApplicationService {
     if (rows.length === 0) return [];
     const [bundles, liveRepayDate] = await Promise.all([
       this.loadAadhaarBundles(rows.map((row) => row.customerId)),
-      resolveRepaymentDueDateUtc(this.prisma.client),
+      this.resolveLiveRepayDate(),
     ]);
     return rows.map((row) => {
       const item = this.toApplicationListItem(
