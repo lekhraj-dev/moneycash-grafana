@@ -54,6 +54,7 @@ import { BureauReportRepository } from '../auth/infrastructure/repositories/bure
 import { SettingsRepository } from '../auth/infrastructure/repositories/settings.repository';
 import { AutoApproveService } from '../../common/loan/auto-approve.service';
 import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
+import { LosVendorApiLogStatsService } from './services/los-vendor-api-log-stats.service';
 
 @Module({
   imports: [BreModule, CibilModule, StorageModule, LoanDocumentsModule, SmsModule, ContactModule, EmailModule],
@@ -108,6 +109,7 @@ import { KycCompletionService } from '../../common/kyc/kyc-completion.service';
     AutoApproveService,
     KycCompletionService,
     LosCheckCibilService,
+    LosVendorApiLogStatsService,
   ],
   exports: [LosSessionService, LosLoanRepaymentSyncService, LosDisbursementService],
 })

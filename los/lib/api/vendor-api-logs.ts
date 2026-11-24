@@ -111,3 +111,52 @@ export async function getVendorApiLog(
     'Unable to load vendor API log detail.',
   );
 }
+
+
+export type VendorApiLogStatsDay = {
+  date: string; // 'YYYY-MM-DD'
+  total: number;
+  success: number;
+  failure: number;
+  status2xx: number;
+  status4xx: number;
+  status5xx: number;
+  noResponse: number;
+};
+
+export type VendorApiLogStats = {
+  totals: {
+    total: number;
+    success: number;
+    failure: number;
+    status2xx: number;
+    status4xx: number;
+    status5xx: number;
+    noResponse: number;
+  };
+  byStatus: Array<{ httpStatus: string; count: number }>;
+  byService: Array<{
+    providerName: string;
+    serviceName: string;
+    total: number;
+    success: number;
+    failure: number;
+  }>;
+  byDay: VendorApiLogStatsDay[];
+};
+
+export async function getVendorApiLogStats(
+  token: string,
+  params: { provider?: string; service?: string; from?: string; to?: string } = {},
+): Promise<VendorApiLogStats> {
+  // drop empty values so "All providers" / "All services" send no filter
+  const clean = Object.fromEntries(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== ''),
+  );
+  return authorizedLosRequest<VendorApiLogStats>(
+    token,
+    `/developer-tools/vendor-api-logs/stats${buildQuery(clean)}`,
+    { method: 'GET', cache: 'no-store' },
+    'Unable to load vendor API stats.',
+  );
+}

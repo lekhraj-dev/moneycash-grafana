@@ -57,3 +57,5 @@ backend/.cache/
 backend/storage/digital-signin/
 *.pfx
 *.p12
+
+docker-compose.override.yml

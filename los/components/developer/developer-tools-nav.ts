@@ -17,6 +17,7 @@ export const DEVELOPER_TOOL_LINKS = [
   { href: '/developer-tools/check-disbursement-status', label: 'Check Disbursement Status' },
   { href: '/developer-tools/rejected-disbursal', label: 'Rejected Disbursal' },
   { href: '/developer-tools/vendor-api-logs', label: 'Vendor API Logs' },
+  { href: '/developer-tools/vendor-api-stats', label: 'Vendor API Stats' },
 ] as const;
 
 export function isDeveloperToolsPath(pathname: string): boolean {
