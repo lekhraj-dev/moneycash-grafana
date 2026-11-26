@@ -55,6 +55,26 @@ export function isPostBreRejectionEnforceable(params: {
   return POST_BRE_ENFORCEABLE_APPLICATION_STATUSES.has(params.applicationStatusName);
 }
 
+/**
+ * Loan is already on the book — do not pull CIBIL or run production post-BRE again.
+ * Dry-run inspector tooling may still evaluate a stored bureau payload.
+ */
+export const POST_BRE_BLOCKED_AFTER_DISBURSEMENT_STATUSES = new Set<string>([
+  APPLICATION_STATUS.DISBURSED,
+  APPLICATION_STATUS.ACTIVE,
+]);
+
+export function isPostBreCheckBlockedAfterDisbursement(params: {
+  applicationStatusName: string | null;
+  hasLoanAccount: boolean;
+  disbursedAt?: Date | string | null;
+}): boolean {
+  if (params.hasLoanAccount) return true;
+  if (params.disbursedAt) return true;
+  if (params.applicationStatusName == null) return false;
+  return POST_BRE_BLOCKED_AFTER_DISBURSEMENT_STATUSES.has(params.applicationStatusName);
+}
+
 /** `application.kyc_status` (SmallInt). */
 export const APPLICATION_KYC_STATUS = {
   NOT_DONE: 0,

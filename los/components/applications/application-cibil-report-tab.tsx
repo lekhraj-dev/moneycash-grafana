@@ -26,6 +26,8 @@ type ApplicationCibilReportTabProps = {
   mobileNumber?: string;
   fullName?: string | null;
   panNumber?: string | null;
+  /** When true, production CIBIL + post-BRE recheck is blocked. */
+  loanDisbursed?: boolean;
   /** Called after a bureau pull succeeds so the parent can refresh summary data. */
   onReportCreated?: () => void;
 };
@@ -145,6 +147,7 @@ export function ApplicationCibilReportTab({
   applicationUuid,
   leadUuid,
   mobileNumber,
+  loanDisbursed = false,
   onReportCreated,
 }: ApplicationCibilReportTabProps) {
   const canRunPostBre = useLosPermission(LOS_PERMISSIONS.BRE_POST_BUREAU_CHECK);
@@ -235,6 +238,7 @@ export function ApplicationCibilReportTab({
         applicationUuid={applicationUuid}
         leadUuid={leadUuid}
         emptyState
+        loanDisbursed={loanDisbursed}
         lastResult={checkResult}
         onCompleted={handleCibilChecked}
       />
@@ -277,6 +281,7 @@ export function ApplicationCibilReportTab({
         leadUuid={leadUuid}
         compact
         hideHitLogs
+        loanDisbursed={loanDisbursed}
         lastResult={checkResult}
         onCompleted={handleCibilChecked}
         buttonClassName="los-btn-primary min-h-[38px] shrink-0 whitespace-nowrap px-4 text-[0.82rem]"

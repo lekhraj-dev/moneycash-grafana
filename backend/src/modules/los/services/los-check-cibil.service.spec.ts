@@ -188,6 +188,8 @@ describe('LosCheckCibilService', () => {
     rejectionReasonName?: string | null;
     existingApplication?: {
       id: bigint;
+      applicationStatus?: { name: string };
+      loanAccount?: { id: bigint; disbursedAt: Date | null } | null;
       kyc: { kycStatus: number; kycCompletedAt: Date | null } | null;
       details: {
         selectedLoanAmount: number | null;
@@ -285,7 +287,15 @@ describe('LosCheckCibilService', () => {
           findFirst: async () => ({ id: 7 }),
         },
         application: {
-          findFirst: async () => overrides?.existingApplication ?? null,
+          findFirst: async () => {
+            const app = overrides?.existingApplication;
+            if (!app) return null;
+            return {
+              ...app,
+              applicationStatus: app.applicationStatus ?? { name: APPLICATION_STATUS.DRAFT },
+              loanAccount: app.loanAccount ?? null,
+            };
+          },
           create: async () => ({ id: 50n }),
           update: async ({ data }: { data: Record<string, unknown> }) => {
             overrides?.onApplicationUpdate?.(data);
@@ -588,6 +598,34 @@ describe('LosCheckCibilService', () => {
     assert.equal(flags.bureauFetchCalled, false);
   });
 
+  it('blocks CIBIL / post-BRE when the loan is already disbursed', async () => {
+    const { service, flags } = buildService({
+      leadStatusName: LEAD_STATUS.CONVERTED,
+      existingApplication: {
+        id: 88n,
+        applicationStatus: { name: APPLICATION_STATUS.DISBURSED },
+        loanAccount: { id: 9n, disbursedAt: new Date('2026-10-01T10:00:00.000Z') },
+        kyc: { kycStatus: 1, kycCompletedAt: new Date('2026-08-20T10:00:00.000Z') },
+        details: {
+          selectedLoanAmount: 30000,
+          emailVerifiedAt: new Date('2026-08-20T10:00:00.000Z'),
+          loanDocumentsAcceptedAt: new Date('2026-08-21T10:00:00.000Z'),
+          bankAccountNumber: '1234567890',
+        },
+        _count: { references: 2 },
+      },
+    });
+
+    await assert.rejects(
+      () => service.checkForLead('lead-uuid'),
+      (err: unknown) =>
+        err instanceof BadRequestException &&
+        err.message === 'Post-BRE / CIBIL check is not allowed after the loan has been disbursed.',
+    );
+    assert.equal(flags.bureauFetchCalled, false);
+    assert.equal(flags.postBreCalled, false);
+  });
+
   it('rejects the lead when post-BRE fails after a successful CIBIL fetch', async () => {
     const { service, flags } = buildService({
       postBre: {
@@ -605,6 +643,39 @@ describe('LosCheckCibilService', () => {
     assert.equal(result.postBre?.rejectionReasonCode, REJECTION_REASON.CIBIL_SCORE_LOW);
     assert.equal(flags.leadUpdated, true);
     assert.equal(flags.rejectionSmsSent, true);
+  });
+
+  it('does not reject a sanctioned application when post-BRE fails on recheck', async () => {
+    const { service, flags } = buildService({
+      leadStatusName: LEAD_STATUS.CONVERTED,
+      existingApplication: {
+        id: 88n,
+        applicationStatus: { name: APPLICATION_STATUS.APPROVED },
+        loanAccount: null,
+        kyc: { kycStatus: 1, kycCompletedAt: new Date('2026-08-20T10:00:00.000Z') },
+        details: {
+          selectedLoanAmount: 30000,
+          emailVerifiedAt: new Date('2026-08-20T10:00:00.000Z'),
+          loanDocumentsAcceptedAt: new Date('2026-08-21T10:00:00.000Z'),
+          bankAccountNumber: '1234567890',
+        },
+        _count: { references: 2 },
+      },
+      postBre: {
+        passed: false,
+        rejectReason: 'CIBIL score 600 is below minimum 700 for new customers.',
+        rejectionReasonCode: REJECTION_REASON.CIBIL_SCORE_LOW,
+        cibilScore: 600,
+      },
+    });
+
+    const result = await service.checkForLead('lead-uuid');
+    assert.equal(flags.postBreCalled, true);
+    assert.equal(result.rejected, false);
+    assert.equal(result.outcome, 'post_bre_failed');
+    assert.match(result.message, /not rejected/i);
+    assert.equal(flags.leadUpdated, false);
+    assert.equal(flags.rejectionSmsSent, false);
   });
 
   it('restores a soft-pull-rejected lead to IN_REVIEW when the journey is already complete', async () => {

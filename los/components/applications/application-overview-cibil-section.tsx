@@ -1215,7 +1215,15 @@ export function ApplicationOverviewCibilSection({
           <CustomerProfilePanel row={row} applicationUuid={applicationUuid} authToken={authToken} />
         ) : null}
         {activeTab === 'cibil' ? (
-          <ApplicationCibilReportTab applicationUuid={applicationUuid} onReportCreated={onReportCreated} />
+          <ApplicationCibilReportTab
+            applicationUuid={applicationUuid}
+            loanDisbursed={
+              row.statusCode.toUpperCase() === 'DISBURSED' ||
+              row.statusCode.toUpperCase() === 'ACTIVE' ||
+              Boolean(row.loanAccount)
+            }
+            onReportCreated={onReportCreated}
+          />
         ) : null}
         {activeTab === 'loan' ? (
           <LoanDetailsPanel

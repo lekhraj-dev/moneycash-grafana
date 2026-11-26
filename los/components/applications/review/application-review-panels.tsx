@@ -1488,7 +1488,15 @@ export function ReviewCibilPanel({
         ) : null}
       </ReviewCard>
       <div style={{ borderRadius: 'var(--radius)', overflow: 'hidden', border: '1px solid var(--line)' }}>
-        <ApplicationCibilReportTab applicationUuid={applicationUuid} onReportCreated={onReportCreated} />
+        <ApplicationCibilReportTab
+          applicationUuid={applicationUuid}
+          loanDisbursed={
+            row.statusCode.toUpperCase() === 'DISBURSED' ||
+            row.statusCode.toUpperCase() === 'ACTIVE' ||
+            Boolean(row.loanAccount)
+          }
+          onReportCreated={onReportCreated}
+        />
       </div>
     </>
   );

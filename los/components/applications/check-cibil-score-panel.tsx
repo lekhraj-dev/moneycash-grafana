@@ -240,17 +240,22 @@ function CheckResultBanner({ result }: { result: LosCheckCibilResult }) {
 
 function RecheckCibilMenu({
   busy,
+  disabled,
+  disabledTitle,
   className,
   menuAlign,
   onSelect,
 }: {
   busy: boolean;
+  disabled?: boolean;
+  disabledTitle?: string;
   className?: string;
   menuAlign: 'left' | 'right';
   onSelect: (vendor: LosCibilRecheckVendor) => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const locked = busy || Boolean(disabled);
 
   useEffect(() => {
     if (!open) return;
@@ -268,15 +273,23 @@ function RecheckCibilMenu({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (locked) setOpen(false);
+  }, [locked]);
+
   return (
     <div className="relative w-fit" ref={rootRef}>
       <button
         type="button"
         className={className ?? 'los-btn-primary min-h-[40px] gap-2 px-4'}
-        disabled={busy}
+        disabled={locked}
+        title={disabled ? disabledTitle : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => {
+          if (locked) return;
+          setOpen((current) => !current);
+        }}
       >
         {busy ? 'Checking CIBIL…' : 'RECHECK'}
         {busy ? null : (
@@ -285,7 +298,7 @@ function RecheckCibilMenu({
           </svg>
         )}
       </button>
-      {open && !busy ? (
+      {open && !locked ? (
         <div
           role="menu"
           aria-label="Choose CIBIL vendor"
@@ -323,6 +336,8 @@ type CheckCibilScorePanelProps = {
   hideHitLogs?: boolean;
   /** Render the check button in a parent toolbar instead of above the panel body. */
   renderToolbarButton?: (button: ReactNode) => ReactNode;
+  /** When true, production CIBIL + post-BRE recheck is blocked (loan already disbursed). */
+  loanDisbursed?: boolean;
 };
 
 export function CheckCibilScorePanel({
@@ -335,6 +350,7 @@ export function CheckCibilScorePanel({
   buttonClassName,
   hideHitLogs = false,
   renderToolbarButton,
+  loanDisbursed = false,
 }: CheckCibilScorePanelProps) {
   const allowed = useLosPermission(LOS_PERMISSIONS.CIBIL_CHECK);
   const [hits, setHits] = useState<LosCibilHitsPayload | null>(
@@ -371,6 +387,10 @@ export function CheckCibilScorePanel({
       setError('Missing application or lead reference.');
       return;
     }
+    if (loanDisbursed) {
+      setError('Post-BRE / CIBIL check is not allowed after the loan has been disbursed.');
+      return;
+    }
 
     const vendorLabel = CIBIL_RECHECK_VENDORS.find((item) => item.id === vendor)?.label ?? vendor;
     const nextHit = (hits?.hitCount ?? 0) + 1;
@@ -400,6 +420,8 @@ export function CheckCibilScorePanel({
   const button = allowed ? (
     <RecheckCibilMenu
       busy={busy}
+      disabled={loanDisbursed}
+      disabledTitle="Post-BRE / CIBIL check is not allowed after the loan has been disbursed."
       className={buttonClassName ? `${buttonClassName} gap-2` : undefined}
       menuAlign={renderToolbarButton ? 'right' : 'left'}
       onSelect={(vendor) => void handleCheck(vendor)}
@@ -448,8 +470,14 @@ export function CheckCibilScorePanel({
           No bureau report on file
         </h3>
         <p className="m-0 mt-2 max-w-[56ch] text-[0.88rem] leading-relaxed text-brand-muted">
-          Pull the customer&apos;s CIBIL score from Tenacio or CIBIL07 and immediately run post-BRE. If any
-          post-BRE rule fails, the lead is rejected.
+          {loanDisbursed ? (
+            <>This loan is already disbursed, so CIBIL recheck and post-BRE are blocked.</>
+          ) : (
+            <>
+              Pull the customer&apos;s CIBIL score from Tenacio or CIBIL07 and immediately run post-BRE. If any
+              post-BRE rule fails, the lead is rejected.
+            </>
+          )}
         </p>
         <div className="mt-5">{button}</div>
         {error ? <p className="m-0 mt-4 text-[0.82rem] font-semibold text-[#8d3434]">{error}</p> : null}

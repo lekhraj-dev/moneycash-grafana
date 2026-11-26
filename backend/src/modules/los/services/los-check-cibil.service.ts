@@ -17,6 +17,7 @@ import { computeOpenUnsecuredExposureBreakdown } from '../../../common/cibil/cib
 import { CreditLimitTierResolverService } from '../../../common/cibil/credit-limit-tier-resolver.service';
 import {
   APPLICATION_STATUS,
+  isPostBreCheckBlockedAfterDisbursement,
   isPostBreRejectionEnforceable,
 } from '../../../common/constants/application.constants';
 import { BUREAU_FETCHED } from '../../../common/constants/bureau-fetch.constants';
@@ -209,7 +210,7 @@ export class LosCheckCibilService {
 
   async checkForLead(leadUuid: string, vendor?: BureauRecheckVendor): Promise<LosCheckCibilResult> {
     const lead = await this.loadLead(leadUuid);
-    this.assertLeadCanBeChecked(lead);
+    await this.assertLeadCanBeChecked(lead);
 
     const name = lead.leadDetail.fullName?.trim() ?? '';
     const pan = await this.resolvePanForCibilCheck(lead.id, lead.leadDetail.panNumber);
@@ -561,6 +562,37 @@ export class LosCheckCibilService {
     });
 
     if (!postBre.passed) {
+      const application = await this.prisma.client.application.findFirst({
+        where: { leadId: lead.id, customerId: lead.customerId },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          applicationStatus: { select: { name: true } },
+          loanAccount: { select: { id: true } },
+        },
+      });
+      const mayReject = isPostBreRejectionEnforceable({
+        applicationStatusName: application?.applicationStatus.name ?? null,
+        hasLoanAccount: application?.loanAccount != null,
+        leadStatusName: lead.leadStatus.name,
+      });
+
+      if (!mayReject) {
+        return this.buildResult(lead.uuid, {
+          ok: true,
+          rejected: false,
+          outcome: 'post_bre_failed',
+          message: postBre.rejectReason
+            ? `Post-BRE failed: ${postBre.rejectReason}. The application was not rejected because it is already sanctioned or disbursed.`
+            : 'Post-BRE failed. The application was not rejected because it is already sanctioned or disbursed.',
+          cibilScore: postBre.cibilScore,
+          postBre: {
+            passed: false,
+            rejectReason: postBre.rejectReason,
+            rejectionReasonCode: postBre.rejectionReasonCode,
+          },
+        });
+      }
+
       await this.rejectLeadAndApplication({
         leadId: lead.id,
         customerId: lead.customerId,
@@ -1046,9 +1078,34 @@ export class LosCheckCibilService {
     return { ...lead, leadDetail: lead.leadDetail };
   }
 
-  private assertLeadCanBeChecked(lead: { leadStatus: { name: string } }): void {
+  private async assertLeadCanBeChecked(lead: {
+    id: bigint;
+    customerId: bigint;
+    leadStatus: { name: string };
+  }): Promise<void> {
     if (lead.leadStatus.name === LEAD_STATUS.BLACKLISTED) {
       throw new BadRequestException('CIBIL cannot be checked for a blacklisted lead.');
+    }
+
+    const application = await this.prisma.client.application.findFirst({
+      where: { leadId: lead.id, customerId: lead.customerId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        applicationStatus: { select: { name: true } },
+        loanAccount: { select: { id: true, disbursedAt: true } },
+      },
+    });
+    if (
+      application &&
+      isPostBreCheckBlockedAfterDisbursement({
+        applicationStatusName: application.applicationStatus.name,
+        hasLoanAccount: application.loanAccount != null,
+        disbursedAt: application.loanAccount?.disbursedAt ?? null,
+      })
+    ) {
+      throw new BadRequestException(
+        'Post-BRE / CIBIL check is not allowed after the loan has been disbursed.',
+      );
     }
   }
 
