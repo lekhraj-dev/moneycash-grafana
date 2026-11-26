@@ -156,11 +156,11 @@ export function CicReportsPanel() {
       },
       {
         key: 'collectionDate',
-        label: 'Collection date',
+        label: 'Report date',
         headerClassName: 'min-w-[150px] whitespace-nowrap',
         getFilterValue: () => null,
         getSortValue: () => null,
-        filter: { type: 'date', placeholder: 'Status as of' },
+        filter: { type: 'date', placeholder: 'Date Reported' },
         render: () => (
           <span className="text-[0.75rem] text-brand-muted">
             {collectionDate ? `As of ${formatDate(collectionDate)}` : 'As of range end'}
@@ -290,7 +290,8 @@ export function CicReportsPanel() {
         <p className="rounded-[10px] border border-[rgba(245,158,11,0.35)] bg-[rgba(245,158,11,0.08)] px-4 py-3 text-[0.88rem] text-[#92400e]">
           Set a <strong>Repayment range</strong> filter to load Overdue loans and
           Closed/Settled/Written-off loans closed in that period. Optionally set a{' '}
-          <strong>Collection date</strong> to count only repayments paid up to that day.
+          <strong>Report date</strong> (Date Reported) for DPD / status as of that day,
+          and to count only repayments paid up to then.
         </p>
       ) : null}
 

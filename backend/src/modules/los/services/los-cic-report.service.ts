@@ -17,8 +17,12 @@ import { COLLECTED_REPAYMENT_STATUSES } from '../../../common/constants/loan-rep
 import { LOAN_STATUS } from '../../../common/constants/loan.constants';
 import { pickDigilockerAadhaarString } from '../../../common/kyc/digilocker-form-profile.util';
 import { maskAadhaarNumber } from '../../../common/kyc/aadhaar-xml-otp.util';
-import { overdueDaysFromMaturity } from '../../../common/loan/bounce-charge.util';
+import { BounceChargeTierResolverService } from '../../../common/loan/bounce-charge-tier.resolver';
+import type { PenalChargeConfig } from '../../../common/loan/bounce-charge.util';
+import { resolveLoanBalanceSnapshot } from '../../../common/loan/loan-balance-snapshot.util';
 import { decimalToNumber, istCalendarDateUtc } from '../../../common/loan/loan-calculation.util';
+import { roundInr2 } from '../../../common/loan/loan-repayment-outstanding.util';
+import { loadRepayCoolingPeriodDays } from '../../../common/loan/repay-cooling-period.util';
 import {
   matchesExportTextFilter,
   parseExportDateRange,
@@ -106,7 +110,7 @@ export const CIC_REPORT_HEADERS = [
   'Monthly/Annual Income Indicator',
 ] as const;
 
-const cicReportInclude = {
+const cicReportIncludeBase = {
   customer: {
     select: {
       uuid: true,
@@ -132,6 +136,8 @@ const cicReportInclude = {
         select: {
           emailId: true,
           aadhaarNumber: true,
+          expectedRepaymentDate: true,
+          expectedRepaymentDays: true,
         },
       },
       lead: {
@@ -161,12 +167,19 @@ const cicReportInclude = {
   },
 } satisfies Prisma.LoanAccountInclude;
 
-type CicLoanRecord = Prisma.LoanAccountGetPayload<{ include: typeof cicReportInclude }>;
+type CicLoanRecord = Prisma.LoanAccountGetPayload<{ include: typeof cicReportIncludeBase }>;
 
-/** End of the collection day in IST, or `undefined` when no collection date is set. */
-function parseCollectionCutoff(raw: string | undefined): Date | undefined {
-  const ymd = raw?.trim();
-  if (!ymd) return undefined;
+type CicBalanceSettings = {
+  penal: PenalChargeConfig;
+  coolingPeriodDays: number;
+};
+
+/** End of an IST calendar day (`YYYY-MM-DD` or UTC-midnight day Date from `istCalendarDateUtc`). */
+function endOfIstDay(day: Date | string): Date {
+  const ymd =
+    typeof day === 'string'
+      ? day.trim()
+      : `${day.getUTCFullYear()}-${String(day.getUTCMonth() + 1).padStart(2, '0')}-${String(day.getUTCDate()).padStart(2, '0')}`;
   const cutoff = new Date(`${ymd}T23:59:59.999+05:30`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd) || Number.isNaN(cutoff.getTime())) {
     throw new BadRequestException('collectionDate must be a YYYY-MM-DD date.');
@@ -175,24 +188,29 @@ function parseCollectionCutoff(raw: string | undefined): Date | undefined {
 }
 
 /**
- * As-of calendar day for DPD / Date Reported / overdue status.
- * Collection date wins when set (status snapshot for that IST day); otherwise repayment-range end.
+ * As-of day for DPD / Date Reported / outstanding, plus end-of-day IST cutoff for repayments.
+ * Report date (`collectionDate`) wins when set; otherwise repayment-range end.
  */
-function resolveDateReported(repayment: string, collectionDate: string | undefined): Date {
-  const cutoff = parseCollectionCutoff(collectionDate);
-  if (cutoff) return istCalendarDateUtc(cutoff);
-  return parseRequiredRepaymentRange(repayment).endDay;
+function resolveReportAsOf(
+  repayment: string,
+  collectionDate: string | undefined,
+): { dateReported: Date; repaymentCutoff: Date } {
+  const raw = collectionDate?.trim();
+  if (raw) {
+    const repaymentCutoff = endOfIstDay(raw);
+    return { dateReported: istCalendarDateUtc(repaymentCutoff), repaymentCutoff };
+  }
+  const dateReported = parseRequiredRepaymentRange(repayment).endDay;
+  return { dateReported, repaymentCutoff: endOfIstDay(dateReported) };
 }
 
-/** Same include as `cicReportInclude`, but only repayments paid on or before the collection cutoff. */
-function buildCicReportInclude(collectionDate: string | undefined) {
-  const cutoff = parseCollectionCutoff(collectionDate);
-  if (!cutoff) return cicReportInclude;
+/** Include loan fields needed for live balance; only count repayments paid on/before as-of. */
+function buildCicReportInclude(repaymentCutoff: Date) {
   return {
-    ...cicReportInclude,
+    ...cicReportIncludeBase,
     repayments: {
-      ...cicReportInclude.repayments,
-      where: { ...cicReportInclude.repayments.where, paidAt: { lte: cutoff } },
+      ...cicReportIncludeBase.repayments,
+      where: { ...cicReportIncludeBase.repayments.where, paidAt: { lte: repaymentCutoff } },
     },
   } satisfies Prisma.LoanAccountInclude;
 }
@@ -290,7 +308,12 @@ function buildCicInclusionWhere(repayment: string): Prisma.LoanAccountWhereInput
   };
 }
 
-function mapCicRow(loan: CicLoanRecord, dateReported: Date) {
+function mapCicRow(
+  loan: CicLoanRecord,
+  dateReported: Date,
+  repaymentCutoff: Date,
+  balanceSettings: CicBalanceSettings,
+) {
   const profile = loan.application.lead.leadDetail;
   const details = loan.application.details;
   const aadhaarData = loan.customer.customerKycs[0]?.aadhaarData ?? null;
@@ -305,15 +328,35 @@ function mapCicRow(loan: CicLoanRecord, dateReported: Date) {
   const leadPin = (profile?.pincode ?? '').trim();
 
   const latestRepayment = loan.repayments[0] ?? null;
-  const totalPaid = loan.repayments.reduce((sum, row) => sum + Number(row.amount), 0);
+  const totalPaid = roundInr2(
+    loan.repayments.reduce((sum, row) => sum + Number(row.amount), 0),
+  );
   const principal = decimalToNumber(loan.principalAmount) ?? 0;
   const bookedTotal = decimalToNumber(loan.totalRepaymentAmount) ?? principal;
   const isClosed = loan.closedAt != null;
-  const asOf = isClosed ? loan.closedAt! : dateReported;
-  const dpdRaw = overdueDaysFromMaturity(loan.loanMaturityDate, asOf);
-  const isOverdueOpen = !isClosed && dpdRaw > 0;
-  const daysPastDue = isOverdueOpen ? Math.max(dpdRaw, 1) : 0;
-  const outstanding = isClosed ? 0 : Math.max(Math.round((bookedTotal - totalPaid) * 100) / 100, 0);
+  const balance = resolveLoanBalanceSnapshot(
+    {
+      principalAmount: loan.principalAmount,
+      interestRate: loan.interestRate,
+      interestAmount: loan.interestAmount,
+      totalRepaymentAmount: loan.totalRepaymentAmount,
+      disbursedAt: loan.disbursedAt,
+      loanMaturityDate: loan.loanMaturityDate,
+      closedAt: loan.closedAt,
+      waivedAmount: loan.waivedAmount,
+      expectedRepaymentDate: details?.expectedRepaymentDate,
+      expectedRepaymentDays: details?.expectedRepaymentDays,
+    },
+    {
+      totalPaidInr: totalPaid,
+      penal: balanceSettings.penal,
+      coolingPeriodDays: balanceSettings.coolingPeriodDays,
+      asOf: isClosed ? loan.closedAt! : repaymentCutoff,
+    },
+  );
+  const isOverdueOpen = !isClosed && balance.overdueDays > 0;
+  const daysPastDue = isOverdueOpen ? balance.overdueDays : 0;
+  const outstanding = balance.outstandingInr;
   const amtOverdue = isOverdueOpen ? outstanding : 0;
   const accountNo =
     (loan.loanAccountNumber?.trim() || loan.loanNumber?.trim() || loan.application.applicationNumber).trim();
@@ -467,7 +510,18 @@ function matchesCicListFilters(row: CicMappedRow, query: ExportCicReportsQueryDt
 
 @Injectable()
 export class LosCicReportService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly bounceChargeTiers: BounceChargeTierResolverService,
+  ) {}
+
+  private async loadBalanceSettings(): Promise<CicBalanceSettings> {
+    const [penal, coolingPeriodDays] = await Promise.all([
+      this.bounceChargeTiers.loadPenalConfig(),
+      loadRepayCoolingPeriodDays(this.prisma.read),
+    ]);
+    return { penal, coolingPeriodDays };
+  }
 
   async listCicReports(query: ListCicReportsQueryDto) {
     const repayment = query.repayment?.trim();
@@ -482,11 +536,12 @@ export class LosCicReportService {
       };
     }
 
+    const { dateReported, repaymentCutoff } = resolveReportAsOf(repayment, query.collectionDate);
     const where = this.buildWhere(query);
-    const include = buildCicReportInclude(query.collectionDate);
+    const include = buildCicReportInclude(repaymentCutoff);
     const page = Math.max(1, query.page ?? 1);
     const pageSize = Math.min(500, Math.max(1, query.pageSize ?? 50));
-    const [total, overdue, closedInRange, batch] = await Promise.all([
+    const [total, overdue, closedInRange, batch, balanceSettings] = await Promise.all([
       this.prisma.read.loanAccount.count({ where }),
       this.countOverdue(repayment),
       this.countClosedInRange(repayment),
@@ -497,11 +552,11 @@ export class LosCicReportService {
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
+      this.loadBalanceSettings(),
     ]);
 
-    const dateReported = resolveDateReported(repayment, query.collectionDate);
     const items = batch.map((loan) => {
-      const row = mapCicRow(loan, dateReported);
+      const row = mapCicRow(loan, dateReported, repaymentCutoff, balanceSettings);
       return {
         uuid: row.uuid,
         loanNumber: row.loanNumber,
@@ -538,22 +593,28 @@ export class LosCicReportService {
       [query.repayment],
       'Apply a repayment date range before downloading the CIC report.',
     );
+    const { dateReported, repaymentCutoff } = resolveReportAsOf(
+      query.repayment ?? '',
+      query.collectionDate,
+    );
     const where = this.buildWhere(query);
-    const include = buildCicReportInclude(query.collectionDate);
-    const dateReported = resolveDateReported(query.repayment ?? '', query.collectionDate);
+    const include = buildCicReportInclude(repaymentCutoff);
+    const balanceSettings = await this.loadBalanceSettings();
 
     await streamXlsxWorkbook(res, {
       sheetName: 'CIC Report',
       headers: [...CIC_REPORT_HEADERS],
-      rows: this.streamRows(where, include, query, dateReported),
+      rows: this.streamRows(where, include, query, dateReported, repaymentCutoff, balanceSettings),
     });
   }
 
   private async *streamRows(
     where: Prisma.LoanAccountWhereInput,
-    include: typeof cicReportInclude,
+    include: ReturnType<typeof buildCicReportInclude>,
     query: ExportCicReportsQueryDto,
     dateReported: Date,
+    repaymentCutoff: Date,
+    balanceSettings: CicBalanceSettings,
   ): AsyncGenerator<SimpleXlsxCell[]> {
     let cursorId: bigint | undefined;
     for (;;) {
@@ -566,7 +627,7 @@ export class LosCicReportService {
       });
       if (batch.length === 0) return;
       for (const loan of batch) {
-        const row = mapCicRow(loan, dateReported);
+        const row = mapCicRow(loan, dateReported, repaymentCutoff, balanceSettings);
         if (!matchesCicListFilters(row, query)) continue;
         yield toCicExcelCells(row);
       }
