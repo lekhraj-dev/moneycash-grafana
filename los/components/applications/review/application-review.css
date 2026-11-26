@@ -1862,7 +1862,7 @@
 }
 
 .app-review .auto-approve-metrics {
-  margin-bottom: 18px;
+  margin-bottom: 0;
 }
 
 .app-review .auto-approve-metrics-note {

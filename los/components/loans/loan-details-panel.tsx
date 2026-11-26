@@ -535,7 +535,18 @@ function FeeStack({ row }: { row: LosLoanDetails }) {
   const hasOverdueInterest = Number.isFinite(overdueInterest) && overdueInterest > 0;
   const waived = Number(row.waivedAmountInr);
   const hasWaiver = Number.isFinite(waived) && waived > 0;
+  const paid = Number(row.totalPaidAmount);
+  const hasPaid = Number.isFinite(paid) && paid > 0;
+  const outstanding = Number(row.outstandingAmount);
+  const hasPastDueCharges = hasOverdueInterest || hasPenal || hasWaiver;
   const penalLabel = 'Penal charge';
+  // Final "due today" is remaining balance (gross bill − paid), not the pre-payment bill.
+  const dueTodayValue =
+    hasPastDueCharges || hasPaid
+      ? Number.isFinite(outstanding)
+        ? formatINR(row.outstandingAmount)
+        : formatINR(row.totalRepaymentWithPenalAmount)
+      : null;
   const lines: Array<{
     label: string;
     value: string;
@@ -557,8 +568,8 @@ function FeeStack({ row }: { row: LosLoanDetails }) {
     { label: 'Net disbursed to bank', value: formatINR(row.netDisbursedAmount), accent: '#047857' },
     { label: 'Interest', value: `+ ${formatINR(row.interestAmount)}`, muted: true },
     { label: 'Total repayable', value: formatINR(row.totalRepaymentAmount), accent: '#1c347d', strong: true },
-    // Only charged once the loan is past due, so the rows stay hidden on a healthy loan.
-    ...(hasOverdueInterest || hasPenal || hasWaiver
+    // Past-due charges + payments: build the live bill, then net collections so "due today" matches outstanding.
+    ...(hasPastDueCharges
       ? [
           ...(hasOverdueInterest
             ? [
@@ -590,10 +601,34 @@ function FeeStack({ row }: { row: LosLoanDetails }) {
                 },
               ]
             : []),
+          // Intermediate gross only when collections exist; otherwise the final row is enough.
+          ...(hasPaid
+            ? [
+                {
+                  label: 'Gross bill today',
+                  value: formatINR(row.totalRepaymentWithPenalAmount),
+                  accent: '#1c347d',
+                  strong: true,
+                },
+              ]
+            : []),
+        ]
+      : []),
+    ...(hasPaid
+      ? [
+          {
+            label: 'Paid',
+            value: `− ${formatINR(row.totalPaidAmount)}`,
+            accent: '#047857',
+          },
+        ]
+      : []),
+    ...(dueTodayValue
+      ? [
           {
             label: 'Total due today',
-            value: formatINR(row.totalRepaymentWithPenalAmount),
-            accent: hasWaiver ? '#3730a3' : '#b91c1c',
+            value: dueTodayValue,
+            accent: hasWaiver ? '#3730a3' : outstanding <= 0 ? '#047857' : '#b91c1c',
             strong: true,
           },
         ]
@@ -931,8 +966,11 @@ export function LoanDetailsPanel({ loanUuid }: { loanUuid: string }) {
   const transferUtr = transfer?.uniqueTransactionReference ?? row.utr;
   const overdueInterestInr = Number(row.overdueInterestInr) || 0;
   const penalAmountInr = Number(row.penalAmount) || 0;
-  const totalRepayAmountInr =
-    Math.round(((Number(row.totalRepaymentAmount) || 0) + overdueInterestInr + penalAmountInr) * 100) / 100;
+  // Prefer API gross bill (includes waiver). Fall back to principal+interest+overdue+penal.
+  const totalRepayAmountInr = Number.isFinite(Number(row.totalRepaymentWithPenalAmount))
+    ? Number(row.totalRepaymentWithPenalAmount)
+    : Math.round(((Number(row.totalRepaymentAmount) || 0) + overdueInterestInr + penalAmountInr) * 100) / 100;
+  const outstandingAmountInr = Number(row.outstandingAmount) || 0;
 
   return (
     <div className="flex flex-col gap-4">
@@ -1130,7 +1168,7 @@ export function LoanDetailsPanel({ loanUuid }: { loanUuid: string }) {
         <MoneyTile
           label="Total repay amount"
           value={formatINR(String(totalRepayAmountInr.toFixed(2)))}
-          hint="Principal + interest + overdue + penal"
+          hint="Principal + interest + overdue + penal − waiver"
           accent="#1c347d"
         />
         <MoneyTile
@@ -1140,10 +1178,10 @@ export function LoanDetailsPanel({ loanUuid }: { loanUuid: string }) {
           accent="#047857"
         />
         <MoneyTile
-          label="Repayable after penal + overdue interest"
-          value={formatINR(String(totalRepayAmountInr.toFixed(2)))}
-          hint="Till-date repayable + overdue-days interest + penal"
-          accent="#b45309"
+          label="Balance due today"
+          value={formatINR(String(outstandingAmountInr.toFixed(2)))}
+          hint="Gross bill − amount paid"
+          accent={outstandingAmountInr > 0 ? '#b45309' : '#047857'}
           emphasis
         />
       </div>

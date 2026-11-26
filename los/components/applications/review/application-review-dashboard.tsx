@@ -38,7 +38,17 @@ import {
 } from '@/lib/api';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-type ReviewTab = 'personal' | 'cibil' | 'loan' | 'kyc' | 'bank' | 'refs' | 'utm' | 'ids' | 'timeline';
+type ReviewTab =
+  | 'personal'
+  | 'cibil'
+  | 'loan'
+  | 'kyc'
+  | 'bank'
+  | 'refs'
+  | 'utm'
+  | 'auto-approve'
+  | 'ids'
+  | 'timeline';
 
 const REVIEW_TABS: readonly ReviewTab[] = [
   'personal',
@@ -48,6 +58,7 @@ const REVIEW_TABS: readonly ReviewTab[] = [
   'bank',
   'refs',
   'utm',
+  'auto-approve',
   'ids',
   'timeline',
 ];
@@ -104,9 +115,6 @@ export function ApplicationReviewDashboard({
   const isRejected = isApplicationRecordRejected(row);
   const flags = useMemo(() => buildReviewFlags(row, bureauPan), [row, bureauPan]);
   const statusCode = row.statusCode.toUpperCase();
-  const reviewStageActive = journeySteps.some((step) => step.id === 'review' && step.state === 'active');
-  const showAutoApproveMetrics =
-    reviewStageActive || statusCode === 'IN_REVIEW' || statusCode === 'UNDER_REVIEW';
   const nameReviewPending = Boolean(row.nameMatchPendingReview) || statusCode === 'UNDER_REVIEW';
   const preDecisionJourneyComplete =
     !isRejected &&
@@ -306,6 +314,7 @@ export function ApplicationReviewDashboard({
       badge: row.referencesCount > 0 ? <span className="cnt">{row.referencesCount}</span> : null,
     },
     { id: 'utm', label: 'Sources & UTMs' },
+    { id: 'auto-approve', label: 'Auto-approve metrics' },
     { id: 'timeline', label: 'Timeline' },
     { id: 'ids', label: 'Record IDs' },
   ];
@@ -321,14 +330,6 @@ export function ApplicationReviewDashboard({
         loanAmount={loanAmount}
         journeySteps={journeySteps}
       />
-
-      {showAutoApproveMetrics ? (
-        <AutoApproveMetricsCard
-          applicationUuid={applicationUuid}
-          authToken={authToken}
-          refreshKey={row.updatedAt}
-        />
-      ) : null}
 
       {actionError ? (
         <div className="mb-4 rounded-[10px] border border-[rgba(239,68,68,0.3)] bg-[#fef2f2] px-4 py-3 text-[0.85rem] font-semibold text-[#b91c1c]" role="alert">
@@ -437,6 +438,15 @@ export function ApplicationReviewDashboard({
           </div>
           <div className={`panel${activeTab === 'utm' ? ' on' : ''}`}>
             <ReviewSourcesPanel row={row} />
+          </div>
+          <div className={`panel${activeTab === 'auto-approve' ? ' on' : ''}`}>
+            {activeTab === 'auto-approve' ? (
+              <AutoApproveMetricsCard
+                applicationUuid={applicationUuid}
+                authToken={authToken}
+                refreshKey={row.updatedAt}
+              />
+            ) : null}
           </div>
           <div className={`panel${activeTab === 'timeline' ? ' on' : ''}`}>
             <ReviewTimelinePanel row={row} />
