@@ -130,6 +130,10 @@ export function isReplicaConnectionError(err: unknown): boolean {
   const text = errorText(err);
   return (
     text.includes('pool timeout') ||
+    // Replica pool was closed (e.g. by failover) while this query was waiting/in flight.
+    text.includes('pool is ending') ||
+    text.includes('pool is closed') ||
+    text.includes('45037') ||
     text.includes('connection timeout') ||
     text.includes('failed to create socket') ||
     text.includes('econnrefused') ||
