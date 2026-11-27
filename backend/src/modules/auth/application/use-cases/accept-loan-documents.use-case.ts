@@ -124,20 +124,21 @@ export class AcceptLoanDocumentsUseCase {
     const verifiedAt = new Date();
     const ip = readClientIp(req);
 
-    const acceptedAt = await this.prisma.client.$transaction(async (tx) => {
-      await this.otpRequests.markVerified(tx, request.id, verifiedAt);
-
-      const updated = await tx.applicationDetail.update({
+    // Batch (non-interactive) transaction: both writes are queued up front and committed
+    // together, so an event-loop / pool stall between them cannot expire a 5s
+    // interactive-transaction timer (Sentry 164097791).
+    const [, updated] = await this.prisma.client.$transaction([
+      this.otpRequests.markVerified(undefined, request.id, verifiedAt),
+      this.prisma.client.applicationDetail.update({
         where: { applicationId: app.id },
         data: {
           loanDocumentsAcceptedAt: verifiedAt,
           loanDocumentsAcceptedIp: ip ?? null,
         },
         select: { loanDocumentsAcceptedAt: true },
-      });
-
-      return updated.loanDocumentsAcceptedAt!;
-    });
+      }),
+    ]);
+    const acceptedAt = updated.loanDocumentsAcceptedAt!;
 
     const merge = this.loanDocs.buildMergeInput({
       customer: ctx.customer,
