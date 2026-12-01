@@ -1,17 +1,19 @@
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { LOAN_STATUS } from '../constants/loan.constants';
 
 /** Loan statuses that block starting another application. */
 export const OPEN_LOAN_STATUS_NAMES = [LOAN_STATUS.ACTIVE, LOAN_STATUS.OVERDUE] as const;
 
-type LoanAccountDb = {
-  loanAccount: {
-    findFirst(args: {
-      where: Record<string, unknown>;
-      select: Record<string, unknown>;
-      orderBy?: Record<string, unknown>;
-    }): Promise<Record<string, unknown> | null>;
-  };
-};
+type LoanAccountDb = PrismaClient | Prisma.TransactionClient;
+
+/** Application ids for a lead, via `application (lead_id, created_at)`. */
+async function applicationIdsForLead(prisma: LoanAccountDb, leadId: bigint): Promise<bigint[]> {
+  const applications = await prisma.application.findMany({
+    where: { leadId },
+    select: { id: true },
+  });
+  return applications.map((application) => application.id);
+}
 
 /**
  * True when the customer has a disbursed loan still ACTIVE or OVERDUE
@@ -39,9 +41,11 @@ export async function leadHasOpenLoan(
   prisma: LoanAccountDb,
   leadId: bigint,
 ): Promise<boolean> {
+  const applicationIds = await applicationIdsForLead(prisma, leadId);
+  if (applicationIds.length === 0) return false;
   const open = await prisma.loanAccount.findFirst({
     where: {
-      application: { leadId },
+      applicationId: { in: applicationIds },
       closedAt: null,
       loanStatus: { name: { in: [...OPEN_LOAN_STATUS_NAMES] }, isActive: true },
     },
@@ -84,9 +88,11 @@ export async function canDeactivateConvertedLeadForReapply(
   if (await leadHasOpenLoan(prisma, leadId)) {
     return false;
   }
+  const applicationIds = await applicationIdsForLead(prisma, leadId);
+  if (applicationIds.length === 0) return false;
   const settledLoan = await prisma.loanAccount.findFirst({
     where: {
-      application: { leadId },
+      applicationId: { in: applicationIds },
       OR: [
         { closedAt: { not: null } },
         { loanStatus: { name: { in: [LOAN_STATUS.CLOSED, LOAN_STATUS.SETTLED, LOAN_STATUS.WRITTEN_OFF] } } },

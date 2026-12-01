@@ -308,15 +308,11 @@ export class VerifyOtpUseCase {
         leadStatusId: statusRow.id,
         leadStatusNote: note,
       } as unknown as Prisma.LeadUpdateInput,
-      include: {
+      select: {
+        id: true,
+        uuid: true,
+        updatedAt: true,
         leadStatus: { select: { name: true } },
-        leadDetail: {
-          include: {
-            gender: { select: { key: true, name: true } },
-            occupation: { select: { key: true, name: true } },
-            city: { select: { name: true, state: { select: { code: true } } } },
-          },
-        },
       },
     });
   }

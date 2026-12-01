@@ -129,15 +129,13 @@ export class LeadRepository {
           leadStatusId: params.leadStatusId,
           leadNumber: generateLeadNumber(),
         },
-        include: {
+        // Login runs this inside a 5s transaction. Including leadDetail compiles to the
+        // correlated subquery that scans `lead_detail` and expires that transaction.
+        select: {
+          id: true,
+          uuid: true,
+          updatedAt: true,
           leadStatus: { select: { name: true } },
-          leadDetail: {
-            include: {
-              gender: { select: { key: true, name: true } },
-              occupation: { select: { key: true, name: true } },
-              city: { select: { name: true, state: { select: { code: true } } } },
-            },
-          },
         },
       });
 

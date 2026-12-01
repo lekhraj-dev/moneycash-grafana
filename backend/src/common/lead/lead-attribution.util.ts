@@ -206,6 +206,19 @@ function lockUntil(now: Date, lockDays: number): Date {
   return new Date(now.getTime() + lockDays * DAY_MS);
 }
 
+async function leadAlreadyHasLoan(tx: Prisma.TransactionClient, leadId: bigint): Promise<boolean> {
+  const applications = await tx.application.findMany({
+    where: { leadId },
+    select: { id: true },
+  });
+  if (applications.length === 0) return false;
+  const loan = await tx.loanAccount.findFirst({
+    where: { applicationId: { in: applications.map((application) => application.id) } },
+    select: { id: true },
+  });
+  return loan != null;
+}
+
 type LeadSnapshot = {
   attributionChannel: LeadAttributionChannel;
   attributionUtmId: bigint | null;
@@ -251,11 +264,11 @@ export async function applyLoginAttribution(
     });
   }
 
-  const leadLoan = await tx.loanAccount.findFirst({
-    where: { application: { leadId } },
-    select: { id: true },
-  });
-  if (leadLoan) return null;
+  // A nested `application: { leadId }` filter compiles to a subquery Prisma runs with
+  // `LIMIT ?`. MySQL will not use `application.lead_id` for that shape and can scan
+  // `loan_account` until the 5s login transaction expires. Look up the lead's
+  // applications by index, then the unique loan row.
+  if (await leadAlreadyHasLoan(tx, leadId)) return null;
 
   const [lastDisbursal, customer] = await Promise.all([
     tx.loanAccount.aggregate({
