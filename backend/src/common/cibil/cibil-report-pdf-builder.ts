@@ -16,7 +16,6 @@ import type {
   CibilReportPaymentMonth,
   CibilReportScoreFactor,
 } from './cibil-report-data.extractor';
-import { Logger } from '@nestjs/common/services/logger.service';
 
 const PAGE_W = 595;
 const PAGE_H = 842;
@@ -1018,12 +1017,6 @@ function drawAccountHeaderBar(ctx: PdfCanvas, account: CibilReportAccountRow) {
   });
 
   const cols = [account.creditor, account.accountType, account.accountNumber, account.ownership];
-
-const logger = new Logger('CibilReportPdf');
-logger.log("+++++++++");
-logger.log(account);
-logger.log("+++++++++");
-
   const colW = CONTENT_W / cols.length;
   cols.forEach((text, index) => {
     const cell = wrap(pdfSafeText(text), colW - 10, TYPE.body, ctx.fonts.bold)[0] ?? '-';

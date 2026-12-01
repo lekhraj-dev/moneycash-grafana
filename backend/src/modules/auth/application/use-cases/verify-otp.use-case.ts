@@ -17,6 +17,7 @@ import {
 import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
 import { canReapplyAfterRejection } from '../../../../common/lead/lead-reapply-policy.util';
 import { applyLoginAttribution, normalizeUtmTouch } from '../../../../common/lead/lead-attribution.util';
+import { withLeadNumberConflictRetry } from '../../../../common/loan/lead-number-conflict.util';
 import { OTP_TYPE } from '../../../../common/constants/otp.constants';
 import { CustomerSessionService } from '../../infrastructure/session/customer-session.service';
 import { safeEqualOtp } from '../../infrastructure/crypto/otp-compare.util';
@@ -90,83 +91,79 @@ export class VerifyOtpUseCase {
     const blacklistDurationDays = leadPolicy.blacklistDurationDays;
     const attributionWindow = await this.settingsRepository.loadUtmAttributionSettings();
 
-    this.logger.log('leadPolicy', leadPolicy);
-    this.logger.log('reapplyDays', reapplyDays);
-    this.logger.log('blacklistThreshold', blacklistThreshold);
-    this.logger.log('blacklistDurationDays', blacklistDurationDays);
+    // Retry the whole interactive transaction on lead_id collisions — in-tx create
+    // retries cannot continue after Prisma marks the transaction failed.
+    const { customer, lead } = await withLeadNumberConflictRetry(() =>
+      this.prisma.client.$transaction(async (tx: Prisma.TransactionClient) => {
+        await this.otpRequests.markVerified(tx, request.id, verifiedAt);
+        const cust = await this.customers.upsertByMobile(tx, request.value);
+        const newStatus = await this.leadStatuses.findActiveByName(tx, LEAD_STATUS.NEW);
+        if (!newStatus) {
+          throw new InternalServerErrorException('Lead status NEW is missing. Run database seeds.');
+        }
+        let recentLead = await this.leads.findActiveSummaryByCustomerId(cust.id, tx);
 
-    const { customer, lead } = await this.prisma.client.$transaction(async (tx: Prisma.TransactionClient) => {
-      await this.otpRequests.markVerified(tx, request.id, verifiedAt);
-      const cust = await this.customers.upsertByMobile(tx, request.value);
-      this.logger.log('cust', cust);
-      const newStatus = await this.leadStatuses.findActiveByName(tx, LEAD_STATUS.NEW);
-      if (!newStatus) {
-        throw new InternalServerErrorException('Lead status NEW is missing. Run database seeds.');
-      }
-      let recentLead = await this.leads.findActiveByCustomerId(cust.id, tx);
-
-      this.logger.log('recentLead', recentLead);
-
-      if (recentLead) {
-        const statusName = recentLead.leadStatus.name;
-        if (statusName === LEAD_STATUS.REJECTED || statusName === LEAD_STATUS.BLACKLISTED) {
-          if (canReapplyAfterRejection(recentLead, leadPolicy)) {
+        if (recentLead) {
+          const statusName = recentLead.leadStatus.name;
+          if (statusName === LEAD_STATUS.REJECTED || statusName === LEAD_STATUS.BLACKLISTED) {
+            if (canReapplyAfterRejection(recentLead, leadPolicy)) {
+              await this.leads.deactivate(recentLead.id, tx);
+              recentLead = null;
+            }
+          } else if (await this.shouldDeactivateForNewApplication(recentLead, tx)) {
             await this.leads.deactivate(recentLead.id, tx);
             recentLead = null;
           }
-        } else if (await this.shouldDeactivateForNewApplication(recentLead, tx)) {
-          await this.leads.deactivate(recentLead.id, tx);
-          recentLead = null;
         }
-      }
 
-      if (!recentLead) {
-        // Login (and apply) with an open loan: restore the CONVERTED lead — never block OTP
-        // with "already have an active loan" and never create a parallel NEW lead.
-        const openLoanLeadId = await findLeadIdWithOpenLoanForCustomer(tx, cust.id);
-        if (openLoanLeadId) {
-          await this.leads.reactivate(openLoanLeadId, tx);
-          recentLead = await this.leads.findActiveByCustomerId(cust.id, tx);
+        if (!recentLead) {
+          // Login (and apply) with an open loan: restore the CONVERTED lead — never block OTP
+          // with "already have an active loan" and never create a parallel NEW lead.
+          const openLoanLeadId = await findLeadIdWithOpenLoanForCustomer(tx, cust.id);
+          if (openLoanLeadId) {
+            await this.leads.reactivate(openLoanLeadId, tx);
+            recentLead = await this.leads.findActiveSummaryByCustomerId(cust.id, tx);
+          }
         }
-      }
 
-      if (!recentLead) {
-        if (await customerHasOpenLoan(tx, cust.id)) {
-          throw new BadRequestException(
-            'You already have an active loan. You can apply again after your current loan is closed.',
+        if (!recentLead) {
+          if (await customerHasOpenLoan(tx, cust.id)) {
+            throw new BadRequestException(
+              'You already have an active loan. You can apply again after your current loan is closed.',
+            );
+          }
+          recentLead = await this.leads.createForCustomer(
+            {
+              customerId: cust.id,
+              leadStatusId: newStatus.id,
+            },
+            tx
           );
         }
-        recentLead = await this.leads.createForCustomer(
-          {
-            customerId: cust.id,
-            leadStatusId: newStatus.id,
-          },
-          tx
+
+        const autoRejectResult = await this.checkAutoRejectOrBlacklist(
+          cust.id, recentLead, tx,
+          { reapplyDays, blacklistThreshold, blacklistDurationDays },
         );
-      }
+        if (autoRejectResult) {
+          recentLead = autoRejectResult;
+        }
 
-      const autoRejectResult = await this.checkAutoRejectOrBlacklist(
-        cust.id, recentLead, tx,
-        { reapplyDays, blacklistThreshold, blacklistDurationDays },
-      );
-      if (autoRejectResult) {
-        recentLead = autoRejectResult;
-      }
+        if (!recentLead) {
+          throw new InternalServerErrorException('Failed to resolve lead for customer.');
+        }
 
-      if (!recentLead) {
-        throw new InternalServerErrorException('Failed to resolve lead for customer.');
-      }
+        await applyLoginAttribution(tx, {
+          customerId: cust.id,
+          leadId: recentLead.id,
+          touch: normalizeUtmTouch(request),
+          now: verifiedAt,
+          window: attributionWindow,
+        });
 
-      await applyLoginAttribution(tx, {
-        customerId: cust.id,
-        leadId: recentLead.id,
-        touch: normalizeUtmTouch(request),
-        now: verifiedAt,
-        window: attributionWindow,
-      });
-
-      return { customer: cust, lead: recentLead };
-    });
+        return { customer: cust, lead: recentLead };
+      })
+    );
 
     if (!lead) {
       throw new InternalServerErrorException('Failed to resolve lead for customer.');
@@ -227,7 +224,7 @@ export class VerifyOtpUseCase {
 
     await this.prisma.client.$transaction(async (tx: Prisma.TransactionClient) => {
       await this.otpRequests.markVerified(tx, request.id, verifiedAt);
-      const lead = await this.leads.findActiveByCustomerId(customer.id, tx);
+      const lead = await this.leads.findActiveSummaryByCustomerId(customer.id, tx);
       if (!lead) {
         throw new BadRequestException('No active lead for this account. Complete mobile verification first.');
       }

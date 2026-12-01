@@ -1,14 +1,16 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 import { LEAD_STATUS } from '../../../../common/constants/lead.constants';
 import { REPAID_LOAN_ACCOUNT_WHERE } from '../../../../common/constants/loan.constants';
 import { generateLeadNumber } from '../../../../common/loan/application-number.util';
+import {
+  LEAD_NUMBER_CREATE_ATTEMPTS,
+  isLeadNumberUniqueConflict,
+  withLeadNumberConflictRetry,
+} from '../../../../common/loan/lead-number-conflict.util';
 import { resolveCustomerTypeForNewLead } from '../../../../common/loan/customer-recurring-status.util';
 import { CustomerTypeService } from '../../../../common/customer-type/customer-type.service';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import type { DbClient } from './db.client';
-
-const LEAD_NUMBER_CREATE_ATTEMPTS = 8;
 
 @Injectable()
 export class LeadRepository {
@@ -41,10 +43,17 @@ export class LeadRepository {
     return (this.db(tx) as any).lead.findUnique(args);
   }
 
+  /**
+   * Active lead for `/me` and the customer journey.
+   * Default MySQL includes compile to correlated `JSON_OBJECT` subqueries with `LIMIT ?`.
+   * The optimizer will not use `lead_detail.lead_id` for that shape and scans the table
+   * on every session load. `join` keeps the same result and uses the unique index.
+   */
   findActiveByCustomerId(customerId: bigint, tx?: DbClient) {
     return this.db(tx).lead.findFirst({
       where: { customerId, isActive: true },
       orderBy: { createdAt: 'desc' },
+      relationLoadStrategy: 'join',
       include: {
         leadStatus: { select: { name: true } },
         leadDetail: {
@@ -58,6 +67,23 @@ export class LeadRepository {
     });
   }
 
+  /**
+   * Status-only active lead for OTP verify. The login transaction only needs
+   * id, uuid, updatedAt, and status — not the lead-detail graph `/me` loads.
+   */
+  findActiveSummaryByCustomerId(customerId: bigint, tx?: DbClient) {
+    return this.db(tx).lead.findFirst({
+      where: { customerId, isActive: true },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        uuid: true,
+        updatedAt: true,
+        leadStatus: { select: { name: true } },
+      },
+    });
+  }
+
   async createForCustomer(
     params: { customerId: bigint; leadStatusId: number },
     tx?: DbClient
@@ -65,42 +91,42 @@ export class LeadRepository {
     const customerTypeId = await this.customerTypeService.getIdByKey(
       await resolveCustomerTypeForNewLead(this.db(tx), params.customerId),
     );
-    let lastError: unknown;
-    for (let attempt = 0; attempt < LEAD_NUMBER_CREATE_ATTEMPTS; attempt += 1) {
-      try {
-        return await this.db(tx).lead.create({
-          data: {
-            customerId: params.customerId,
-            customerTypeId,
-            leadStatusId: params.leadStatusId,
-            leadNumber: generateLeadNumber(),
-          },
-          include: {
-            leadStatus: { select: { name: true } },
-            leadDetail: {
-              include: {
-                gender: { select: { key: true, name: true } },
-                occupation: { select: { key: true, name: true } },
-                city: { select: { name: true, state: { select: { code: true } } } },
-              },
+    const createOnce = () =>
+      this.db(tx).lead.create({
+        data: {
+          customerId: params.customerId,
+          customerTypeId,
+          leadStatusId: params.leadStatusId,
+          leadNumber: generateLeadNumber(),
+        },
+        include: {
+          leadStatus: { select: { name: true } },
+          leadDetail: {
+            include: {
+              gender: { select: { key: true, name: true } },
+              occupation: { select: { key: true, name: true } },
+              city: { select: { name: true, state: { select: { code: true } } } },
             },
           },
-        });
-      } catch (err) {
-        lastError = err;
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-          const target = err.meta?.target;
-          const targets = Array.isArray(target) ? target.map(String) : [String(target ?? '')];
-          if (targets.some((t) => /lead_id|leadNumber/i.test(t))) {
-            continue;
-          }
-        }
-        throw err;
-      }
+        },
+      });
+
+    // Inside an interactive transaction a failed create poisons `tx`, so callers
+    // must retry the whole `$transaction`. Outside a tx we can retry here.
+    if (tx) {
+      return createOnce();
     }
-    throw lastError instanceof Error
-      ? lastError
-      : new InternalServerErrorException('Failed to allocate a unique lead id.');
+
+    try {
+      return await withLeadNumberConflictRetry(createOnce, LEAD_NUMBER_CREATE_ATTEMPTS);
+    } catch (err) {
+      if (isLeadNumberUniqueConflict(err)) {
+        throw err instanceof Error
+          ? err
+          : new InternalServerErrorException('Failed to allocate a unique lead id.');
+      }
+      throw err;
+    }
   }
 
   /**

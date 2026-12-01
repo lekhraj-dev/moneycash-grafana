@@ -3,6 +3,12 @@ import { Prisma, type EmailVerificationType } from '@prisma/client';
 import { APPLICATION_KYC_STATUS, APPLICATION_STATUS } from '../../../../common/constants/application.constants';
 import { shouldStartNewCustomerKycBundle } from '../../../../common/kyc/customer-aadhaar-for-application.util';
 import { generateLeadNumber } from '../../../../common/loan/application-number.util';
+import {
+  LEAD_NUMBER_CREATE_ATTEMPTS,
+  isLeadNumberUniqueConflict,
+  isPrismaUniqueConflict,
+  withLeadNumberConflictRetry,
+} from '../../../../common/loan/lead-number-conflict.util';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import type { DbClient } from './db.client';
 
@@ -33,15 +39,21 @@ export class ApplicationRepository {
         },
       });
     } catch (err) {
-      if (
-        err instanceof Prisma.PrismaClientKnownRequestError
-        && err.code === 'P2002'
-      ) {
-        const target = err.meta?.target;
+      if (isPrismaUniqueConflict(err)) {
+        const target =
+          err && typeof err === 'object' && 'meta' in err
+            ? (err as { meta?: { target?: unknown } }).meta?.target
+            : undefined;
         const targets = Array.isArray(target)
           ? target.map(String)
-          : [String(target ?? '')];
-        if (targets.some((t) => /application_number|applicationNumber/i.test(t))) {
+          : target != null
+            ? [String(target)]
+            : [];
+        const message = err instanceof Error ? err.message : String(err ?? '');
+        if (
+          targets.some((t) => /application_number|applicationNumber/i.test(t))
+          || /application_number/i.test(message)
+        ) {
           throw new InternalServerErrorException(
             `Application id ${journeyNumber} is already in use.`,
           );
@@ -63,26 +75,30 @@ export class ApplicationRepository {
       return lead.leadNumber;
     }
 
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    const assignOnce = async () => {
       const leadNumber = generateLeadNumber();
-      try {
-        await this.db(tx).lead.update({
-          where: { id: lead.id },
-          data: { leadNumber },
-        });
-        return leadNumber;
-      } catch (err) {
-        lastError = err;
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-          continue;
-        }
-        throw err;
-      }
+      await this.db(tx).lead.update({
+        where: { id: lead.id },
+        data: { leadNumber },
+      });
+      return leadNumber;
+    };
+
+    // Same rule as lead create: only retry outside an interactive transaction.
+    if (tx) {
+      return assignOnce();
     }
-    throw lastError instanceof Error
-      ? lastError
-      : new InternalServerErrorException('Failed to allocate a unique lead id.');
+
+    try {
+      return await withLeadNumberConflictRetry(assignOnce, LEAD_NUMBER_CREATE_ATTEMPTS);
+    } catch (err) {
+      if (isLeadNumberUniqueConflict(err)) {
+        throw err instanceof Error
+          ? err
+          : new InternalServerErrorException('Failed to allocate a unique lead id.');
+      }
+      throw err;
+    }
   }
 
   async ensureDraftApplicationForLead(

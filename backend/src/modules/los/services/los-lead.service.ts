@@ -8,6 +8,7 @@ import { kfsLenderCodesFromFilter, nbfcPartnerFromCode } from '../../../common/c
 import { PAN_VERIFIED } from '../../../common/constants/pan-verification.constants';
 import { attributionOwnerSourceLabel } from '../../../common/lead/lead-attribution.util';
 import { generateLeadNumber } from '../../../common/loan/application-number.util';
+import { withLeadNumberConflictRetry } from '../../../common/loan/lead-number-conflict.util';
 import { customerHasOpenLoan } from '../../../common/loan/customer-open-loan.util';
 import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveCustomerTypeForNewLead } from '../../../common/loan/customer-recurring-status.util';
@@ -946,94 +947,96 @@ export class LosLeadService {
       source.rejectionReason?.name === REJECTION_REASON.PAN_ALREADY_LINKED_TO_PHONE;
     const detail = source.leadDetail;
 
-    const cloned = await this.prisma.client.$transaction(async (tx) => {
-      await tx.lead.updateMany({
-        where: { customerId: source.customerId, isActive: true },
-        data: { isActive: false },
-      });
-
-      const created = await this.insertLeadWithUniqueNumber(tx, {
-        customerId: source.customerId,
-        leadStatusId: newStatus.id,
-        sourceId: source.sourceId,
-        isInternalTesting: source.isInternalTesting,
-        previousCustomerTypeId: source.customerTypeId,
-        leadStatusNote: `Reapplied by LOS admin from rejected lead ${source.leadNumber}.`,
-        attributionUtmId: source.attributionUtmId,
-        attributionChannel: source.attributionChannel,
-        latestSource: source.latestSource,
-        latestMedium: source.latestMedium,
-        latestCampaign: source.latestCampaign,
-        latestUtmAt: source.latestUtmAt,
-        previousOwnerSource: source.previousOwnerSource,
-        ownerChangedAt: source.ownerChangedAt,
-      });
-
-      const copiedFields: string[] = [];
-      if (detail) {
-        await tx.leadDetail.create({
-          data: {
-            leadId: created.id,
-            fullName: detail.fullName,
-            dateOfBirth: detail.dateOfBirth,
-            genderId: detail.genderId,
-            cityId: detail.cityId,
-            pincode: detail.pincode,
-            addressLine1: detail.addressLine1,
-            addressLine2: detail.addressLine2,
-            emailId: detail.emailId,
-            occupationId: detail.occupationId,
-            netMonthlyIncome: detail.netMonthlyIncome,
-            annualTurnover: detail.annualTurnover,
-            annualProfit: detail.annualProfit,
-            cibilConsentAt: detail.cibilConsentAt,
-            panNumber: panRejection ? null : detail.panNumber,
-            panVerified: PAN_VERIFIED.NOT_CHECKED,
-            panVerifiedAt: null,
-            panValidationAttempts: 0,
-            bureauFetched: BUREAU_FETCHED.NOT_FETCHED,
-            bureauFetchedAt: null,
-            bureauFetchedNote: null,
-            bureauReportId: null,
-          },
+    const cloned = await withLeadNumberConflictRetry(() =>
+      this.prisma.client.$transaction(async (tx) => {
+        await tx.lead.updateMany({
+          where: { customerId: source.customerId, isActive: true },
+          data: { isActive: false },
         });
-        if (detail.fullName?.trim()) copiedFields.push('name');
-        if (detail.dateOfBirth) copiedFields.push('date of birth');
-        if (detail.genderId) copiedFields.push('gender');
-        if (detail.cityId || detail.pincode || detail.addressLine1) copiedFields.push('address');
-        if (detail.emailId?.trim()) copiedFields.push('email');
-        if (detail.occupationId) copiedFields.push('occupation');
-        if (detail.netMonthlyIncome != null || detail.annualTurnover != null) copiedFields.push('income');
-        if (!panRejection && detail.panNumber) copiedFields.push('PAN number');
-        if (detail.cibilConsentAt) copiedFields.push('bureau consent');
-      }
 
-      if (
-        source.attributionUtmId != null ||
-        source.attributionChannel !== LeadAttributionChannel.ORGANIC ||
-        source.latestSource ||
-        source.previousOwnerSource
-      ) {
-        copiedFields.push('attribution');
-      }
-
-      const utm = source.leadUtms[0] ?? source.attributionUtm;
-      if (utm) {
-        await tx.leadUtm.create({
-          data: {
-            leadId: created.id,
-            utmSource: utm.utmSource,
-            utmMedium: utm.utmMedium,
-            utmCampaign: utm.utmCampaign,
-            utmTerm: utm.utmTerm,
-            utmContent: utm.utmContent,
-          },
+        const created = await this.insertLeadWithUniqueNumber(tx, {
+          customerId: source.customerId,
+          leadStatusId: newStatus.id,
+          sourceId: source.sourceId,
+          isInternalTesting: source.isInternalTesting,
+          previousCustomerTypeId: source.customerTypeId,
+          leadStatusNote: `Reapplied by LOS admin from rejected lead ${source.leadNumber}.`,
+          attributionUtmId: source.attributionUtmId,
+          attributionChannel: source.attributionChannel,
+          latestSource: source.latestSource,
+          latestMedium: source.latestMedium,
+          latestCampaign: source.latestCampaign,
+          latestUtmAt: source.latestUtmAt,
+          previousOwnerSource: source.previousOwnerSource,
+          ownerChangedAt: source.ownerChangedAt,
         });
-        copiedFields.push('UTM');
-      }
 
-      return { created, copiedFields };
-    });
+        const copiedFields: string[] = [];
+        if (detail) {
+          await tx.leadDetail.create({
+            data: {
+              leadId: created.id,
+              fullName: detail.fullName,
+              dateOfBirth: detail.dateOfBirth,
+              genderId: detail.genderId,
+              cityId: detail.cityId,
+              pincode: detail.pincode,
+              addressLine1: detail.addressLine1,
+              addressLine2: detail.addressLine2,
+              emailId: detail.emailId,
+              occupationId: detail.occupationId,
+              netMonthlyIncome: detail.netMonthlyIncome,
+              annualTurnover: detail.annualTurnover,
+              annualProfit: detail.annualProfit,
+              cibilConsentAt: detail.cibilConsentAt,
+              panNumber: panRejection ? null : detail.panNumber,
+              panVerified: PAN_VERIFIED.NOT_CHECKED,
+              panVerifiedAt: null,
+              panValidationAttempts: 0,
+              bureauFetched: BUREAU_FETCHED.NOT_FETCHED,
+              bureauFetchedAt: null,
+              bureauFetchedNote: null,
+              bureauReportId: null,
+            },
+          });
+          if (detail.fullName?.trim()) copiedFields.push('name');
+          if (detail.dateOfBirth) copiedFields.push('date of birth');
+          if (detail.genderId) copiedFields.push('gender');
+          if (detail.cityId || detail.pincode || detail.addressLine1) copiedFields.push('address');
+          if (detail.emailId?.trim()) copiedFields.push('email');
+          if (detail.occupationId) copiedFields.push('occupation');
+          if (detail.netMonthlyIncome != null || detail.annualTurnover != null) copiedFields.push('income');
+          if (!panRejection && detail.panNumber) copiedFields.push('PAN number');
+          if (detail.cibilConsentAt) copiedFields.push('bureau consent');
+        }
+
+        if (
+          source.attributionUtmId != null ||
+          source.attributionChannel !== LeadAttributionChannel.ORGANIC ||
+          source.latestSource ||
+          source.previousOwnerSource
+        ) {
+          copiedFields.push('attribution');
+        }
+
+        const utm = source.leadUtms[0] ?? source.attributionUtm;
+        if (utm) {
+          await tx.leadUtm.create({
+            data: {
+              leadId: created.id,
+              utmSource: utm.utmSource,
+              utmMedium: utm.utmMedium,
+              utmCampaign: utm.utmCampaign,
+              utmTerm: utm.utmTerm,
+              utmContent: utm.utmContent,
+            },
+          });
+          copiedFields.push('UTM');
+        }
+
+        return { created, copiedFields };
+      }),
+    );
 
     const preBreRejected = await this.runPreBreForRestartedLead(cloned.created.id);
     if (preBreRejected) {
@@ -1148,45 +1151,33 @@ export class LosLeadService {
     },
   ) {
     // Reapply keeps the old lead's customer type; otherwise derive it from loan history.
+    // Callers must wrap the interactive `$transaction` with `withLeadNumberConflictRetry`
+    // — retrying create on the same `tx` after P2002 does not work with Prisma.
     const customerTypeId =
       data.previousCustomerTypeId ??
       (await this.customerTypeService.getIdByKey(await resolveCustomerTypeForNewLead(tx, data.customerId)));
-    let lastError: unknown;
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      try {
-        return await tx.lead.create({
-          data: {
-            customerId: data.customerId,
-            customerTypeId,
-            leadStatusId: data.leadStatusId,
-            leadNumber: generateLeadNumber(),
-            sourceId: data.sourceId,
-            isInternalTesting: data.isInternalTesting,
-            leadStatusNote: data.leadStatusNote,
-            isActive: true,
-            ...(data.attributionChannel != null ? { attributionChannel: data.attributionChannel } : {}),
-            ...(data.attributionUtmId !== undefined ? { attributionUtmId: data.attributionUtmId } : {}),
-            ...(data.latestSource !== undefined ? { latestSource: data.latestSource } : {}),
-            ...(data.latestMedium !== undefined ? { latestMedium: data.latestMedium } : {}),
-            ...(data.latestCampaign !== undefined ? { latestCampaign: data.latestCampaign } : {}),
-            ...(data.latestUtmAt !== undefined ? { latestUtmAt: data.latestUtmAt } : {}),
-            ...(data.previousOwnerSource !== undefined
-              ? { previousOwnerSource: data.previousOwnerSource }
-              : {}),
-            ...(data.ownerChangedAt !== undefined ? { ownerChangedAt: data.ownerChangedAt } : {}),
-          },
-        });
-      } catch (err) {
-        lastError = err;
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-          continue;
-        }
-        throw err;
-      }
-    }
-    throw lastError instanceof Error
-      ? lastError
-      : new InternalServerErrorException('Failed to allocate a unique lead id.');
+    return tx.lead.create({
+      data: {
+        customerId: data.customerId,
+        customerTypeId,
+        leadStatusId: data.leadStatusId,
+        leadNumber: generateLeadNumber(),
+        sourceId: data.sourceId,
+        isInternalTesting: data.isInternalTesting,
+        leadStatusNote: data.leadStatusNote,
+        isActive: true,
+        ...(data.attributionChannel != null ? { attributionChannel: data.attributionChannel } : {}),
+        ...(data.attributionUtmId !== undefined ? { attributionUtmId: data.attributionUtmId } : {}),
+        ...(data.latestSource !== undefined ? { latestSource: data.latestSource } : {}),
+        ...(data.latestMedium !== undefined ? { latestMedium: data.latestMedium } : {}),
+        ...(data.latestCampaign !== undefined ? { latestCampaign: data.latestCampaign } : {}),
+        ...(data.latestUtmAt !== undefined ? { latestUtmAt: data.latestUtmAt } : {}),
+        ...(data.previousOwnerSource !== undefined
+          ? { previousOwnerSource: data.previousOwnerSource }
+          : {}),
+        ...(data.ownerChangedAt !== undefined ? { ownerChangedAt: data.ownerChangedAt } : {}),
+      },
+    });
   }
 
   async markInternalTesting(leadUuid: string): Promise<{ success: true; leadUuid: string }> {
