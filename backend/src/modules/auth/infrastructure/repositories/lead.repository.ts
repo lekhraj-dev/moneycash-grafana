@@ -84,6 +84,36 @@ export class LeadRepository {
     });
   }
 
+  /**
+   * Active lead id only. Aadhaar XML download and DigiLocker only need the id;
+   * the full include compiles to a correlated `lead_detail` subquery that scans.
+   */
+  findActiveIdByCustomerId(customerId: bigint, tx?: DbClient) {
+    return this.db(tx).lead.findFirst({
+      where: { customerId, isActive: true },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
+    });
+  }
+
+  /**
+   * Name, date of birth, and gender for Aadhaar OTP matching.
+   * Two indexed lookups, so Prisma never builds the full `lead_detail` JSON subquery.
+   */
+  async findActiveAadhaarMatchByCustomerId(customerId: bigint, tx?: DbClient) {
+    const lead = await this.findActiveIdByCustomerId(customerId, tx);
+    if (!lead) return null;
+    const leadDetail = await this.db(tx).leadDetail.findUnique({
+      where: { leadId: lead.id },
+      select: {
+        fullName: true,
+        dateOfBirth: true,
+        gender: { select: { key: true, name: true } },
+      },
+    });
+    return { id: lead.id, leadDetail };
+  }
+
   async createForCustomer(
     params: { customerId: bigint; leadStatusId: number },
     tx?: DbClient

@@ -6,7 +6,7 @@ function makeUseCase(opts: { eligible?: boolean; storedToken?: string | null }) 
   const downloadCalls: unknown[] = [];
   const useCase = new DownloadAadhaarDigilockerUseCase(
     { findByUuid: async () => ({ id: 1n, uuid: 'cust', mobileNumber: '9999999999' }) } as never,
-    { findActiveByCustomerId: async () => ({ id: 2n }) } as never,
+    { findActiveIdByCustomerId: async () => ({ id: 2n }) } as never,
     {
       downloadAadhaar: async (...args: unknown[]) => {
         downloadCalls.push(args);

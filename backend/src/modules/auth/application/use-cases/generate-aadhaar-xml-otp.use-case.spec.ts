@@ -31,7 +31,7 @@ function makeUseCase(opts: {
   let vendorCalls = 0;
   const useCase = new GenerateAadhaarXmlOtpUseCase(
     { findByUuid: async () => ({ id: 1n, uuid: 'cust', mobileNumber: '9999999999' }) } as never,
-    { findActiveByCustomerId: async () => ({ id: 2n }) } as never,
+    { findActiveAadhaarMatchByCustomerId: async () => ({ id: 2n, leadDetail: null }) } as never,
     {
       ensureDraftApplicationForLead: async () => ({
         id: 9n,

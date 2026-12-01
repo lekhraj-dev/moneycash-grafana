@@ -29,7 +29,7 @@ function makeUseCase(opts: {
   };
   const useCase = new DownloadAadhaarXmlUseCase(
     { findByUuid: async () => ({ id: 1n, uuid: 'cust', mobileNumber: '9999999999' }) } as never,
-    { findActiveByCustomerId: async () => ({ id: 2n }) } as never,
+    { findActiveIdByCustomerId: async () => ({ id: 2n }) } as never,
     { ensureDraftApplicationForLead: async () => ({ id: 9n, uuid: 'app-uuid' }) } as never,
     {
       postXmlDownload: async () => ({

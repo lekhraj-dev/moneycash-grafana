@@ -116,7 +116,7 @@ export class DownloadAadhaarDigilockerUseCase {
       throw new UnauthorizedException('Customer not found.');
     }
 
-    const lead = await this.leads.findActiveByCustomerId(customer.id);
+    const lead = await this.leads.findActiveIdByCustomerId(customer.id);
     if (!lead) {
       throw new BadRequestException('No active loan application was found for your account.');
     }

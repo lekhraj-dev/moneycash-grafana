@@ -63,7 +63,7 @@ export class GenerateAadhaarXmlOtpUseCase {
       throw new UnauthorizedException('Customer not found.');
     }
 
-    const lead = await this.leads.findActiveByCustomerId(customer.id);
+    const lead = await this.leads.findActiveAadhaarMatchByCustomerId(customer.id);
     if (!lead) {
       throw new BadRequestException('No active loan application was found for your account.');
     }
