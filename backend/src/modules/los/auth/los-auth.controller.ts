@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
+import { readClientIp } from '../../../common/http/client-ip.util';
 import { AcceptInvitationDto } from './dto/accept-invitation.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LosLoginDto } from './dto/login.dto';
@@ -19,9 +20,10 @@ export class LosAuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Login for LOS staff users' })
   @ApiResponse({ status: 200, description: 'Login successful' })
+  @ApiResponse({ status: 400, description: 'Captcha verification failed' })
   @ApiResponse({ status: 401, description: 'Invalid credentials' })
-  login(@Body() dto: LosLoginDto) {
-    return this.losAuthService.login(dto);
+  login(@Req() req: Request, @Body() dto: LosLoginDto) {
+    return this.losAuthService.login(dto, readClientIp(req));
   }
 
   @Get('invitations/:token')

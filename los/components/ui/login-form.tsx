@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { LOS_COOKIE_NAME, LOS_STORAGE_KEY } from '@/lib/auth';
 import { getLosClientApiBase } from '@/lib/api-env';
 import { useNavigationProgress } from '@/components/ui/navigation-progress-provider';
+import { TurnstileWidget } from '@/components/ui/turnstile-widget';
 
 const API_URL = getLosClientApiBase();
 
@@ -27,44 +28,54 @@ export function LoginForm() {
   const { startNavigation } = useNavigationProgress();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  function rejectLogin(message: string) {
+    setError(message);
+    setCaptchaToken(null);
+    setCaptchaResetKey((key) => key + 1);
+    setLoading(false);
+  }
+
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setLoading(true);
     setError(null);
+    if (!captchaToken) {
+      setError('Complete the captcha check before signing in.');
+      return;
+    }
+    setLoading(true);
 
     try {
       const response = await fetch(`${API_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password, captchaToken })
       });
 
       const contentType = response.headers.get('content-type') ?? '';
       if (!contentType.includes('application/json')) {
-        setError(
+        rejectLogin(
           response.status === 404
             ? 'LOS API proxy returned 404. Recreate the los container (docker compose up -d --force-recreate los) and hard-refresh.'
             : `Unable to reach the backend (HTTP ${response.status}).`,
         );
-        setLoading(false);
         return;
       }
 
       const data = await response.json() as LoginResponse;
 
       if (!response.ok) {
-        setError(data.message ?? 'Login failed');
-        setLoading(false);
+        rejectLogin(data.message ?? 'Login failed');
         return;
       }
 
       const roleName = data.user?.roleName ?? data.user?.role ?? null;
       if (!roleName) {
-        setError('This account does not have CRM access.');
-        setLoading(false);
+        rejectLogin('This account does not have CRM access.');
         return;
       }
 
@@ -80,8 +91,7 @@ export function LoginForm() {
       router.push('/dashboard');
       router.refresh();
     } catch {
-      setError('Unable to reach the backend.');
-      setLoading(false);
+      rejectLogin('Unable to reach the backend.');
     }
   }
 
@@ -121,12 +131,13 @@ export function LoginForm() {
           autoComplete="new-password"
         />
       </div>
+      <TurnstileWidget resetKey={captchaResetKey} onToken={setCaptchaToken} />
       {error ? (
         <div className="rounded-[18px] p-[14px_16px] border border-[rgba(231,95,95,0.22)] bg-[rgba(255,241,241,0.92)] text-[#8d3434] text-[0.92rem]">
           {error}
         </div>
       ) : null}
-      <button className="los-btn-primary" type="submit" disabled={loading}>
+      <button className="los-btn-primary" type="submit" disabled={loading || !captchaToken}>
         {loading ? 'Signing in...' : 'Sign In'}
       </button>
     </form>

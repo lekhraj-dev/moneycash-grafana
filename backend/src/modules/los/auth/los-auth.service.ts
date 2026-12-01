@@ -34,6 +34,7 @@ import { generateLinkToken, hashLinkToken, maskEmail, resolveLosFrontendUrl } fr
 import { LosPermissionService } from './los-permission.service';
 import { LosSessionService, type LosSessionPayload } from './los-session.service';
 import { serializeLosUser } from './serialize-los-user';
+import { TurnstileService } from './turnstile.service';
 
 type PasswordResetRecord = { userId: string; expiresAt: string };
 
@@ -54,9 +55,12 @@ export class LosAuthService {
     private readonly redis: RedisService,
     private readonly emailService: EmailService,
     private readonly config: ConfigService,
+    private readonly turnstile: TurnstileService,
   ) {}
 
-  async login(dto: LosLoginDto) {
+  async login(dto: LosLoginDto, remoteIp?: string) {
+    await this.turnstile.assertValid(dto.captchaToken, remoteIp);
+
     const email = dto.email.trim().toLowerCase();
     const user = await this.prisma.client.user.findUnique({
       where: { email },

@@ -12,6 +12,7 @@ import { LosAuthGuard } from './auth/los-auth.guard';
 import { LosPermissionGuard } from './auth/los-permission.guard';
 import { LosPermissionService } from './auth/los-permission.service';
 import { LosSessionService } from './auth/los-session.service';
+import { TurnstileService } from './auth/turnstile.service';
 import { LosDataController } from './los-data.controller';
 import { LosLeadService } from './services/los-lead.service';
 import { LosApplicationService } from './services/los-application.service';
@@ -71,6 +72,7 @@ import { LosVendorApiLogStatsService } from './services/los-vendor-api-log-stats
   ],
   providers: [
     LosAuthService,
+    TurnstileService,
     LosSessionService,
     LosAuthGuard,
     LosPermissionService,
