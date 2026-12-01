@@ -137,6 +137,8 @@ const ENQUIRY_WINDOW_DAYS = POST_BRE_ENQUIRY_WINDOW_DAYS;
 @Injectable()
 export class PostBreCheckService {
   private readonly logger = new Logger(PostBreCheckService.name);
+  /** Seeded `application_status.id` for DISBURSED. Null when the row is missing. */
+  private disbursedStatusId: number | null | undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -740,6 +742,7 @@ export class PostBreCheckService {
   async run(input: PostBreCheckInput): Promise<PostBreCheckResult> {
     const lead = await this.prisma.client.lead.findUnique({
       where: { id: input.leadId },
+      relationLoadStrategy: 'join',
       select: {
         leadDetail: { select: { panNumber: true, dateOfBirth: true } },
         customer: { select: { mobileNumber: true } },
@@ -1116,15 +1119,15 @@ export class PostBreCheckService {
     cibilScore: number | null;
     rawPayload: unknown;
   } | null> {
-    const row = await this.prisma.client.leadDetail.findUnique({
+    const link = await this.prisma.client.leadDetail.findUnique({
       where: { leadId },
-      select: {
-        bureauReport: {
-          select: { cibilScore: true, rawPayload: true },
-        },
-      },
+      select: { bureauReportId: true },
     });
-    return row?.bureauReport ?? null;
+    if (link?.bureauReportId == null) return null;
+    return this.prisma.client.bureauReport.findUnique({
+      where: { id: link.bureauReportId },
+      select: { cibilScore: true, rawPayload: true },
+    });
   }
 
   private async loadPostBreRows(
@@ -1234,11 +1237,19 @@ export class PostBreCheckService {
 
   /** True when the customer has at least one fully disbursed loan (repeat borrower). */
   private async customerHasDisbursedLoan(customerId: bigint): Promise<boolean> {
+    if (this.disbursedStatusId === undefined) {
+      const status = await this.prisma.client.applicationStatus.findFirst({
+        where: { name: APPLICATION_STATUS.DISBURSED, isActive: true },
+        select: { id: true },
+      });
+      this.disbursedStatusId = status?.id ?? null;
+    }
+    if (this.disbursedStatusId == null) return false;
+
+    // `(customer_id, application_status_id)` covers this. Joining `application_status`
+    // by name makes MySQL scan `application` for every post-BRE run.
     const row = await this.prisma.client.application.findFirst({
-      where: {
-        customerId,
-        applicationStatus: { name: APPLICATION_STATUS.DISBURSED, isActive: true },
-      },
+      where: { customerId, applicationStatusId: this.disbursedStatusId },
       select: { id: true },
     });
     return row != null;

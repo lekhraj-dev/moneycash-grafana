@@ -166,14 +166,14 @@ export class CibilCreditAssessmentService {
     cibilScore: number | null;
     rawPayload: unknown;
   } | null> {
-    const row = await this.prisma.client.leadDetail.findUnique({
+    const link = await this.prisma.client.leadDetail.findUnique({
       where: { leadId },
-      select: {
-        bureauReport: {
-          select: { id: true, cibilScore: true, rawPayload: true },
-        },
-      },
+      select: { bureauReportId: true },
     });
-    return row?.bureauReport ?? null;
+    if (link?.bureauReportId == null) return null;
+    return this.prisma.client.bureauReport.findUnique({
+      where: { id: link.bureauReportId },
+      select: { id: true, cibilScore: true, rawPayload: true },
+    });
   }
 }

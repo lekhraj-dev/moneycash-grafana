@@ -116,32 +116,36 @@ export class PostBureauOfferService {
     }
     const approved = new Prisma.Decimal(preApprovedAmountInr);
 
-    const convertedLeadStatus = await this.prisma.client.leadStatus.findFirst({
-      where: { name: LEAD_STATUS.CONVERTED, isActive: true },
-      select: { id: true },
-    });
+    const [convertedLeadStatus, application] = await Promise.all([
+      this.prisma.client.leadStatus.findFirst({
+        where: { name: LEAD_STATUS.CONVERTED, isActive: true },
+        select: { id: true },
+      }),
+      this.applications.ensureDraftApplicationForLead({
+        leadId: params.leadId,
+        customerId: params.customerId,
+      }),
+    ]);
     if (!convertedLeadStatus) {
       this.logger.warn('LeadStatus CONVERTED not found — application will be created but lead stays unchanged.');
     }
 
-    await this.prisma.client.$transaction(async (tx) => {
-      const application = await this.applications.ensureDraftApplicationForLead(
-        { leadId: params.leadId, customerId: params.customerId },
-        tx,
-      );
-
-      await tx.application.update({
+    // Reads stay outside the interactive transaction. A draft lookup inside it was
+    // still running when the 5s commit deadline passed.
+    await this.prisma.client.$transaction([
+      this.prisma.client.application.update({
         where: { id: application.id },
         data: { preApprovedLoanAmount: approved },
-      });
-
-      if (convertedLeadStatus) {
-        await tx.lead.update({
-          where: { id: params.leadId },
-          data: { leadStatusId: convertedLeadStatus.id },
-        });
-      }
-    });
+      }),
+      ...(convertedLeadStatus
+        ? [
+            this.prisma.client.lead.update({
+              where: { id: params.leadId },
+              data: { leadStatusId: convertedLeadStatus.id },
+            }),
+          ]
+        : []),
+    ]);
 
     this.logger.log(
       `Post-BRE passed (leadId=${params.leadId.toString()}): draft application ensured, lead set to CONVERTED.`,
@@ -193,6 +197,7 @@ export class PostBureauOfferService {
     const application = await this.prisma.client.application.findFirst({
       where: { leadId: params.leadId, customerId: params.customerId },
       orderBy: { createdAt: 'desc' },
+      relationLoadStrategy: 'join',
       select: {
         applicationStatus: { select: { name: true } },
         loanAccount: { select: { id: true } },
@@ -262,36 +267,38 @@ export class PostBureauOfferService {
       return;
     }
 
-    await this.prisma.client.$transaction(async (tx) => {
-      await tx.lead.update({
+    const application = await this.applications.ensureDraftApplicationForLead({
+      leadId: params.leadId,
+      customerId: params.customerId,
+    });
+    const note = params.ineligibleReason?.slice(0, 256) ?? params.note.slice(0, 256);
+    if (!rejectedAppStatus) {
+      this.logger.warn('ApplicationStatus REJECTED not found — lead rejected without application status.');
+    }
+
+    await this.prisma.client.$transaction([
+      this.prisma.client.lead.update({
         where: { id: params.leadId },
         data: {
           leadStatusId: rejectedLeadStatus.id,
           leadStatusNote: params.note.slice(0, 256),
           ...(rejectionReason ? { rejectionReasonId: rejectionReason.id } : {}),
         },
-      });
-
-      const application = await this.applications.ensureDraftApplicationForLead(
-        { leadId: params.leadId, customerId: params.customerId },
-        tx,
-      );
-
-      if (rejectedAppStatus) {
-        await tx.application.update({
-          where: { id: application.id },
-          data: {
-            applicationStatusId: rejectedAppStatus.id,
-            preApprovedLoanAmount: null,
-            applicationStatusNote:
-              params.ineligibleReason?.slice(0, 256) ?? params.note.slice(0, 256),
-            ...(rejectionReason ? { rejectionReasonId: rejectionReason.id } : {}),
-          },
-        });
-      } else {
-        this.logger.warn('ApplicationStatus REJECTED not found — lead rejected without application status.');
-      }
-    });
+      }),
+      ...(rejectedAppStatus
+        ? [
+            this.prisma.client.application.update({
+              where: { id: application.id },
+              data: {
+                applicationStatusId: rejectedAppStatus.id,
+                preApprovedLoanAmount: null,
+                applicationStatusNote: note,
+                ...(rejectionReason ? { rejectionReasonId: rejectionReason.id } : {}),
+              },
+            }),
+          ]
+        : []),
+    ]);
 
     const customer = await this.prisma.client.customer.findUnique({
       where: { id: params.customerId },

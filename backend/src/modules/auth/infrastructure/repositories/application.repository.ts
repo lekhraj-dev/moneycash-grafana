@@ -108,6 +108,7 @@ export class ApplicationRepository {
     const existing = await this.db(tx).application.findFirst({
       where: { leadId: params.leadId, customerId: params.customerId },
       orderBy: { createdAt: 'desc' },
+      select: { id: true, uuid: true },
     });
     if (existing) return existing;
 

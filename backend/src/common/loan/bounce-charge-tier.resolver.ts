@@ -26,6 +26,8 @@ const DEFAULT_BOUNCE_TIERS: BounceChargeTierRow[] = [
 @Injectable()
 export class BounceChargeTierResolverService {
   private readonly logger = new Logger(BounceChargeTierResolverService.name);
+  private penalCache: { value: PenalChargeConfig; expiresAt: number } | null = null;
+  private penalInflight: Promise<PenalChargeConfig> | null = null;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -64,17 +66,35 @@ export class BounceChargeTierResolverService {
 
   /** Penal parameters from the `setting` table, falling back per-key when a row is missing. */
   async loadPenalConfig(): Promise<PenalChargeConfig> {
+    const now = Date.now();
+    if (this.penalCache && this.penalCache.expiresAt > now) return this.penalCache.value;
+    if (this.penalInflight) return this.penalInflight;
+
+    this.penalInflight = this.fetchPenalConfig()
+      .then((value) => {
+        this.penalCache = { value, expiresAt: Date.now() + 30_000 };
+        return value;
+      })
+      .finally(() => {
+        this.penalInflight = null;
+      });
+    return this.penalInflight;
+  }
+
+  private async fetchPenalConfig(): Promise<PenalChargeConfig> {
     const keys = [
       SettingKey.PENAL_RATE_PERCENT.key,
       SettingKey.PENAL_MIN_INR.key,
       SettingKey.PENAL_MAX_INR.key,
     ] as const;
 
-    let rows: Array<{ key: string; value: string }> = [];
+    let rows: Array<{ key: string; value: string; isActive: boolean }> = [];
     try {
+      // `key` is unique. Filtering `is_active` in the same statement makes MySQL skip
+      // that index for `IN (?,?,?)` and scan `setting`.
       rows = await this.prisma.client.setting.findMany({
-        where: { key: { in: [...keys] }, isActive: true },
-        select: { key: true, value: true },
+        where: { key: { in: [...keys] } },
+        select: { key: true, value: true, isActive: true },
       });
     } catch (error) {
       this.logger.warn(
@@ -85,8 +105,9 @@ export class BounceChargeTierResolverService {
       return DEFAULT_PENAL_CHARGE_CONFIG;
     }
 
+    const active = rows.filter((row) => row.isActive);
     const pick = (key: string, fallback: number): number => {
-      const raw = rows.find((r) => r.key === key)?.value;
+      const raw = active.find((row) => row.key === key)?.value;
       const parsed = raw != null ? Number.parseFloat(raw) : Number.NaN;
       // A blank or non-numeric row must not silently zero out a charge parameter.
       return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;

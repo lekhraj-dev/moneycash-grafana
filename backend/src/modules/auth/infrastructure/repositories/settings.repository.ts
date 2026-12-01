@@ -283,11 +283,13 @@ export class SettingsRepository implements OnModuleInit {
       SettingKey.BLACKLIST_REJECTION_THRESHOLD,
       SettingKey.BLACKLIST_DURATION_DAYS,
     ] as const;
+    // `key` is unique. `AND is_active = ?` on the same `IN (?,?,?)` makes MySQL skip
+    // that index and scan `setting`.
     const rows = await this.prisma.client.setting.findMany({
-      where: { key: { in: metas.map((m) => m.key) }, isActive: true },
-      select: { key: true, value: true },
+      where: { key: { in: metas.map((m) => m.key) } },
+      select: { key: true, value: true, isActive: true },
     });
-    const map = new Map(rows.map((r) => [r.key, r.value]));
+    const map = new Map(rows.filter((row) => row.isActive).map((row) => [row.key, row.value]));
     const pickInt = (meta: { key: string; default: string }) => {
       const raw = map.get(meta.key)?.trim() ?? meta.default;
       return Number.parseInt(raw, 10) || Number.parseInt(meta.default, 10);

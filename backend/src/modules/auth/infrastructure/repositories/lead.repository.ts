@@ -240,6 +240,10 @@ export class LeadRepository {
   /**
    * Prior lead_detail for a recurring customer only: a loan was disbursed and
    * repaid successfully (CLOSED or SETTLED). Written-off, rejected, or unfinished apps do not count.
+   *
+   * The loan row and the detail are separate lookups. Nesting `leadDetail` on the loan
+   * query compiles to a `JSON_OBJECT` subquery over `lead_detail`, and `POST /api/auth/verify-pan`
+   * was spending about 1.7s on that scan.
    */
   async findLatestPriorLeadDetailForCustomer(customerId: bigint, excludeLeadId: bigint, tx?: DbClient) {
     const include = {
@@ -255,18 +259,17 @@ export class LeadRepository {
         application: { leadId: { not: excludeLeadId } },
       },
       orderBy: { closedAt: 'desc' },
-      select: {
-        application: {
-          select: {
-            lead: {
-              select: { leadDetail: { include } },
-            },
-          },
-        },
-      },
+      select: { application: { select: { leadId: true } } },
     });
 
-    const detail = repaid?.application?.lead?.leadDetail;
+    const priorLeadId = repaid?.application?.leadId;
+    if (priorLeadId == null) return null;
+
+    const detail = await this.db(tx).leadDetail.findUnique({
+      where: { leadId: priorLeadId },
+      relationLoadStrategy: 'join',
+      include,
+    });
     return detail?.fullName?.trim() ? detail : null;
   }
 
