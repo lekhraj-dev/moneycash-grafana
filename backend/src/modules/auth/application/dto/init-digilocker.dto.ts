@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class InitDigilockerDto {
   /**
@@ -12,4 +12,13 @@ export class InitDigilockerDto {
   @MinLength(8)
   @MaxLength(2048)
   redirectUrl?: string;
+
+  /**
+   * Skip the live-session reuse and issue a new DigiLocker session (costs a vendor call).
+   * Use when the reused login URL turned out to be expired.
+   */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  forceNew?: boolean;
 }

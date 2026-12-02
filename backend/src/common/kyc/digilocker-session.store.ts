@@ -14,11 +14,26 @@ const RELEASE_LOCK_SCRIPT = `
   return 0
 `;
 
-export type DigilockerVendorKind = 'surepass' | 'tenacio';
+export type DigilockerVendorKind = 'surepass' | 'tenacio' | 'credostack';
+
+function isDigilockerVendorKind(v: unknown): v is DigilockerVendorKind {
+  return v === 'surepass' || v === 'tenacio' || v === 'credostack';
+}
 
 export type DigilockerStoredSession = {
   token: string;
   vendor: DigilockerVendorKind | null;
+  /** Login URL issued with `token`; lets init reuse a live session instead of buying another. */
+  loginUrl?: string | null;
+  /** Redirect URL the session was created with — a reused login URL must match it. */
+  redirectUrl?: string | null;
+  /** Epoch ms the session was issued. */
+  createdAt?: number | null;
+};
+
+export type DigilockerSessionExtras = {
+  loginUrl?: string | null;
+  redirectUrl?: string | null;
 };
 
 @Injectable()
@@ -84,13 +99,20 @@ export class DigilockerSessionStore {
     applicationUuid: string,
     sessionToken: string,
     vendor?: DigilockerVendorKind | null,
+    extras?: DigilockerSessionExtras,
   ): Promise<void> {
     const token = sessionToken.trim();
     const uuid = applicationUuid.trim();
     if (!token || !uuid) return;
     const payload =
-      vendor === 'surepass' || vendor === 'tenacio'
-        ? JSON.stringify({ token, vendor } satisfies DigilockerStoredSession)
+      isDigilockerVendorKind(vendor)
+        ? JSON.stringify({
+            token,
+            vendor,
+            loginUrl: extras?.loginUrl?.trim() || null,
+            redirectUrl: extras?.redirectUrl?.trim() || null,
+            createdAt: Date.now(),
+          } satisfies DigilockerStoredSession)
         : token;
     try {
       await this.redis.client.set(this.key(uuid), payload, 'EX', TTL_SECONDS);
@@ -115,9 +137,14 @@ export class DigilockerSessionStore {
         try {
           const parsed = JSON.parse(value) as Partial<DigilockerStoredSession>;
           if (typeof parsed.token === 'string' && parsed.token.trim()) {
-            const vendor =
-              parsed.vendor === 'surepass' || parsed.vendor === 'tenacio' ? parsed.vendor : null;
-            return { token: parsed.token.trim(), vendor };
+            const vendor = isDigilockerVendorKind(parsed.vendor) ? parsed.vendor : null;
+            return {
+              token: parsed.token.trim(),
+              vendor,
+              loginUrl: typeof parsed.loginUrl === 'string' ? parsed.loginUrl : null,
+              redirectUrl: typeof parsed.redirectUrl === 'string' ? parsed.redirectUrl : null,
+              createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : null,
+            };
           }
         } catch {
           /* fall through to plain token */

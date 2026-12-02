@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { Request } from 'express';
-import { DigilockerSessionStore } from '../../../../common/kyc/digilocker-session.store';
+import { DigilockerSessionStore, type DigilockerVendorKind } from '../../../../common/kyc/digilocker-session.store';
 import { DigilockerFetchService } from '../../../../common/vendor/digilocker-fetch.service';
 import {
   buildDigilockerAadhaarFormJson,
@@ -25,6 +25,10 @@ import { KycCompletionService } from '../../../../common/kyc/kyc-completion.serv
 import { APPLICATION_KYC_STATUS } from '../../../../common/constants/application.constants';
 import { assertApplicationKycNotCompleted } from '../../../../common/kyc/application-kyc-guard.util';
 import { assertActiveApplicationLoanDocumentsAccepted } from '../../../../common/loan-documents/application-loan-documents-guard.util';
+import {
+  credostackDigilockerToVendorEnvelope,
+  mapCredostackDigilockerDetailsToFormEnvelope,
+} from '../../../../common/vendor/credostack/credostack-digilocker-response.util';
 import { VendorInternalErrorService } from '../../../../common/vendor/vendor-internal-error.service';
 import { PrismaService } from '../../../../prisma/prisma.service';
 import { CustomerRepository } from '../../infrastructure/repositories/customer.repository';
@@ -36,7 +40,11 @@ const PEER_DOWNLOAD_WAIT_MS = 50_000;
 const PEER_DOWNLOAD_POLL_MS = 400;
 const SESSION_NOT_READY_RETRY_DELAY_MS = 2_500;
 
-const AADHAAR_DOWNLOAD_SERVICE_NAMES = ['aadhaar-download', 'digilocker-download-aadhaar'] as const;
+const AADHAAR_DOWNLOAD_SERVICE_NAMES = [
+  'aadhaar-download',
+  'digilocker-download-aadhaar',
+  'credostack-digilocker-details',
+] as const;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -197,7 +205,7 @@ export class DownloadAadhaarDigilockerUseCase {
 
   private async runExclusiveDownload(params: {
     sessionToken: string;
-    vendorKind: 'surepass' | 'tenacio' | null | undefined;
+    vendorKind: DigilockerVendorKind | null | undefined;
     leadId: bigint;
     customerId: bigint;
     customerUuid: string;
@@ -289,7 +297,7 @@ export class DownloadAadhaarDigilockerUseCase {
 
   private async waitForPeerDownload(params: {
     sessionToken: string;
-    vendorKind: 'surepass' | 'tenacio' | null | undefined;
+    vendorKind: DigilockerVendorKind | null | undefined;
     leadId: bigint;
     customerId: bigint;
     customerUuid: string;
@@ -352,7 +360,7 @@ export class DownloadAadhaarDigilockerUseCase {
   private async findSuccessfulAadhaarDownload(leadId: bigint): Promise<{
     vendor: unknown;
     httpStatus: number;
-    vendorKind: 'surepass' | 'tenacio' | null;
+    vendorKind: DigilockerVendorKind | null;
   } | null> {
     const rows = await this.prisma.client.vendorApiLog.findMany({
       where: {
@@ -366,13 +374,20 @@ export class DownloadAadhaarDigilockerUseCase {
     });
 
     for (const row of rows) {
-      const vendor = unwrapVendorAuditPayload(row.responsePayload);
-      if (!isTenacioVendorBusinessSuccess(vendor)) continue;
       const provider = (row.providerName ?? '').trim().toLowerCase();
+      const isCredostack = provider.includes('credostack');
+      const unwrapped = unwrapVendorAuditPayload(row.responsePayload);
+      // The audit row holds Credostack's raw body; reshape it like the live download path does.
+      const vendor = isCredostack
+        ? mapCredostackDigilockerDetailsToFormEnvelope(
+            credostackDigilockerToVendorEnvelope(row.httpStatus ?? 200, unwrapped),
+          )
+        : unwrapped;
+      if (!isTenacioVendorBusinessSuccess(vendor)) continue;
       return {
         vendor,
         httpStatus: row.httpStatus ?? 200,
-        vendorKind: provider.includes('surepass') ? 'surepass' : 'tenacio',
+        vendorKind: isCredostack ? 'credostack' : provider.includes('surepass') ? 'surepass' : 'tenacio',
       };
     }
     return null;
@@ -380,7 +395,7 @@ export class DownloadAadhaarDigilockerUseCase {
 
   private async downloadFromVendor(params: {
     sessionToken: string;
-    vendorKind: 'surepass' | 'tenacio' | null | undefined;
+    vendorKind: DigilockerVendorKind | null | undefined;
     leadId: bigint;
     customerId: bigint;
     customerUuid: string;
@@ -454,7 +469,7 @@ export class DownloadAadhaarDigilockerUseCase {
 
   async completeFromVendorPayload(params: {
     sessionToken: string;
-    vendorKind: 'surepass' | 'tenacio' | null | undefined;
+    vendorKind: DigilockerVendorKind | null | undefined;
     leadId: bigint;
     customerId: bigint;
     customerUuid: string;

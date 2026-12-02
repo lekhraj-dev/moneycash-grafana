@@ -3,6 +3,7 @@ import { EasebuzzRepaymentNotificationService } from '../easebuzz/easebuzz-repay
 import { EasebuzzWireService } from '../easebuzz/easebuzz-wire.service';
 import { RazorpayCollectionService } from '../razorpay/razorpay-collection.service';
 import { BureauFetchService } from './bureau-fetch.service';
+import { CredostackDigilockerService } from './credostack/credostack-digilocker.service';
 import { CredostackIfscService } from './credostack/credostack-ifsc.service';
 import { CredostackPennyDropService } from './credostack/credostack-penny-drop.service';
 import { DigilockerFetchService } from './digilocker-fetch.service';
@@ -51,6 +52,7 @@ import { VendorInternalErrorService } from './vendor-internal-error.service';
     DigilockerVendorService,
     AadhaarXmlOtpVendorService,
     DigilockerFetchService,
+    CredostackDigilockerService,
     CredostackIfscService,
     CredostackPennyDropService,
     TenacioPennyDropService,
@@ -72,6 +74,7 @@ import { VendorInternalErrorService } from './vendor-internal-error.service';
     DigilockerVendorService,
     AadhaarXmlOtpVendorService,
     DigilockerFetchService,
+    CredostackDigilockerService,
     CredostackIfscService,
     CredostackPennyDropService,
     TenacioPennyDropService,

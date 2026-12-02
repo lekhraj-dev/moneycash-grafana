@@ -4,12 +4,16 @@ import {
   extractDigilockerLoginUrl,
   extractDigilockerSessionToken,
 } from './digilocker-response.util';
+import { CredostackDigilockerService } from './credostack/credostack-digilocker.service';
 import { DigilockerVendorService } from './digilocker-vendor.service';
 import { SurepassDigilockerService } from './surepass/surepass-digilocker.service';
 import type { DigilockerPanCertificateFields } from './surepass/surepass-digilocker.mapper';
 import { VendorApiConfigService } from './vendor-api-config.service';
 
-export type DigilockerVendorKind = 'surepass' | 'tenacio';
+export type DigilockerVendorKind = 'surepass' | 'tenacio' | 'credostack';
+
+/** Credostack/Digitap `transactionId` is all digits; Surepass and Tenacio tokens never are. */
+const CREDOSTACK_TRANSACTION_ID_RE = /^\d+$/;
 
 export type DigilockerFetchResult = {
   configured: boolean;
@@ -46,6 +50,7 @@ export class DigilockerFetchService {
     private readonly vendorApiConfig: VendorApiConfigService,
     private readonly surepassDigilocker: SurepassDigilockerService,
     private readonly tenacioDigilocker: DigilockerVendorService,
+    private readonly credostackDigilocker: CredostackDigilockerService,
   ) {}
 
   /**
@@ -62,8 +67,9 @@ export class DigilockerFetchService {
     }
     const chain: DigilockerVendorKind[] = [];
     for (const row of rows) {
+      const name = row.vendorName.trim().toLowerCase();
       const kind: DigilockerVendorKind =
-        row.vendorName.trim().toLowerCase() === 'surepass' ? 'surepass' : 'tenacio';
+        name === 'surepass' ? 'surepass' : name === 'credostack' ? 'credostack' : 'tenacio';
       if (!chain.includes(kind)) chain.push(kind);
     }
     return chain;
@@ -133,11 +139,14 @@ export class DigilockerFetchService {
     leadId: bigint | null,
     preferredVendor?: DigilockerVendorKind | null,
   ): Promise<DigilockerFetchResult> {
+    const token = sessionToken.trim();
     const vendorKind =
       preferredVendor ??
-      (sessionToken.trim().toLowerCase().startsWith('digilocker_')
+      (token.toLowerCase().startsWith('digilocker_')
         ? 'surepass'
-        : await this.resolvePrimaryVendor());
+        : CREDOSTACK_TRANSACTION_ID_RE.test(token)
+          ? 'credostack'
+          : await this.resolvePrimaryVendor());
 
     return this.downloadAadhaarWithVendor(vendorKind, sessionToken, leadId);
   }
@@ -182,6 +191,20 @@ export class DigilockerFetchService {
       };
     }
 
+    if (vendorKind === 'credostack') {
+      const out = await this.credostackDigilocker.initialize(redirectUrl, leadId);
+      return {
+        configured: out.configured,
+        skipReason: out.skipReason,
+        ok: out.ok,
+        httpStatus: out.httpStatus,
+        vendorBody: out.vendorBody,
+        vendorKind: 'credostack',
+        sessionToken: out.transactionId ?? null,
+        digilockerLoginUrl: out.digilockerLoginUrl ?? null,
+      };
+    }
+
     const out = await this.tenacioDigilocker.postGenerateUrl(
       { input: { redirectUrl, consent: true } },
       leadId,
@@ -215,6 +238,19 @@ export class DigilockerFetchService {
         vendorBody: out.vendorBody,
         error: out.error,
         vendorKind: 'surepass',
+        sessionToken,
+      };
+    }
+
+    if (vendorKind === 'credostack') {
+      const out = await this.credostackDigilocker.downloadAadhaar(sessionToken, leadId);
+      return {
+        configured: out.configured,
+        skipReason: out.skipReason,
+        ok: out.ok,
+        httpStatus: out.httpStatus,
+        vendorBody: out.vendorBody,
+        vendorKind: 'credostack',
         sessionToken,
       };
     }
