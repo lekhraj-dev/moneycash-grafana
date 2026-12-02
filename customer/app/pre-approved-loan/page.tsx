@@ -190,14 +190,12 @@ export default function PreApprovedLoanPage() {
         }
       } catch (e) {
         if (!isCurrent()) return;
-        if (e instanceof ApiRequestError && e.statusCode === 403) {
-          router.replace('/thank-you-interest');
-          return;
-        }
         if (e instanceof ApiRequestError && e.statusCode === 401) {
           setError('Your session expired. Please sign in again and return to this page.');
           return;
         }
+        // A 403 with no bureau yet is not a rejection. Refresh below and only
+        // open the thank-you page when the lead is actually rejected.
       }
 
       const latest = await refresh();
@@ -221,16 +219,25 @@ export default function PreApprovedLoanPage() {
         setError('No pre-approved amount is available for your profile yet.');
       } catch (e) {
         if (!isCurrent()) return;
-        if (e instanceof ApiRequestError && e.statusCode === 403) {
-          router.replace('/thank-you-interest');
-          return;
-        }
         if (e instanceof ApiRequestError && e.statusCode === 401) {
           setError('Your session expired. Please sign in again and return to this page.');
           return;
         }
+        if (
+          e instanceof ApiRequestError &&
+          e.statusCode === 403 &&
+          latest.authenticated &&
+          isLeadRejectedAndLocked(latest.lead)
+        ) {
+          router.replace('/thank-you-interest');
+          return;
+        }
         setError(
-          e instanceof Error ? e.message : 'Unable to load your pre-approved amount. Please try again.',
+          e instanceof ApiRequestError && e.statusCode === 403
+            ? 'No pre-approved amount is available for your profile yet.'
+            : e instanceof Error
+              ? e.message
+              : 'Unable to load your pre-approved amount. Please try again.',
         );
       }
     })();

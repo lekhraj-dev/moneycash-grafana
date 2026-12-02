@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { TURNSTILE_SITEVERIFY_URL, turnstileRemoteIp, verifyTurnstileToken } from './turnstile.util.ts';
+import {
+  TURNSTILE_SITEVERIFY_URL,
+  isTurnstileLocalhostBypass,
+  turnstileRemoteIp,
+  verifyTurnstileToken,
+} from './turnstile.util.ts';
 
 function jsonFetch(body: unknown, expectedRemoteIp?: string): typeof fetch {
   return (async (url, init) => {
@@ -13,6 +18,17 @@ function jsonFetch(body: unknown, expectedRemoteIp?: string): typeof fetch {
     return new Response(JSON.stringify(body), { status: 200 });
   }) as typeof fetch;
 }
+
+describe('isTurnstileLocalhostBypass', () => {
+  it('accepts only explicit true flags', () => {
+    assert.equal(isTurnstileLocalhostBypass('true'), true);
+    assert.equal(isTurnstileLocalhostBypass(' TRUE '), true);
+    assert.equal(isTurnstileLocalhostBypass('1'), true);
+    assert.equal(isTurnstileLocalhostBypass('yes'), true);
+    assert.equal(isTurnstileLocalhostBypass('false'), false);
+    assert.equal(isTurnstileLocalhostBypass(undefined), false);
+  });
+});
 
 describe('turnstileRemoteIp', () => {
   it('keeps a public address and drops proxy-only addresses', () => {

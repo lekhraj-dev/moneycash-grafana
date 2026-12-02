@@ -126,6 +126,40 @@ describe('PanVerificationService (Credostack PAN NSDL)', () => {
     }
   });
 
+  it('keeps the journey moving when NSDL reports Service Disabled without verifying the PAN', async () => {
+    const body = {
+      data: null,
+      type: 'point',
+      status: false,
+      requestId: 'cs-req-disabled',
+      serviceStatusCode: 502,
+      error: { code: 'upstream_error', message: ' service disabled ' },
+    };
+    const { service } = serviceReturning({ ok: false, httpStatus: 502, body });
+
+    const out = await service.verifyWithVendor(input);
+
+    assert.equal(out.panVerifiedStatus, PAN_VERIFIED.API_DISABLED);
+    assert.notEqual(out.panVerifiedStatus, PAN_VERIFIED.VERIFIED);
+    assert.equal(out.note, 'PAN NSDL service disabled');
+    assert.equal(out.httpStatus, 502);
+    assert.equal(out.vendorRequestId, 'cs-req-disabled');
+  });
+
+  it('maps a 2xx Service Disabled envelope to API_DISABLED', () => {
+    const service = new PanVerificationService({} as never);
+
+    const out = service.resultFromVendorBody({
+      status: false,
+      requestId: 'cs-req-disabled-2xx',
+      serviceStatusCode: 502,
+      error: { code: 'UPSTREAM_ERROR', message: 'Service Disabled' },
+    });
+
+    assert.equal(out.panVerifiedStatus, PAN_VERIFIED.API_DISABLED);
+    assert.equal(out.vendorRequestId, 'cs-req-disabled-2xx');
+  });
+
   it('does not call the vendor for names Credostack would reject', async () => {
     const { service, calls } = serviceReturning({ ok: true, httpStatus: 200, body: null });
 

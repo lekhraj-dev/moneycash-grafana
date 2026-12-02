@@ -87,6 +87,9 @@ export type PanNsdlVendorCallResult = PanVerificationResult & {
  *   timeout) / network failure / missing creds → `panVerifiedStatus = 0`
  *   (NOT_CHECKED). The caller should keep the DB value at 0 so the check can be
  *   retried later.
+ * - Credostack returns `error.code = UPSTREAM_ERROR` and `error.message = Service Disabled`
+ *   on any HTTP status → `panVerifiedStatus = 4` (API_DISABLED). PAN is not verified.
+ *   The caller continues the customer journey, including bureau.
  * - Credostack returns `status: true` with panStatus=valid, dobMatch, and
  *   category=Individual → `panVerifiedStatus = 1` (VERIFIED). NSDL
  *   `nameMatch` is returned for display and does not block verification.
@@ -200,6 +203,18 @@ export class PanVerificationService {
       });
 
       if (!result.ok || !result.body) {
+        if (isPanNsdlServiceDisabled(result.body)) {
+          this.logger.warn(
+            `PAN NSDL service disabled (leadId=${leadRef}, HTTP ${result.httpStatus ?? 'N/A'}). PAN stays unverified; customer journey continues.`,
+          );
+          return {
+            ...serviceDisabledResult(result.body),
+            configured: true,
+            skipReason: null,
+            httpStatus: result.httpStatus,
+            vendorBody: result.body,
+          };
+        }
         const vendorMsg = result.body?.error?.message?.trim();
         const httpNote = `HTTP ${result.httpStatus ?? 'N/A'} — ${vendorMsg || 'vendor unreachable or returned error'}`;
         this.logger.warn(
@@ -269,6 +284,12 @@ export class PanVerificationService {
     // Cached Tenacio rows say `status: 'success'` (with `success: false` on rejection).
     const succeeded = body.status === true || (body.status === 'success' && body.success !== false);
     if (!succeeded) {
+      if (isPanNsdlServiceDisabled(body)) {
+        this.logger.warn(
+          `PAN NSDL service disabled (requestId=${vendorRequestId ?? 'n/a'}). PAN stays unverified; customer journey continues.`,
+        );
+        return serviceDisabledResult(body);
+      }
       const vendorMsg = body.error?.message ?? 'Unknown vendor error';
       this.logger.warn(`Credostack returned non-success envelope: message=${vendorMsg}`);
       return {
@@ -319,4 +340,27 @@ export class PanVerificationService {
       note,
     };
   }
+}
+
+/** NSDL itself is switched off. PAN stays unverified; the customer journey continues. */
+function isPanNsdlServiceDisabled(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const error = (body as CredostackPanNsdlResponse).error;
+  return (
+    error?.code?.trim().toUpperCase() === 'UPSTREAM_ERROR' &&
+    error.message?.trim().toLowerCase() === 'service disabled'
+  );
+}
+
+function serviceDisabledResult(body: unknown): PanVerificationResult {
+  const record = body && typeof body === 'object' ? (body as CredostackPanNsdlResponse) : null;
+  return {
+    panVerifiedStatus: PAN_VERIFIED.API_DISABLED,
+    nameMatch: false,
+    dobMatch: false,
+    panStatus: record?.data?.panStatus ?? null,
+    category: record?.data?.category ?? null,
+    vendorRequestId: record?.requestId ?? null,
+    note: 'PAN NSDL service disabled',
+  };
 }

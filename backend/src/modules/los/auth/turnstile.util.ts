@@ -1,5 +1,11 @@
 export const TURNSTILE_SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
+/** Local API only. A deployed server must leave `TURNSTILE_LOCALHOST_BYPASS` unset. */
+export function isTurnstileLocalhostBypass(flag: string | undefined): boolean {
+  const value = flag?.trim().toLowerCase();
+  return value === '1' || value === 'true' || value === 'yes';
+}
+
 /** Skip loopback and private addresses. The LOS API often sees the Next proxy, not the browser. */
 export function turnstileRemoteIp(ip: string | undefined): string | undefined {
   if (!ip) return undefined;

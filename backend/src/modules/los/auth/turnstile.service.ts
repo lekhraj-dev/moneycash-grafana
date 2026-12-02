@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { verifyTurnstileToken } from './turnstile.util';
+import { isTurnstileLocalhostBypass, verifyTurnstileToken } from './turnstile.util';
 
 @Injectable()
 export class TurnstileService {
@@ -10,6 +10,10 @@ export class TurnstileService {
 
   /** Reject the login before the password check when the widget token is missing or invalid. */
   async assertValid(token: string, remoteIp?: string): Promise<void> {
+    if (isTurnstileLocalhostBypass(this.config.get<string>('TURNSTILE_LOCALHOST_BYPASS'))) {
+      return;
+    }
+
     const result = await verifyTurnstileToken({
       secret: this.config.get<string>('TURNSTILE_SECRET_KEY'),
       token,

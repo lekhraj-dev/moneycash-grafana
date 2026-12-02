@@ -11,8 +11,9 @@
  *   3 → API_FAILURE   — Vendor returned `success: false` / non-success
  *                        envelope (e.g. 400 bad request, malformed input).
  *                        Safe to retry after fixing input.
- *   4 → API_DISABLED  — PAN verification is turned off in settings.
- *                        Will be retried when the setting is re-enabled.
+ *   4 → API_DISABLED  — PAN verification is turned off in settings, or NSDL
+ *                        returned UPSTREAM_ERROR "Service Disabled".
+ *                        PAN is not verified. The customer journey continues.
  */
 export const PAN_VERIFIED = {
   NOT_CHECKED: 0,

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { LOS_COOKIE_NAME, LOS_STORAGE_KEY } from '@/lib/auth';
 import { getLosClientApiBase } from '@/lib/api-env';
@@ -9,6 +9,11 @@ import { useNavigationProgress } from '@/components/ui/navigation-progress-provi
 import { TurnstileWidget } from '@/components/ui/turnstile-widget';
 
 const API_URL = getLosClientApiBase();
+const LOCALHOST_CAPTCHA_TOKEN = 'localhost-bypass';
+
+function isLocalhostHostname(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
+}
 
 type LoginResponse = {
   token?: string;
@@ -29,21 +34,33 @@ export function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaGate, setCaptchaGate] = useState<'pending' | 'bypass' | 'required'>('pending');
   const [captchaResetKey, setCaptchaResetKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const captchaBypassed = captchaGate === 'bypass';
+
+  useEffect(() => {
+    if (isLocalhostHostname(window.location.hostname)) {
+      setCaptchaToken(LOCALHOST_CAPTCHA_TOKEN);
+      setCaptchaGate('bypass');
+      return;
+    }
+    setCaptchaGate('required');
+  }, []);
 
   function rejectLogin(message: string) {
     setError(message);
-    setCaptchaToken(null);
-    setCaptchaResetKey((key) => key + 1);
+    setCaptchaToken(captchaBypassed ? LOCALHOST_CAPTCHA_TOKEN : null);
+    if (!captchaBypassed) setCaptchaResetKey((key) => key + 1);
     setLoading(false);
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    if (!captchaToken) {
+    const token = captchaBypassed ? LOCALHOST_CAPTCHA_TOKEN : captchaToken;
+    if (!token) {
       setError('Complete the captcha check before signing in.');
       return;
     }
@@ -53,7 +70,7 @@ export function LoginForm() {
       const response = await fetch(`${API_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, captchaToken })
+        body: JSON.stringify({ email, password, captchaToken: token })
       });
 
       const contentType = response.headers.get('content-type') ?? '';
@@ -131,13 +148,19 @@ export function LoginForm() {
           autoComplete="new-password"
         />
       </div>
-      <TurnstileWidget resetKey={captchaResetKey} onToken={setCaptchaToken} />
+      {captchaGate === 'required' ? (
+        <TurnstileWidget resetKey={captchaResetKey} onToken={setCaptchaToken} />
+      ) : null}
       {error ? (
         <div className="rounded-[18px] p-[14px_16px] border border-[rgba(231,95,95,0.22)] bg-[rgba(255,241,241,0.92)] text-[#8d3434] text-[0.92rem]">
           {error}
         </div>
       ) : null}
-      <button className="los-btn-primary" type="submit" disabled={loading || !captchaToken}>
+      <button
+        className="los-btn-primary"
+        type="submit"
+        disabled={loading || captchaGate === 'pending' || (captchaGate === 'required' && !captchaToken)}
+      >
         {loading ? 'Signing in...' : 'Sign In'}
       </button>
     </form>

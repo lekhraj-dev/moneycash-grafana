@@ -387,7 +387,12 @@ export class VerifyPanUseCase {
       );
     }
 
-    if (verification.panVerifiedStatus === PAN_VERIFIED.VERIFIED) {
+    // API_DISABLED (NSDL "Service Disabled") is not a verified PAN. Bureau still
+    // runs so the customer can leave the profile step.
+    if (
+      verification.panVerifiedStatus === PAN_VERIFIED.VERIFIED ||
+      verification.panVerifiedStatus === PAN_VERIFIED.API_DISABLED
+    ) {
       const bureauSnap = (await this.prisma.client.leadDetail.findUnique({
         where: { leadId: leadRow.id },
         select: { bureauFetched: true },
