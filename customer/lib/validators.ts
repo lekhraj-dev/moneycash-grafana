@@ -9,8 +9,35 @@ export const MIN_ANNUAL_PROFIT = 10_000;
 
 const ADDRESS_ALLOWED_PATTERN = /^[\p{L}\p{N} .,#\-/]+$/u;
 
-/** Basic email format check */
-export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/**
+ * Contact email format (local + resolvable-looking domain labels).
+ * Aligned with backend `email.util` EMAIL_RE used on lead-details save.
+ */
+export const EMAIL_REGEX =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+/** Shown when email format or domain fails journey validation. */
+export const EMAIL_CORRECT_MESSAGE = 'Please enter a correct email id';
+
+/** Common disposable / throwaway inbox domains (mirrored from backend email.util). */
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  'mailinator.com',
+  'guerrillamail.com',
+  'guerrillamail.net',
+  'sharklasers.com',
+  'grr.la',
+  'yopmail.com',
+  'tempmail.com',
+  'temp-mail.org',
+  'throwaway.email',
+  '10minutemail.com',
+  'trashmail.com',
+  'discard.email',
+  'mailnesia.com',
+  'maildrop.cc',
+  'getnada.com',
+  'emailondeck.com',
+]);
 
 /** PAN card format: 5 letters, 4 digits, 1 letter — uppercase */
 export const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -54,8 +81,27 @@ export function personNamesMatch(left: string, right: string): boolean {
   return sorted(a) === sorted(b);
 }
 
+function isDisposableEmailDomain(domain: string): boolean {
+  if (DISPOSABLE_EMAIL_DOMAINS.has(domain)) return true;
+  for (const root of DISPOSABLE_EMAIL_DOMAINS) {
+    if (domain.endsWith(`.${root}`)) return true;
+  }
+  return false;
+}
+
 export function isValidEmail(value: string): boolean {
-  return EMAIL_REGEX.test(value.trim());
+  const email = value.trim().toLowerCase();
+  if (!email || email.length > 150) return false;
+  if (!EMAIL_REGEX.test(email)) return false;
+  const at = email.lastIndexOf('@');
+  const domain = at > 0 ? email.slice(at + 1) : '';
+  // Domain must have at least one dot and a 2+ char TLD (blocks `user@gmail`, `a@b.c`).
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  const tld = labels[labels.length - 1] ?? '';
+  if (tld.length < 2 || labels.some((label) => label.length === 0)) return false;
+  if (isDisposableEmailDomain(domain)) return false;
+  return true;
 }
 
 export function isValidPincode(value: string): boolean {

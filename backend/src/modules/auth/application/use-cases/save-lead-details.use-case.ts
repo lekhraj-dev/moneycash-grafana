@@ -18,7 +18,13 @@ import { resolveGenderOccupationIds } from '../../../../common/utils/resolve-gen
 import { CustomerRepository } from '../../infrastructure/repositories/customer.repository';
 import { LeadRepository } from '../../infrastructure/repositories/lead.repository';
 import { recurringLockedIdentityFromPriorDetail } from '../../../../common/lead/recurring-customer-identity.util';
-import { isValidContactEmail, normalizeEmail } from '../../infrastructure/utils/email.util';
+import {
+  EMAIL_CORRECT_MESSAGE,
+  extractEmailDomain,
+  isEmailDomainResolvable,
+  isValidContactEmail,
+  normalizeEmail,
+} from '../../infrastructure/utils/email.util';
 import type { SaveLeadDetailsDto } from '../dto/save-lead-details.dto';
 
 function parseDobUtc(dob: string): Date {
@@ -68,7 +74,11 @@ export class SaveLeadDetailsUseCase {
 
     const emailId = normalizeEmail(dto.emailId);
     if (!isValidContactEmail(emailId)) {
-      throw new BadRequestException('Please enter a valid email address.');
+      throw new BadRequestException(EMAIL_CORRECT_MESSAGE);
+    }
+    const emailDomain = extractEmailDomain(emailId);
+    if (!emailDomain || !(await isEmailDomainResolvable(emailDomain))) {
+      throw new BadRequestException(EMAIL_CORRECT_MESSAGE);
     }
 
     throwIfLeadIntakeInvalid(validateAddressLine1(dto.addressLine1));

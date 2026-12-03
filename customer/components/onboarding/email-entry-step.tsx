@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { SendEmailOtpResponse, sendEmailOtp } from '@/lib/api/auth';
 import { buildGoogleOAuthStartHref } from '@/lib/api-url';
 import { AlertBanner } from '@/components/ui/alert-banner';
-import { isValidEmail } from '@/lib/validators';
+import { EMAIL_CORRECT_MESSAGE, isValidEmail } from '@/lib/validators';
 
 export type EmailMode = 'register' | 'login';
 type LoginOption = 'manual' | null;
@@ -67,7 +67,7 @@ export function EmailEntryStep({ initialEmail = '', initialMode = 'register', le
 
     const trimmed = email.trim();
     if (!validate(trimmed)) {
-      setEmailError('Please enter a valid email address.');
+      setEmailError(EMAIL_CORRECT_MESSAGE);
       return;
     }
 

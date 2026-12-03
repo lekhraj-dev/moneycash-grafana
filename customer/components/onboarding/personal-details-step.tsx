@@ -20,7 +20,7 @@ import { saveLeadDetails, saveLeadProfile, verifyLeadPan } from '@/lib/api/lead'
 import { fetchPincodeLookup } from '@/lib/api/lookup';
 import { formatDateDisplay, formatDateIso, getAge, parseDobDisplay, parseIsoDate } from '@/lib/date-utils';
 import { useCustomerDetailLookups } from '@/lib/use-customer-detail-lookups';
-import { isValidPan, isValidPersonName, PERSON_NAME_VALIDATION_MESSAGE, PINCODE_REGEX, sanitizePersonNameInput, isValidAddressLine1, ADDRESS_LINE1_VALIDATION_MESSAGE, isValidEmail } from '@/lib/validators';
+import { isValidPan, isValidPersonName, PERSON_NAME_VALIDATION_MESSAGE, PINCODE_REGEX, sanitizePersonNameInput, isValidAddressLine1, ADDRESS_LINE1_VALIDATION_MESSAGE, isValidEmail, EMAIL_CORRECT_MESSAGE } from '@/lib/validators';
 import { useJourneyProgressOptional } from '@/components/journey/journey-progress-context';
 import { ProfileFields } from './profile-fields';
 import { FinancialFields } from './financial-fields';
@@ -333,7 +333,7 @@ export function PersonalDetailsStep(
 
   function validateFinancial(): FieldError {
     const err: FieldError = {};
-    if (!isValidEmail(fields.emailId)) err.emailId = 'Please enter a valid email address.';
+    if (!isValidEmail(fields.emailId)) err.emailId = EMAIL_CORRECT_MESSAGE;
     if (!PINCODE_REGEX.test(fields.pincode)) err.pincode = 'Please enter a valid 6-digit pincode.';
     if (!fields.currentCity.trim()) err.currentCity = 'Please enter your current city.';
     if (!fields.addressLine1.trim() || !isValidAddressLine1(fields.addressLine1)) {
@@ -436,7 +436,15 @@ export function PersonalDetailsStep(
       await waitMs(ALL_DONE_HOLD_MS);
       await onSaved();
     } catch (e) {
-      setSubmitError(e instanceof Error ? e.message : 'Unable to complete your profile right now. Please try again.');
+      const message =
+        e instanceof Error ? e.message : 'Unable to complete your profile right now. Please try again.';
+      if (/correct email|valid email/i.test(message)) {
+        setErrors((prev) => ({ ...prev, emailId: EMAIL_CORRECT_MESSAGE }));
+        onSectionChange('financial');
+        setSubmitError('');
+      } else {
+        setSubmitError(message);
+      }
     } finally {
       if (nearEndTimer) clearTimeout(nearEndTimer);
       setBusy('idle');

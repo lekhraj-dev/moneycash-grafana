@@ -7,6 +7,7 @@ import {
   PERSON_NAME_PATTERN,
   PERSON_NAME_VALIDATION_MESSAGE,
 } from '../../../../common/utils/person-name.util';
+import { EMAIL_CORRECT_MESSAGE } from '../../infrastructure/utils/email.util';
 
 export class SaveLeadDetailsDto {
   @ApiPropertyOptional({ format: 'uuid', description: 'Defaults to the customer’s active lead when omitted.' })
@@ -51,8 +52,8 @@ export class SaveLeadDetailsDto {
     example: 'borrower@example.com',
   })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
-  @IsEmail()
-  @MaxLength(150)
+  @IsEmail({}, { message: EMAIL_CORRECT_MESSAGE })
+  @MaxLength(150, { message: EMAIL_CORRECT_MESSAGE })
   emailId!: string;
 
   @ApiProperty({
