@@ -948,6 +948,20 @@ export function highestDpdDaysFromBureauPayload(body: unknown): number {
   }
 }
 
+/** Borrower DOB from bureau payload (`Borrower.Birth.date`), or null when absent/unparseable. */
+export function dateOfBirthFromBureauPayload(body: unknown): Date | null {
+  if (body == null) return null;
+  try {
+    const tlr = readTrueLinkCreditReport(body);
+    const borrower = tlr ? asRecord(tlr.Borrower) : null;
+    const birth = borrower ? asRecord(borrower.Birth) : null;
+    if (!birth?.date) return null;
+    return parseCibilDate(birth.date);
+  } catch {
+    return null;
+  }
+}
+
 type DpdWindowRule = {
   ruleKey: BureauDpdRuleKey;
   thresholdKey: keyof BureauDpdThresholds;

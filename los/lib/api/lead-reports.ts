@@ -9,6 +9,8 @@ export type LosLeadReportListItem = {
   mobileNumber: string;
   email: string | null;
   dateOfBirth: string | null;
+  /** Borrower DOB from the lead's bureau report payload. */
+  cibilDateOfBirth: string | null;
   panNumber: string | null;
   gender: string | null;
   occupation: string | null;

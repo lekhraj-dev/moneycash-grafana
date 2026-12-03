@@ -21,6 +21,7 @@ import {
   requireAtLeastOneExportFilter,
 } from '../../../common/xlsx/export-row-filter.util';
 import { CIBIL_GRADE_SET, type CibilGrade } from '../../../common/cibil/cibil-credit-assessment.engine';
+import { startBureauDateOfBirthBackfill } from '../../../common/cibil/bureau-date-of-birth';
 import {
   backfilledHighestDpdByUuid,
   startHighestDpdBackfill,
@@ -102,6 +103,7 @@ export class LosBureauReportService implements OnModuleInit {
    */
   onModuleInit(): void {
     void startHighestDpdBackfill(this.prisma.client);
+    void startBureauDateOfBirthBackfill(this.prisma.client);
     void startAssessmentExportSnapshotBackfill(this.prisma.client);
   }
 

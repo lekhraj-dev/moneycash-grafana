@@ -174,7 +174,8 @@ export function LeadReportDetailPanel({ leadUuid }: { leadUuid: string }) {
               <DetailGrid
                 rows={[
                   { label: 'PAN card name', value: formatPersonName(row.panCardName) },
-                  { label: 'Date of birth', value: formatReviewDateOnly(row.dateOfBirth) },
+                  { label: 'Customer DOB', value: formatReviewDateOnly(row.dateOfBirth) },
+                  { label: 'CIBIL DOB', value: formatReviewDateOnly(row.cibilDateOfBirth) },
                   { label: 'PAN', value: row.panNumber ?? '—' },
                   { label: 'Gender', value: row.gender ?? '—' },
                   { label: 'Occupation', value: row.occupation ?? '—' },

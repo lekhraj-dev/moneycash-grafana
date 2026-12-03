@@ -20,6 +20,11 @@ import {
 import { istCalendarDateUtc } from '../../../common/loan/loan-calculation.util';
 import { computeFeeAmountsFromLoanDetail } from '../../../common/loan/loan-disbursement-view.util';
 import { overlayLiveRepaymentDueDateIfSelected, resolveRepaymentDueDateUtc } from '../../../common/loan/repayment-due-date.util';
+import {
+  backfilledBureauDateOfBirthByUuid,
+  startBureauDateOfBirthBackfill,
+  storeBureauDateOfBirth,
+} from '../../../common/cibil/bureau-date-of-birth';
 import { backfilledHighestDpdByUuid, startHighestDpdBackfill } from '../../../common/cibil/highest-dpd';
 import { streamXlsxWorkbook, type SimpleXlsxCell } from '../../../common/xlsx/simple-xlsx';
 import {
@@ -135,6 +140,8 @@ const leadReportInclude = {
           uuid: true,
           cibilScore: true,
           highestDpd: true,
+          dateOfBirth: true,
+          dateOfBirthResolved: true,
           cibilCreditAssessment: { select: { category: true } },
         },
       },
@@ -220,6 +227,8 @@ const leadReportIncludeWithoutPanCardName = {
           uuid: true,
           cibilScore: true,
           highestDpd: true,
+          dateOfBirth: true,
+          dateOfBirthResolved: true,
           cibilCreditAssessment: { select: { category: true } },
         },
       },
@@ -317,6 +326,7 @@ function mapLeadReport(
   liveRepayDate: Date | null | undefined,
   balanceContext: LeadReportBalanceContext,
   filledHighestDpd?: ReadonlyMap<string, number>,
+  filledCibilDob?: ReadonlyMap<string, string | null>,
 ) {
   const profile = lead.leadDetail;
   const application = lead.applications[0] ?? null;
@@ -396,6 +406,9 @@ function mapLeadReport(
     mobileNumber: lead.customer.mobileNumber,
     email: profile?.emailId?.trim() || details?.emailId?.trim() || null,
     dateOfBirth: isoDateOnly(profile?.dateOfBirth),
+    cibilDateOfBirth:
+      isoDateOnly(profile?.bureauReport?.dateOfBirth) ??
+      (profile?.bureauReport ? filledCibilDob?.get(profile.bureauReport.uuid) ?? null : null),
     panNumber: profile?.panNumber?.trim().toUpperCase() || null,
     gender: profile?.gender?.name ?? null,
     occupation: profile?.occupation?.name ?? null,
@@ -492,7 +505,8 @@ const LEAD_REPORT_HEADERS = [
   'Name',
   'Mobile',
   'Email',
-  'DOB',
+  'Customer DOB',
+  'CIBIL DOB',
   'PAN',
   'Gender',
   'Occupation',
@@ -607,6 +621,7 @@ export class LosLeadReportService implements OnModuleInit {
   /** Fills missing `highest_dpd` in the background. List and export only read the stored column. */
   onModuleInit(): void {
     void startHighestDpdBackfill(this.prisma.client);
+    void startBureauDateOfBirthBackfill(this.prisma.client);
   }
 
   /**
@@ -657,12 +672,13 @@ export class LosLeadReportService implements OnModuleInit {
       include,
     });
     const filled = backfilledHighestDpdByUuid();
+    const filledCibilDob = backfilledBureauDateOfBirthByUuid();
     const balanceContext = {
       ...balanceSettings,
       paidByLoanId: await this.paidByLoanId(leads as LeadReportRecord[]),
     };
     const items = leads.map((lead) =>
-      mapLeadReport(lead as LeadReportRecord, liveRepayDate, balanceContext, filled),
+      mapLeadReport(lead as LeadReportRecord, liveRepayDate, balanceContext, filled, filledCibilDob),
     );
     return {
       items,
@@ -754,6 +770,8 @@ export class LosLeadReportService implements OnModuleInit {
           return { leadDetail: { panNumber: sortDir } };
         case 'dob':
           return { leadDetail: { dateOfBirth: sortDir } };
+        case 'cibilDob':
+          return { leadDetail: { bureauReport: { dateOfBirth: sortDir } } };
         case 'city':
           return { leadDetail: { city: { name: sortDir } } };
         case 'state':
@@ -803,8 +821,18 @@ export class LosLeadReportService implements OnModuleInit {
       throw new NotFoundException('Lead not found');
     }
     const record = lead as LeadReportRecord;
-    const paidByLoanId = await this.paidByLoanId([record]);
-    return mapLeadReport(record, liveRepayDate, { ...balanceSettings, paidByLoanId }, backfilledHighestDpdByUuid());
+    const [paidByLoanId] = await Promise.all([
+      this.paidByLoanId([record]),
+      this.fillMissingCibilDob([record]),
+    ]);
+    const filledCibilDob = backfilledBureauDateOfBirthByUuid();
+    return mapLeadReport(
+      record,
+      liveRepayDate,
+      { ...balanceSettings, paidByLoanId },
+      backfilledHighestDpdByUuid(),
+      filledCibilDob,
+    );
   }
 
   private matchesExportFilters(
@@ -821,6 +849,11 @@ export class LosLeadReportService implements OnModuleInit {
     if (query.mobile && !matchesExportTextFilter(row.mobileNumber, query.mobile)) return false;
     if (query.pan && !matchesExportTextFilter(row.panNumber, query.pan)) return false;
     if (query.dob && !matchesExportDateRangeFilter(row.dateOfBirth, query.dob, 'dob')) return false;
+    if (
+      query.cibilDob &&
+      !matchesExportDateRangeFilter(row.cibilDateOfBirth, query.cibilDob, 'cibilDob')
+    )
+      return false;
     if (query.city && !matchesExportMultiSelectFilter(row.city, query.city)) return false;
     if (query.state && !matchesExportMultiSelectFilter(row.state, query.state)) return false;
     if (query.purpose && !matchesExportMultiSelectFilter(row.purposeOfLoan, query.purpose)) return false;
@@ -899,6 +932,7 @@ export class LosLeadReportService implements OnModuleInit {
       row.mobileNumber,
       row.email,
       toExcelDate(row.dateOfBirth),
+      toExcelDate(row.cibilDateOfBirth),
       row.panNumber,
       row.gender,
       row.occupation,
@@ -1014,6 +1048,13 @@ export class LosLeadReportService implements OnModuleInit {
 
     const dob = parseExportDateRange(query.dob, 'dob');
     if (dob) and.push({ leadDetail: { dateOfBirth: { gte: dob.start, lte: dob.end } } });
+
+    const cibilDob = parseExportDateRange(query.cibilDob, 'cibilDob');
+    if (cibilDob) {
+      and.push({
+        leadDetail: { bureauReport: { dateOfBirth: { gte: cibilDob.start, lte: cibilDob.end } } },
+      });
+    }
 
     const cityValues = this.multiSelectSqlValues(query.city);
     if (cityValues) and.push({ leadDetail: { city: { name: { in: cityValues } } } });
@@ -1240,6 +1281,50 @@ export class LosLeadReportService implements OnModuleInit {
     return selected;
   }
 
+  /** Resolves bureau borrower DOB for leads whose bureau row is not stored yet. */
+  private async fillMissingCibilDob(leads: LeadReportRecord[]): Promise<void> {
+    const filled = backfilledBureauDateOfBirthByUuid();
+    const missingIds: bigint[] = [];
+    const seen = new Set<string>();
+    for (const lead of leads) {
+      const bureau = lead.leadDetail?.bureauReport;
+      if (!bureau || bureau.dateOfBirthResolved) continue;
+      if (filled.has(bureau.uuid)) {
+        const iso = filled.get(bureau.uuid);
+        bureau.dateOfBirth = iso ? new Date(`${iso}T00:00:00.000Z`) : null;
+        bureau.dateOfBirthResolved = true;
+        continue;
+      }
+      const key = bureau.id.toString();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      missingIds.push(bureau.id);
+    }
+    if (missingIds.length === 0) return;
+
+    const stored = new Map<string, string | null>();
+    for (let offset = 0; offset < missingIds.length; offset += 20) {
+      const slice = missingIds.slice(offset, offset + 20);
+      const payloads = await this.prisma.client.bureauReport.findMany({
+        where: { id: { in: slice } },
+        select: { id: true, rawPayload: true },
+      });
+      const byId = await storeBureauDateOfBirth(
+        this.prisma.client,
+        payloads.map((row) => ({ id: row.id, rawPayload: row.rawPayload })),
+      );
+      for (const [id, iso] of byId) stored.set(id, iso);
+    }
+    for (const lead of leads) {
+      const bureau = lead.leadDetail?.bureauReport;
+      if (!bureau || bureau.dateOfBirthResolved) continue;
+      const iso = stored.get(bureau.id.toString());
+      if (!stored.has(bureau.id.toString())) continue;
+      bureau.dateOfBirth = iso ? new Date(`${iso}T00:00:00.000Z`) : null;
+      bureau.dateOfBirthResolved = true;
+    }
+  }
+
   private async *streamLeadReportsForExport(
     where: Prisma.LeadWhereInput,
     query: ExportLeadReportsQueryDto,
@@ -1249,7 +1334,6 @@ export class LosLeadReportService implements OnModuleInit {
       resolveRepaymentDueDateUtc(this.prisma.client),
       this.loadBalanceSettings(),
     ]);
-    const filled = backfilledHighestDpdByUuid();
     const include = await this.leadReportReadInclude();
 
     for (;;) {
@@ -1263,13 +1347,22 @@ export class LosLeadReportService implements OnModuleInit {
       });
       if (batch.length === 0) break;
 
-      const balanceContext = {
-        ...balanceSettings,
-        paidByLoanId: await this.paidByLoanId(batch as LeadReportRecord[]),
-      };
+      const [paidByLoanId] = await Promise.all([
+        this.paidByLoanId(batch as LeadReportRecord[]),
+        this.fillMissingCibilDob(batch as LeadReportRecord[]),
+      ]);
+      const balanceContext = { ...balanceSettings, paidByLoanId };
+      const filled = backfilledHighestDpdByUuid();
+      const filledCibilDob = backfilledBureauDateOfBirthByUuid();
 
       for (const record of batch) {
-        const row = mapLeadReport(record as LeadReportRecord, liveRepayDate, balanceContext, filled);
+        const row = mapLeadReport(
+          record as LeadReportRecord,
+          liveRepayDate,
+          balanceContext,
+          filled,
+          filledCibilDob,
+        );
         if (!this.matchesExportFilters(row, query)) continue;
         yield this.leadReportRowCells(row);
       }

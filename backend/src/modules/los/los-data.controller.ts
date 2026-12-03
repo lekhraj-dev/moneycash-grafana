@@ -523,6 +523,7 @@ export class ExportLeadReportsQueryDto {
   @IsOptional() @IsString() @MaxLength(20) mobile?: string;
   @IsOptional() @IsString() @MaxLength(20) pan?: string;
   @IsOptional() @IsString() @MaxLength(40) dob?: string;
+  @IsOptional() @IsString() @MaxLength(40) cibilDob?: string;
   @IsOptional() @IsString() @MaxLength(300) city?: string;
   @IsOptional() @IsString() @MaxLength(300) state?: string;
   @IsOptional() @IsString() @MaxLength(300) purpose?: string;
