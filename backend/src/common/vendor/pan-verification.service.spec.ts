@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { PAN_VERIFIED } from '../constants/pan-verification.constants';
 import { PanVerificationService } from './pan-verification.service';
+import { TenacioPanNsdlService } from './tenacio/tenacio-pan-nsdl.service';
 
 const input = {
   leadId: 7n,
@@ -20,14 +21,22 @@ function credostackAnswer(data: Record<string, unknown>) {
   };
 }
 
-function serviceReturning(response: { ok: boolean; httpStatus: number | null; body: unknown }) {
+function serviceReturning(
+  response: { ok: boolean; httpStatus: number | null; body: unknown },
+  activeVendor: { vendorName: string } | null = null,
+) {
   const calls: Record<string, unknown>[] = [];
-  const service = new PanVerificationService({
+  const vendorApi = {
     request: async (args: Record<string, unknown>) => {
       calls.push(args);
       return response;
     },
-  } as never);
+  };
+  const service = new PanVerificationService(
+    vendorApi as never,
+    { resolveActive: async () => activeVendor } as never,
+    new TenacioPanNsdlService(vendorApi as never),
+  );
   return { service, calls };
 }
 
@@ -126,40 +135,6 @@ describe('PanVerificationService (Credostack PAN NSDL)', () => {
     }
   });
 
-  it('keeps the journey moving when NSDL reports Service Disabled without verifying the PAN', async () => {
-    const body = {
-      data: null,
-      type: 'point',
-      status: false,
-      requestId: 'cs-req-disabled',
-      serviceStatusCode: 502,
-      error: { code: 'upstream_error', message: ' service disabled ' },
-    };
-    const { service } = serviceReturning({ ok: false, httpStatus: 502, body });
-
-    const out = await service.verifyWithVendor(input);
-
-    assert.equal(out.panVerifiedStatus, PAN_VERIFIED.API_DISABLED);
-    assert.notEqual(out.panVerifiedStatus, PAN_VERIFIED.VERIFIED);
-    assert.equal(out.note, 'PAN NSDL service disabled');
-    assert.equal(out.httpStatus, 502);
-    assert.equal(out.vendorRequestId, 'cs-req-disabled');
-  });
-
-  it('maps a 2xx Service Disabled envelope to API_DISABLED', () => {
-    const service = new PanVerificationService({} as never);
-
-    const out = service.resultFromVendorBody({
-      status: false,
-      requestId: 'cs-req-disabled-2xx',
-      serviceStatusCode: 502,
-      error: { code: 'UPSTREAM_ERROR', message: 'Service Disabled' },
-    });
-
-    assert.equal(out.panVerifiedStatus, PAN_VERIFIED.API_DISABLED);
-    assert.equal(out.vendorRequestId, 'cs-req-disabled-2xx');
-  });
-
   it('does not call the vendor for names Credostack would reject', async () => {
     const { service, calls } = serviceReturning({ ok: true, httpStatus: 200, body: null });
 
@@ -190,5 +165,91 @@ describe('PanVerificationService (Credostack PAN NSDL)', () => {
     const out = service.resultFromVendorBody({ status: false, error: { message: 'bad' } });
 
     assert.equal(out.panVerifiedStatus, PAN_VERIFIED.API_FAILURE);
+  });
+
+  it('posts the Tenacio PAN body when pan_verify selects Tenacio', async () => {
+    process.env.VENDOR_HOST = 'https://testapi.tenacio.io/api/v1/services';
+    process.env.TENACIO_CLIENT_ID = 'cid';
+    process.env.TENACIO_API_KEY = 'key';
+    process.env.TENACIO_PAN_NSDL_WORKFLOW_ID = 'wf-1';
+    process.env.TENACIO_PAN_NSDL_SERVICE = 'pan-name-dob';
+    delete process.env.TENACIO_PAN_NSDL_AUDIT_SERVICE;
+    delete process.env.TENACIO_PROVIDER;
+
+    const { service, calls } = serviceReturning(
+      {
+        ok: true,
+        httpStatus: 200,
+        body: {
+          status: 'success',
+          success: true,
+          requestId: 'tenacio-live-1',
+          data: { panStatus: 'valid', nameMatch: true, dobMatch: true, category: 'Individual' },
+        },
+      },
+      { vendorName: 'Tenacio' },
+    );
+
+    const out = await service.verifyWithVendor(input);
+
+    assert.equal(calls.length, 1);
+    const call = calls[0];
+    assert.equal(call.providerName, 'Tenacio');
+    assert.equal(call.serviceName, 'pan-nsdl');
+    assert.equal(call.path, 'pan-name-dob');
+    assert.deepEqual(call.headers, { 'client-id': 'cid', 'x-api-key': 'key', 'workflow-id': 'wf-1' });
+    assert.deepEqual(call.body, {
+      input: { panNumber: 'ABCPE1234F', name: 'RAMESH VERMA', dob: '12-05-1990', consent: true },
+    });
+    assert.equal(out.panVerifiedStatus, PAN_VERIFIED.VERIFIED);
+    assert.equal(out.vendorRequestId, 'tenacio-live-1');
+  });
+
+  it('does not call Credostack when Tenacio is selected but not configured', async () => {
+    delete process.env.VENDOR_HOST;
+    delete process.env.TENACIO_CLIENT_ID;
+    delete process.env.TENACIO_API_KEY;
+    delete process.env.TENACIO_PAN_NSDL_WORKFLOW_ID;
+    delete process.env.TENACIO_PAN_NSDL_SERVICE;
+
+    const { service, calls } = serviceReturning(
+      { ok: true, httpStatus: 200, body: credostackAnswer({ panStatus: 'valid', nameMatch: true, dobMatch: true }) },
+      { vendorName: 'Tenacio' },
+    );
+
+    const out = await service.verifyWithVendor(input);
+
+    assert.equal(calls.length, 0);
+    assert.equal(out.configured, false);
+    assert.equal(out.panVerifiedStatus, PAN_VERIFIED.NOT_CHECKED);
+    assert.match(out.skipReason ?? '', /TENACIO_PAN_NSDL_SERVICE/);
+  });
+
+  it('still calls Tenacio for names longer than the Credostack limit', async () => {
+    process.env.VENDOR_HOST = 'https://testapi.tenacio.io/api/v1/services';
+    process.env.TENACIO_CLIENT_ID = 'cid';
+    process.env.TENACIO_API_KEY = 'key';
+    process.env.TENACIO_PAN_NSDL_WORKFLOW_ID = 'wf-1';
+    process.env.TENACIO_PAN_NSDL_SERVICE = 'pan-name-dob';
+
+    const { service, calls } = serviceReturning(
+      {
+        ok: true,
+        httpStatus: 200,
+        body: {
+          status: 'success',
+          success: true,
+          requestId: 'tenacio-live-2',
+          data: { panStatus: 'valid', nameMatch: false, dobMatch: true, category: 'Individual' },
+        },
+      },
+      { vendorName: 'Tenacio' },
+    );
+
+    const out = await service.verifyWithVendor({ ...input, fullName: 'A'.repeat(86) });
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].providerName, 'Tenacio');
+    assert.equal(out.panVerifiedStatus, PAN_VERIFIED.VERIFIED);
   });
 });

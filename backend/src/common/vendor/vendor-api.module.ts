@@ -15,6 +15,7 @@ import { PanNsdlCacheRepository } from './pan-nsdl-cache.repository';
 import { PanNsdlCacheService } from './pan-nsdl-cache.service';
 import { PanVerificationService } from './pan-verification.service';
 import { PennyDropVendorService } from './penny-drop-vendor.service';
+import { TenacioPanNsdlService } from './tenacio/tenacio-pan-nsdl.service';
 import { TenacioPennyDropService } from './tenacio/tenacio-penny-drop.service';
 import { Cibil07CibilModule } from './cibil07/cibil07-cibil.module';
 import { SurepassCibilModule } from './surepass/surepass-cibil.module';
@@ -55,6 +56,7 @@ import { VendorInternalErrorService } from './vendor-internal-error.service';
     CredostackDigilockerService,
     CredostackIfscService,
     CredostackPennyDropService,
+    TenacioPanNsdlService,
     TenacioPennyDropService,
     PennyDropVendorService,
     LivenessVendorService,
@@ -77,6 +79,7 @@ import { VendorInternalErrorService } from './vendor-internal-error.service';
     CredostackDigilockerService,
     CredostackIfscService,
     CredostackPennyDropService,
+    TenacioPanNsdlService,
     TenacioPennyDropService,
     PennyDropVendorService,
     LivenessVendorService,

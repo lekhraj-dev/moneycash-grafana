@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PAN_VERIFIED, type PanVerifiedStatus } from '../constants/pan-verification.constants';
+import { VENDOR_API_CODE } from '../constants/vendor-api-config.constants';
 import { PAN_NSDL_SERVICE_NAME } from './pan-nsdl-snapshot.util';
+import { TenacioPanNsdlService } from './tenacio/tenacio-pan-nsdl.service';
+import { VendorApiConfigService } from './vendor-api-config.service';
 import { VendorApiService } from './vendor-api.service';
 
 const DEFAULT_PAN_NSDL_PATH = 'pan-nsdl/verify';
@@ -74,33 +77,37 @@ export type PanNsdlVendorCallResult = PanVerificationResult & {
   vendorBody: unknown | null;
 };
 
+export type PanNsdlVendorKind = 'credostack' | 'tenacio';
+
+export function mapPanNsdlVendorKind(vendorName: string): PanNsdlVendorKind | null {
+  const key = vendorName.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (key.includes('tenacio')) return 'tenacio';
+  if (key.includes('credostack')) return 'credostack';
+  return null;
+}
+
+function vendorFailureMessage(body: unknown): string {
+  if (!body || typeof body !== 'object') return '';
+  const record = body as { error?: { message?: string }; message?: string };
+  return record.error?.message?.trim() || (typeof record.message === 'string' ? record.message.trim() : '');
+}
+
 /**
- * Shared PAN verification via Credostack `POST {CREDOSTACK_URL}/{CREDOSTACK_PAN_NSDL_PATH}`
- * (defaults to `pan-nsdl/verify`). Inject in any module (customer onboarding, LOS, admin,
- * etc.) — the service is registered globally via `VendorApiModule`.
+ * Shared PAN verification. The ACTIVE `vendor_api_config` row with `api_code = pan_verify`
+ * chooses Credostack or Tenacio. No row defaults to Credostack. A failure does not call the other vendor.
  *
- * Env: `CREDOSTACK_URL`, `CREDOSTACK_CLIENT_CODE` (`X-Client-Code`), `CREDOSTACK_API_KEY`
- * (`X-Api-Key`), optional `CREDOSTACK_PAN_NSDL_PATH`.
- *
- * **Error strategy:**
- * - Credostack returns any non-2xx (validation, auth, low balance, vendor error,
- *   timeout) / network failure / missing creds → `panVerifiedStatus = 0`
- *   (NOT_CHECKED). The caller should keep the DB value at 0 so the check can be
- *   retried later.
- * - Credostack returns `error.code = UPSTREAM_ERROR` and `error.message = Service Disabled`
- *   on any HTTP status → `panVerifiedStatus = 4` (API_DISABLED). PAN is not verified.
- *   The caller continues the customer journey, including bureau.
- * - Credostack returns `status: true` with panStatus=valid, dobMatch, and
- *   category=Individual → `panVerifiedStatus = 1` (VERIFIED). NSDL
- *   `nameMatch` is returned for display and does not block verification.
- * - Credostack returns `status: true` but PAN invalid / DOB mismatch /
- *   non-Individual category → `panVerifiedStatus = 2` (NOT_VERIFIED).
+ * Credostack: `POST {CREDOSTACK_URL}/{CREDOSTACK_PAN_NSDL_PATH}` (defaults to `pan-nsdl/verify`).
+ * Tenacio: `POST {VENDOR_HOST}/{TENACIO_PAN_NSDL_SERVICE}`.
  */
 @Injectable()
 export class PanVerificationService {
   private readonly logger = new Logger(PanVerificationService.name);
 
-  constructor(private readonly vendorApi: VendorApiService) {}
+  constructor(
+    private readonly vendorApi: VendorApiService,
+    private readonly vendorApiConfig: VendorApiConfigService,
+    private readonly tenacioPanNsdl: TenacioPanNsdlService,
+  ) {}
 
   /**
    * Client-side PAN structural check before hitting the vendor:
@@ -138,8 +145,33 @@ export class PanVerificationService {
     return this.verifyWithVendor(input);
   }
 
-  /** Calls Credostack PAN NSDL only — run `validatePanStructure` first when checks are ordered separately. */
+  /**
+   * Calls the ACTIVE `pan_verify` vendor. No row defaults to Credostack.
+   * Run `validatePanStructure` first when checks are ordered separately.
+   */
   async verifyWithVendor(input: PanVerificationInput): Promise<PanNsdlVendorCallResult> {
+    const kind = await this.resolveVendorKind();
+    if (kind === 'tenacio') return this.verifyWithTenacio(input);
+    if (kind === 'credostack') return this.verifyWithCredostack(input);
+    const skipReason = `Active pan_verify vendor "${kind.vendorName}" is not implemented. Use Credostack or Tenacio.`;
+    this.logger.warn(skipReason);
+    return {
+      panVerifiedStatus: PAN_VERIFIED.NOT_CHECKED,
+      nameMatch: false,
+      dobMatch: false,
+      panStatus: null,
+      category: null,
+      vendorRequestId: null,
+      note: 'Vendor credentials not configured',
+      configured: false,
+      skipReason,
+      httpStatus: null,
+      vendorBody: null,
+    };
+  }
+
+  /** Calls Credostack PAN NSDL only. The 85-character name guard is Credostack-specific. */
+  private async verifyWithCredostack(input: PanVerificationInput): Promise<PanNsdlVendorCallResult> {
     const notChecked: PanVerificationResult = {
       panVerifiedStatus: PAN_VERIFIED.NOT_CHECKED,
       nameMatch: false,
@@ -203,18 +235,6 @@ export class PanVerificationService {
       });
 
       if (!result.ok || !result.body) {
-        if (isPanNsdlServiceDisabled(result.body)) {
-          this.logger.warn(
-            `PAN NSDL service disabled (leadId=${leadRef}, HTTP ${result.httpStatus ?? 'N/A'}). PAN stays unverified; customer journey continues.`,
-          );
-          return {
-            ...serviceDisabledResult(result.body),
-            configured: true,
-            skipReason: null,
-            httpStatus: result.httpStatus,
-            vendorBody: result.body,
-          };
-        }
         const vendorMsg = result.body?.error?.message?.trim();
         const httpNote = `HTTP ${result.httpStatus ?? 'N/A'} — ${vendorMsg || 'vendor unreachable or returned error'}`;
         this.logger.warn(
@@ -251,6 +271,58 @@ export class PanVerificationService {
     }
   }
 
+  private async verifyWithTenacio(input: PanVerificationInput): Promise<PanNsdlVendorCallResult> {
+    const notChecked: PanVerificationResult = {
+      panVerifiedStatus: PAN_VERIFIED.NOT_CHECKED,
+      nameMatch: false,
+      dobMatch: false,
+      panStatus: null,
+      category: null,
+      vendorRequestId: null,
+      note: null,
+    };
+    const leadRef = input.leadId?.toString() ?? 'n/a';
+    const out = await this.tenacioPanNsdl.postPanNsdl(input, input.leadId);
+    if (!out.configured) {
+      return {
+        ...notChecked,
+        note: 'Vendor credentials not configured',
+        configured: false,
+        skipReason: out.skipReason,
+        httpStatus: null,
+        vendorBody: null,
+      };
+    }
+    if (!out.ok || out.vendorBody == null) {
+      const httpNote = `HTTP ${out.httpStatus ?? 'N/A'} — ${vendorFailureMessage(out.vendorBody) || 'vendor unreachable or returned error'}`;
+      this.logger.warn(
+        `PAN verification HTTP failure (leadId=${leadRef}, HTTP ${out.httpStatus ?? 'N/A'}). Will retry later.`,
+      );
+      return {
+        ...notChecked,
+        note: httpNote.slice(0, 500),
+        configured: true,
+        skipReason: null,
+        httpStatus: out.httpStatus,
+        vendorBody: out.vendorBody,
+      };
+    }
+    return {
+      ...this.resultFromVendorBody(out.vendorBody),
+      configured: true,
+      skipReason: null,
+      httpStatus: out.httpStatus,
+      vendorBody: out.vendorBody,
+    };
+  }
+
+  /** Lowest-priority ACTIVE `pan_verify` row. Missing config stays on Credostack. */
+  private async resolveVendorKind(): Promise<PanNsdlVendorKind | { vendorName: string }> {
+    const row = await this.vendorApiConfig.resolveActive(VENDOR_API_CODE.PAN_VERIFY);
+    if (!row) return 'credostack';
+    return mapPanNsdlVendorKind(row.vendorName) ?? { vendorName: row.vendorName };
+  }
+
   /**
    * Maps a Credostack PAN NSDL envelope (live or cached `nsdl_response`, including
    * rows cached from Tenacio before the switch) onto journey status. VERIFIED still requires pan valid + dobMatch + category Individual.
@@ -284,12 +356,6 @@ export class PanVerificationService {
     // Cached Tenacio rows say `status: 'success'` (with `success: false` on rejection).
     const succeeded = body.status === true || (body.status === 'success' && body.success !== false);
     if (!succeeded) {
-      if (isPanNsdlServiceDisabled(body)) {
-        this.logger.warn(
-          `PAN NSDL service disabled (requestId=${vendorRequestId ?? 'n/a'}). PAN stays unverified; customer journey continues.`,
-        );
-        return serviceDisabledResult(body);
-      }
       const vendorMsg = body.error?.message ?? 'Unknown vendor error';
       this.logger.warn(`Credostack returned non-success envelope: message=${vendorMsg}`);
       return {
@@ -340,27 +406,4 @@ export class PanVerificationService {
       note,
     };
   }
-}
-
-/** NSDL itself is switched off. PAN stays unverified; the customer journey continues. */
-function isPanNsdlServiceDisabled(body: unknown): boolean {
-  if (!body || typeof body !== 'object') return false;
-  const error = (body as CredostackPanNsdlResponse).error;
-  return (
-    error?.code?.trim().toUpperCase() === 'UPSTREAM_ERROR' &&
-    error.message?.trim().toLowerCase() === 'service disabled'
-  );
-}
-
-function serviceDisabledResult(body: unknown): PanVerificationResult {
-  const record = body && typeof body === 'object' ? (body as CredostackPanNsdlResponse) : null;
-  return {
-    panVerifiedStatus: PAN_VERIFIED.API_DISABLED,
-    nameMatch: false,
-    dobMatch: false,
-    panStatus: record?.data?.panStatus ?? null,
-    category: record?.data?.category ?? null,
-    vendorRequestId: record?.requestId ?? null,
-    note: 'PAN NSDL service disabled',
-  };
 }

@@ -12,7 +12,7 @@ import {
   type LoanCalculationSettingsResponse,
 } from '@/lib/api/eligibility';
 import { saveLoanSelection } from '@/lib/api/lead';
-import { CUSTOMER_EMAIL_JOURNEY_PATH, isLeadRejectedAndLocked } from '@/lib/api/customer-session';
+import { CUSTOMER_EMAIL_JOURNEY_PATH } from '@/lib/api/customer-session';
 import { saveEmailVerifyHandoff } from '@/lib/email-verify-handoff';
 import { CUSTOMER_LOAN_PURPOSE_OPTIONS } from '@/lib/loan-reasons';
 import { clearStoredLoanPurpose, readStoredLoanPurpose } from '@/lib/loan-purpose-selection';
@@ -155,12 +155,7 @@ export default function LoanSelectionPage() {
           return;
         }
         if (e instanceof ApiRequestError && e.statusCode === 403) {
-          const next = await refresh();
-          if (next.authenticated && isLeadRejectedAndLocked(next.lead)) {
-            router.replace('/thank-you-interest');
-            return;
-          }
-          setSettingsError('No pre-approved amount is available for your profile yet.');
+          router.replace('/thank-you-interest');
           return;
         }
         setSettingsError(e instanceof Error ? e.message : 'Unable to load loan settings.');
@@ -266,13 +261,7 @@ export default function LoanSelectionPage() {
       router.replace(CUSTOMER_EMAIL_JOURNEY_PATH);
     } catch (e) {
       if (e instanceof ApiRequestError && e.statusCode === 403) {
-        const next = await refresh();
-        if (next.authenticated && isLeadRejectedAndLocked(next.lead)) {
-          router.replace('/thank-you-interest');
-          return;
-        }
-        setSettingsError('No pre-approved amount is available for your profile yet.');
-        setIsSaving(false);
+        router.replace('/thank-you-interest');
         return;
       }
       setSettingsError(e instanceof Error ? e.message : 'Unable to save loan selection.');
