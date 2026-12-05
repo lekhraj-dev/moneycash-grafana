@@ -73,7 +73,7 @@ export function ReviewPill({
   tone = 'info',
 }: {
   children: ReactNode;
-  tone?: 'ok' | 'warn' | 'info';
+  tone?: 'ok' | 'warn' | 'info' | 'bad';
 }) {
   return (
     <span className={`pill pill-${tone}`}>

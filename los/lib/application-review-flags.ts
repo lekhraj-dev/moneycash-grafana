@@ -1,5 +1,11 @@
 import type { LosApplicationDetails } from '@/lib/api';
-import { buildApplicationWorkspaceAlertText, isApplicationRecordRejected, applicationRejectionHeadline } from '@/lib/application-workspace-status';
+import {
+  applicationRejectionHeadline,
+  buildApplicationWorkspaceAlertText,
+  formatApplicationStatusNote,
+  isApplicationDisbursalFailed,
+  isApplicationRecordRejected,
+} from '@/lib/application-workspace-status';
 import { parseInrNumber } from '@/lib/application-review-format';
 import { comparePan } from '@/lib/kyc-field-match';
 import { BANK_DETAIL_FAILED_LABEL, isBankDetailFailed } from '@/lib/penny-drop-grant-retry-eligibility';
@@ -52,11 +58,21 @@ export function buildReviewFlags(row: LosApplicationDetails, bureauPan?: string 
       title: BANK_DETAIL_FAILED_LABEL,
       detail: 'Penny-drop verification failed and the customer has no attempts remaining.',
     });
+  } else if (isApplicationDisbursalFailed(row)) {
+    flags.push({
+      icon: '✕',
+      title: 'Disbursal failed',
+      detail:
+        formatApplicationStatusNote(row.statusNote) ||
+        row.statusLabel ||
+        'Payout did not complete — application is not disbursed.',
+    });
   }
 
   const profile = row.lead.profile;
   const details = row.details;
   const bank = row.disbursement;
+  const statusCode = row.statusCode.toUpperCase();
 
   const processingFee = parseInrNumber(details?.processingFeeAmount ?? null);
   const gst = parseInrNumber(details?.gstAmount ?? null);
@@ -68,7 +84,12 @@ export function buildReviewFlags(row: LosApplicationDetails, bureauPan?: string 
     });
   }
 
-  if (bank?.accountNumber?.trim() && !bank.disbursedAt) {
+  if (
+    bank?.accountNumber?.trim() &&
+    !bank.disbursedAt &&
+    statusCode !== 'DISBURSAL_FAILED' &&
+    statusCode !== 'DISBURSAL_INPROCESS'
+  ) {
     flags.push({
       icon: '⌖',
       title: 'UTR not generated',

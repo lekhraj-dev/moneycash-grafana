@@ -25,6 +25,10 @@ import {
   formatCibilScoreLabel,
   truncateUuid,
 } from '@/lib/application-review-format';
+import {
+  formatApplicationStatusNote,
+  isApplicationDisbursalFailed,
+} from '@/lib/application-workspace-status';
 import { hasLosAadhaarRecord, isApplicationJourneyStepActive, isLosAadhaarKycComplete } from '@/lib/customer-journey';
 import {
   booleanMatchVerdict,
@@ -870,10 +874,19 @@ export function ReviewBankPanel({
   const hasBank = Boolean(bank?.accountNumber?.trim() || bank?.ifscCode?.trim());
   const attempts = row.pennyDropVerification;
   const latestNameScore = row.bankAccountAttempts?.[0]?.nameMatchScore ?? null;
-  const nameReviewPending = Boolean(row.nameMatchPendingReview) || row.statusCode.toUpperCase() === 'UNDER_REVIEW';
+  const statusCode = row.statusCode.toUpperCase();
+  const nameReviewPending = Boolean(row.nameMatchPendingReview) || statusCode === 'UNDER_REVIEW';
   const showGrant = row.canGrantPennyDropAttempt || canGrantPennyDropAttemptFromRow(row);
   const bankFailed = isBankDetailFailed(row);
-  const pending = hasBank && !bank?.disbursedAt;
+  const disbursalFailed = isApplicationDisbursalFailed(row);
+  const disbursalInProcess = statusCode === 'DISBURSAL_INPROCESS';
+  const disbursalNote = formatApplicationStatusNote(row.statusNote);
+  // Status wins over leftover loan_account.disbursed_at (failed payout with residual loan row).
+  const isDisbursed =
+    statusCode === 'DISBURSED' ||
+    statusCode === 'ACTIVE' ||
+    (Boolean(bank?.disbursedAt) && !disbursalFailed && !disbursalInProcess);
+  const pending = hasBank && !isDisbursed && !disbursalFailed && !disbursalInProcess;
 
   return (
     <ReviewCard
@@ -884,8 +897,12 @@ export function ReviewBankPanel({
       }
       title="Disbursement account"
       right={
-        row.nameMatchPendingReview || row.statusCode.toUpperCase() === 'UNDER_REVIEW' ? (
+        nameReviewPending ? (
           <ReviewPill tone="warn">Name match review</ReviewPill>
+        ) : disbursalFailed ? (
+          <ReviewPill tone="bad">Disbursal failed</ReviewPill>
+        ) : disbursalInProcess ? (
+          <ReviewPill tone="warn">Disbursal in process</ReviewPill>
         ) : !hasBank ? (
           bankFailed || showGrant ? (
             <ReviewPill tone="warn">{BANK_DETAIL_FAILED_LABEL}</ReviewPill>
@@ -968,9 +985,31 @@ export function ReviewBankPanel({
           />
           <ReviewField
             label="Disbursed at"
-            value={bank?.disbursedAt ? formatReviewDateTime(bank.disbursedAt) : 'Pending'}
-            tone={!bank?.disbursedAt ? 'flag' : undefined}
+            value={
+              disbursalFailed
+                ? bank?.disbursedAt
+                  ? formatReviewDateTime(bank.disbursedAt)
+                  : 'Not disbursed'
+                : bank?.disbursedAt
+                  ? formatReviewDateTime(bank.disbursedAt)
+                  : 'Pending'
+            }
+            tone={disbursalFailed || !bank?.disbursedAt ? 'flag' : undefined}
+            sub={
+              disbursalFailed
+                ? disbursalNote
+                  ? `Failed — ${disbursalNote}`
+                  : 'Payout did not complete'
+                : undefined
+            }
           />
+          {disbursalFailed ? (
+            <ReviewField
+              label="Disbursal status note"
+              value={disbursalNote || row.statusNote?.trim() || row.statusLabel || 'Disbursal failed'}
+              tone="flag"
+            />
+          ) : null}
         </div>
       )}
     </ReviewCard>

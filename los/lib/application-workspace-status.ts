@@ -2,6 +2,31 @@ import type { LosApplicationDetails } from '@/lib/api';
 import { buildWorkspaceAlertText, isWorkspaceRecordRejected } from '@/lib/workspace-alert';
 import { BANK_DETAIL_FAILED_LABEL, isBankDetailFailed, isPennyDropFailedNote } from '@/lib/penny-drop-grant-retry-eligibility';
 
+/** True when payout failed (status is DISBURSAL_FAILED — not a successful DISBURSED read). */
+export function isApplicationDisbursalFailed(row: Pick<LosApplicationDetails, 'statusCode'>): boolean {
+  return row.statusCode.toUpperCase() === 'DISBURSAL_FAILED';
+}
+
+/**
+ * Human-readable ops/vendor note for the application status.
+ * SCREAMING_SNAKE codes (e.g. ACCOUNT_NOT_DEBITED) become "Account not debited".
+ */
+export function formatApplicationStatusNote(note: string | null | undefined): string | null {
+  const raw = note?.trim();
+  if (!raw) return null;
+  if (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(raw)) {
+    return raw
+      .split('_')
+      .map((part, index) => {
+        const lower = part.toLowerCase();
+        if (index === 0) return lower.charAt(0).toUpperCase() + lower.slice(1);
+        return lower;
+      })
+      .join(' ');
+  }
+  return raw;
+}
+
 export function isApplicationRecordRejected(row: LosApplicationDetails): boolean {
   return (
     isWorkspaceRecordRejected(row.statusCode) ||
@@ -48,6 +73,14 @@ export function buildApplicationWorkspaceAlertText(row: LosApplicationDetails): 
 
   if (row.statusCode.toUpperCase() === 'PENNYDROP_FAILED' || isBankDetailFailed(row)) {
     return row.lead.rejectionReason?.label || BANK_DETAIL_FAILED_LABEL;
+  }
+
+  if (isApplicationDisbursalFailed(row)) {
+    return (
+      formatApplicationStatusNote(row.statusNote) ||
+      row.statusLabel ||
+      'Disbursal failed — the payout did not complete.'
+    );
   }
 
   return null;

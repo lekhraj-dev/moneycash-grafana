@@ -10,6 +10,8 @@ import {
 import {
   applicationRejectionHeadline,
   buildApplicationWorkspaceAlertText,
+  formatApplicationStatusNote,
+  isApplicationDisbursalFailed,
   isApplicationRecordRejected,
 } from '@/lib/application-workspace-status';
 import { isLosAadhaarKycComplete, type JourneyStep } from '@/lib/customer-journey';
@@ -34,9 +36,15 @@ export function ApplicationReviewHero({
   const profile = row.lead.profile;
   const customerEmail = row.email?.trim() || profile?.emailId?.trim() || '';
   const isRejected = isApplicationRecordRejected(row);
+  const disbursalFailed = isApplicationDisbursalFailed(row);
   const activeStep = journeySteps.find((step) => step.state === 'active');
-  const stageLabel = isRejected ? applicationRejectionHeadline(row) : (activeStep?.label ?? row.statusLabel);
+  const stageLabel = isRejected
+    ? applicationRejectionHeadline(row)
+    : disbursalFailed
+      ? row.statusLabel || 'Disbursal failed'
+      : (activeStep?.label ?? row.statusLabel);
   const alertText = buildApplicationWorkspaceAlertText(row);
+  const disbursalFailureNote = formatApplicationStatusNote(row.statusNote);
   const identityVerified = isApplicationIdentityVerified({
     kycStatus: row.kycStatus,
     panVerified: row.lead.panVerified ?? 0,
@@ -44,7 +52,7 @@ export function ApplicationReviewHero({
   });
 
   return (
-    <section className={`ar-hero${isRejected ? ' is-rejected' : ''}`}>
+    <section className={`ar-hero${isRejected ? ' is-rejected' : ''}${disbursalFailed ? ' is-disbursal-failed' : ''}`}>
       <div className="ar-hero-top">
         <div className="ah-av">{personInitials(profile?.fullName)}</div>
         <div className="ah-main">
@@ -52,6 +60,8 @@ export function ApplicationReviewHero({
             <div className="ah-name">{displayName}</div>
             {isRejected ? (
               <LosStatusPill code={row.lead.statusCode.toUpperCase().includes('REJECT') ? row.lead.statusCode : row.statusCode} label={applicationRejectionHeadline(row)} />
+            ) : disbursalFailed ? (
+              <LosStatusPill code={row.statusCode} label={row.statusLabel || 'Disbursal failed'} />
             ) : null}
           </div>
           <div className="ah-meta">
@@ -110,9 +120,13 @@ export function ApplicationReviewHero({
             </div>
           </div>
           <div className="ah-metric">
-            <div className="ah-mk">{isRejected ? 'Status' : 'Stage'}</div>
+            <div className="ah-mk">{isRejected || disbursalFailed ? 'Status' : 'Stage'}</div>
             <div className="ah-mv">
-              <span className={`ah-stage-pill${isRejected ? ' rejected' : ''}`}>{stageLabel}</span>
+              <span
+                className={`ah-stage-pill${isRejected ? ' rejected' : ''}${disbursalFailed ? ' failed' : ''}`}
+              >
+                {stageLabel}
+              </span>
             </div>
           </div>
         </div>
@@ -126,6 +140,18 @@ export function ApplicationReviewHero({
           <div>
             <strong>This application cannot proceed.</strong>
             <span>{alertText}</span>
+          </div>
+        </div>
+      ) : null}
+      {disbursalFailed ? (
+        <div className="ar-rejection-banner" role="status">
+          <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden>
+            <circle cx="12" cy="12" r="10" />
+            <path d="M12 8v4M12 16h.01" strokeLinecap="round" />
+          </svg>
+          <div>
+            <strong>Disbursal failed — funds were not paid out.</strong>
+            <span>{disbursalFailureNote || alertText || 'Payout did not complete.'}</span>
           </div>
         </div>
       ) : null}

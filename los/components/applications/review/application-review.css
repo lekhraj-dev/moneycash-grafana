@@ -1011,6 +1011,38 @@
   background: var(--accent);
 }
 
+.app-review .pill-bad {
+  background: rgba(231, 95, 95, 0.14);
+  color: #8d3434;
+  border-color: rgba(231, 95, 95, 0.28);
+}
+
+.app-review .pill-bad .pdot {
+  background: #ef4444;
+}
+
+.app-review .ar-hero.is-disbursal-failed {
+  border-color: rgba(231, 95, 95, 0.35);
+  box-shadow: 0 0 0 1px rgba(231, 95, 95, 0.08), var(--shadow);
+}
+
+.app-review .ar-hero.is-disbursal-failed::before {
+  content: '';
+  display: block;
+  height: 3px;
+  background: linear-gradient(90deg, #ef4444, rgba(239, 68, 68, 0.35));
+}
+
+.app-review .ar-hero .ah-stage-pill.failed {
+  background: rgba(231, 95, 95, 0.14);
+  border-color: rgba(231, 95, 95, 0.28);
+  color: #8d3434;
+}
+
+.app-review .ar-hero .ah-stage-pill.failed::before {
+  background: #ef4444;
+}
+
 .app-review .money {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
