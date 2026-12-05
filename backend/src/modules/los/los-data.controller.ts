@@ -54,6 +54,11 @@ import { LosBureauReportService } from './services/los-bureau-report.service';
 import { LosLeadReportService } from './services/los-lead-report.service';
 import { LosTransactionReportService } from './services/los-transaction-report.service';
 import { LosCicReportService } from './services/los-cic-report.service';
+import { LosRepaymentReportService } from './services/los-repayment-report.service';
+import {
+  REPAYMENT_REPORT_STATUS_FILTER_VALUES,
+  type RepaymentReportStatusFilter,
+} from '../../common/constants/repayment-report.constants';
 import { LosCibilPullSummaryService } from './services/los-cibil-pull-summary.service';
 import { LosCheckCibilService } from './services/los-check-cibil.service';
 import { AutoApproveService } from '../../common/loan/auto-approve.service';
@@ -648,6 +653,41 @@ function describeCicReportsExportFilters(query: ExportCicReportsQueryDto): strin
 }
 
 /**
+ * Repayment report filters (same keys as the LOS table's columns). `repaymentAt` is the required
+ * IST `from|to` repayment date range, matched against `loan_repayment.paid_at`; `paymentMode` is a comma-separated multi-select; `status` is
+ * COLLECTED (SUCCESS + PARTIAL), SUCCESS, PARTIAL or FAILED, and omitted means every status.
+ */
+export class ExportRepaymentReportsQueryDto {
+  @IsOptional() @IsString() @MaxLength(40) repaymentAt?: string;
+  @IsOptional() @IsString() @MaxLength(60) loan?: string;
+  @IsOptional() @IsString() @MaxLength(120) customer?: string;
+  @IsOptional() @IsString() @MaxLength(20) mobile?: string;
+  @IsOptional() @IsString() @MaxLength(120) email?: string;
+  @IsOptional() @IsString() @MaxLength(50) utr?: string;
+  @IsOptional() @IsString() @MaxLength(64) merchantTxnid?: string;
+  @IsOptional() @IsString() @MaxLength(64) transactionId?: string;
+  @IsOptional() @IsString() @MaxLength(120) paymentMode?: string;
+  @IsOptional() @IsIn(REPAYMENT_REPORT_STATUS_FILTER_VALUES) status?: RepaymentReportStatusFilter;
+}
+
+export class ListRepaymentReportsQueryDto extends ExportRepaymentReportsQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) pageSize?: number;
+  @IsOptional() @IsString() @MaxLength(40) sortBy?: string;
+  @IsOptional() @IsIn(['asc', 'desc']) sortDir?: 'asc' | 'desc';
+}
+
+function describeRepaymentReportsExportFilters(query: ExportRepaymentReportsQueryDto): string | null {
+  return joinExportFilterSummary(
+    Object.entries(query).map(([key, value]) => {
+      if (!value) return null;
+      if (key === 'repaymentAt') return `repaid ${cleanExportRangeValue(value)}`;
+      return `${key} ${cleanExportFilterValue(value, 60)}`;
+    }),
+  );
+}
+
+/**
  * CIBIL pull summary. `pulledAt` is a required ISO `from|to` datetime range (IST).
  * `provider` narrows the vendor name. Each row is one provider's hit totals.
  */
@@ -693,6 +733,7 @@ export class LosDataController {
     private readonly losLeadReport: LosLeadReportService,
     private readonly losTransactionReport: LosTransactionReportService,
     private readonly losCicReport: LosCicReportService,
+    private readonly losRepaymentReport: LosRepaymentReportService,
     private readonly losCibilPullSummary: LosCibilPullSummaryService,
     private readonly losCheckCibil: LosCheckCibilService,
     private readonly autoApprove: AutoApproveService,
@@ -848,6 +889,34 @@ export class LosDataController {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     await this.losCicReport.exportCicReportsWorkbook(query, res);
+  }
+
+  @Get('repayment-reports')
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_VIEW)
+  @ApiOperation({
+    summary: 'List loan repayment transactions in a repayment date range for LOS Reports',
+    description:
+      'One row per repayment transaction. Requires a repaymentAt range (IST), matched against loan_repayment.paid_at; returns no rows without it. Internal-testing leads are excluded. summary totals the whole filtered set.',
+  })
+  repaymentReports(@Query() query: ListRepaymentReportsQueryDto) {
+    return this.losRepaymentReport.listRepaymentReports(query);
+  }
+
+  @Get('repayment-reports/export')
+  @RequireLosPermission(LOS_PERMISSIONS.REPORTS_EXPORT)
+  @ApiOperation({
+    summary: 'Download the filtered repayment report as an Excel workbook (.xlsx)',
+    description: 'Requires a repaymentAt range (IST). Rows and filters match the LOS table.',
+  })
+  async repaymentReportsExport(
+    @Query() query: ExportRepaymentReportsQueryDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const filename = buildFilteredExportFilename(
+      'Repayment report',
+      describeRepaymentReportsExportFilters(query),
+    );
+    await this.losRepaymentReport.exportRepaymentReportsWorkbook(query, res, filename);
   }
 
   @Get('cibil-pull-summary')
