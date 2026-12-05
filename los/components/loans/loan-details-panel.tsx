@@ -659,6 +659,10 @@ function FeeStack({ row }: { row: LosLoanDetails }) {
   );
 }
 
+function roundMoney2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
 function WaiverCard({
   row,
   onSaved,
@@ -667,7 +671,17 @@ function WaiverCard({
   onSaved: (next: LosLoanDetails) => void;
 }) {
   const canWaive = useLosPermission(LOS_PERMISSIONS.LOANS_WAIVE_CHARGES);
-  const maxWaiver = Math.max(0, Math.round((Number(row.penalAmount) + Number(row.overdueInterestInr)) * 100) / 100);
+  const penal = Number(row.penalAmount) || 0;
+  const overdueInterest = Number(row.overdueInterestInr) || 0;
+  const negotiable = roundMoney2(Math.max(0, penal + overdueInterest));
+  const paid = Number(row.totalPaidAmount) || 0;
+  const appliedWaiver = Number(row.waivedAmountInr) || 0;
+  const fullPayable = roundMoney2(
+    row.amountDueToday != null
+      ? (Number(row.amountDueToday) || 0) + appliedWaiver
+      : (Number(row.totalRepaymentAmount) || 0) + overdueInterest + penal,
+  );
+  const maxWaiver = roundMoney2(Math.min(negotiable, Math.max(0, fullPayable - paid)));
   const [amount, setAmount] = useState(row.waivedAmountInr ?? '0.00');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -675,6 +689,14 @@ function WaiverCard({
   useEffect(() => {
     setAmount(row.waivedAmountInr ?? '0.00');
   }, [row.waivedAmountInr]);
+
+  const draftWaiver = roundMoney2(
+    Math.min(maxWaiver, Math.max(0, Number.parseFloat(amount) || 0)),
+  );
+  const minCollect = roundMoney2(Math.max(0, fullPayable - draftWaiver));
+  const remainingMinCollect = roundMoney2(Math.max(0, minCollect - paid));
+  const remainingMaxCollect = roundMoney2(Math.max(0, fullPayable - paid));
+  const willSettleOnSave = draftWaiver > 0.009 && remainingMinCollect <= 0.01;
 
   const save = async () => {
     const token = getToken();
@@ -685,6 +707,10 @@ function WaiverCard({
     const n = Number.parseFloat(amount);
     if (!Number.isFinite(n) || n < 0) {
       setError('Enter a waiver of ₹0 or more.');
+      return;
+    }
+    if (n > maxWaiver + 0.009) {
+      setError(`Waiver cannot exceed ₹${maxWaiver.toFixed(2)}.`);
       return;
     }
     setBusy(true);
@@ -738,29 +764,46 @@ function WaiverCard({
       subtitle={`Waive any amount of penal + overdue interest (max ${formatINRExact(String(maxWaiver.toFixed(2)))}). Principal and tenure interest stay due.`}
     >
       {canWaive ? (
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="flex min-w-[10rem] flex-col gap-1">
-            <span className="text-[0.62rem] font-extrabold uppercase tracking-[0.12em] text-brand-muted">
-              Waive amount
-            </span>
-            <input
-              type="number"
-              min={0}
-              max={maxWaiver}
-              step="0.01"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              className="h-10 rounded-[10px] border border-[rgba(23,44,113,0.14)] bg-white px-3 text-[0.9rem] font-bold text-brand-navy"
-            />
-          </label>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void save()}
-            className="h-10 cursor-pointer rounded-[10px] border border-[rgba(79,70,229,0.28)] bg-[rgba(79,70,229,0.08)] px-4 text-[0.8rem] font-extrabold text-[#3730a3] disabled:opacity-60"
-          >
-            {busy ? 'Saving…' : 'Save waiver'}
-          </button>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex min-w-[10rem] flex-col gap-1">
+              <span className="text-[0.62rem] font-extrabold uppercase tracking-[0.12em] text-brand-muted">
+                Waive amount
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={maxWaiver}
+                step="0.01"
+                value={amount}
+                onChange={(event) => setAmount(event.target.value)}
+                className="h-10 rounded-[10px] border border-[rgba(23,44,113,0.14)] bg-white px-3 text-[0.9rem] font-bold text-brand-navy"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void save()}
+              className="h-10 cursor-pointer rounded-[10px] border border-[rgba(79,70,229,0.28)] bg-[rgba(79,70,229,0.08)] px-4 text-[0.8rem] font-extrabold text-[#3730a3] disabled:opacity-60"
+            >
+              {busy
+                ? 'Saving…'
+                : willSettleOnSave
+                  ? 'Save waiver & settle'
+                  : 'Save waiver'}
+            </button>
+          </div>
+          <p className="m-0 text-[0.78rem] font-semibold text-brand-muted">
+            {willSettleOnSave ? (
+              <>Payments already cover the post-waiver bill — saving will mark this loan SETTLED.</>
+            ) : (
+              <>
+                Collect at least {formatINRExact(String(remainingMinCollect.toFixed(2)))}. Customer may
+                pay up to {formatINRExact(String(remainingMaxCollect.toFixed(2)))}; paying more reduces
+                the waiver.
+              </>
+            )}
+          </p>
         </div>
       ) : (
         <p className="m-0 text-[0.8rem] font-semibold text-brand-muted">Only Admin can waive charges.</p>

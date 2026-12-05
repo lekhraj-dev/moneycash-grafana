@@ -12,9 +12,14 @@ import {
   decimalToNumber,
   type DecimalLike,
 } from '../loan/loan-calculation.util';
-import { billDueNowAfterWaiverInr, waivedAmountFromLoan } from '../loan/loan-charge-waiver.util';
+import {
+  adjustedWaiverGivenPaymentsInr,
+  billDueNowAfterWaiverInr,
+  waivedAmountFromLoan,
+} from '../loan/loan-charge-waiver.util';
 import {
   remainingDueInr,
+  roundInr2,
   shouldCloseLoanAfterPayment,
   sumSuccessfulRepaymentsInr,
 } from '../loan/loan-repayment-outstanding.util';
@@ -147,29 +152,20 @@ export class SettleEasebuzzRepaymentService {
       principal != null
         ? await this.bounceChargeTiers.resolveChargeForAmount(principal, overdueDays)
         : 0;
+    const storedWaiverInr = waivedAmountFromLoan(loanStatus?.waivedAmount);
     const bill =
       due != null
         ? billDueNowAfterWaiverInr({
             amountDueBeforePenal: due.amountDue,
             penalInr: bounceFeeInr,
             overdueInterestInr: due.overdueInterestAmount,
-            waivedAmountInr: waivedAmountFromLoan(loanStatus?.waivedAmount),
+            waivedAmountInr: storedWaiverInr,
           })
         : null;
-    const billDueNow = bill?.billDueNow ?? paidThis;
-    const closeStatusName = closeLoanStatusName(bill?.appliedWaiverInr ?? 0);
-
-    const closedStatus =
-      (await this.prisma.client.loanStatus.findFirst({
-        where: { name: closeStatusName, isActive: true },
-        select: { id: true },
-      })) ??
-      (closeStatusName === LOAN_STATUS.SETTLED
-        ? await this.prisma.client.loanStatus.findFirst({
-            where: { name: LOAN_STATUS.CLOSED, isActive: true },
-            select: { id: true },
-          })
-        : null);
+    const fullPayableInr = bill?.fullPayableInr ?? paidThis;
+    const negotiableInr = bill?.negotiableInr ?? 0;
+    // Hard cap: never settle more than full payable − already paid (gateway may overshoot).
+    // Close status is resolved inside the transaction after waiver is adjusted to payments.
 
     const lockKey = `customer:repay-settle:${vendorRef}`;
     const lockToken = randomUUID();
@@ -241,11 +237,46 @@ export class SettleEasebuzzRepaymentService {
         }
 
         const paidBefore = await sumSuccessfulRepaymentsInr(tx, input.loan.id);
-        remainingAfterInr = remainingDueInr(billDueNow, paidBefore + paidThis);
+        const maxAcceptable = Math.max(0, roundInr2(fullPayableInr - paidBefore));
+        let settleAmount = paidThis;
+        if (settleAmount > maxAcceptable + 0.009) {
+          this.logger.warn(
+            `[repay-settle] clamping amount loan=${input.loan.loanNumber} paid=${settleAmount} max=${maxAcceptable}`,
+          );
+          settleAmount = maxAcceptable;
+        }
+        if (!(settleAmount > 0)) {
+          throw new Error('invalid_settle_amount');
+        }
+        const settleAmountInr = settleAmount.toFixed(2);
+        const paidAfter = roundInr2(paidBefore + settleAmount);
+        const adjustedWaiverInr = adjustedWaiverGivenPaymentsInr(
+          fullPayableInr,
+          negotiableInr,
+          paidAfter,
+          storedWaiverInr,
+        );
+        const billAfterAdjust = roundInr2(fullPayableInr - adjustedWaiverInr);
+        remainingAfterInr = remainingDueInr(billAfterAdjust, paidAfter);
         const closesLoan = shouldCloseLoanAfterPayment(remainingAfterInr);
         repaymentStatus = closesLoan
           ? LOAN_REPAYMENT_STATUS.SUCCESS
           : LOAN_REPAYMENT_STATUS.PARTIAL;
+
+        const closeStatusName = closeLoanStatusName(adjustedWaiverInr);
+        const closedStatus =
+          closesLoan
+            ? (await tx.loanStatus.findFirst({
+                where: { name: closeStatusName, isActive: true },
+                select: { id: true },
+              })) ??
+              (closeStatusName === LOAN_STATUS.SETTLED
+                ? await tx.loanStatus.findFirst({
+                    where: { name: LOAN_STATUS.CLOSED, isActive: true },
+                    select: { id: true },
+                  })
+                : null)
+            : null;
 
         await tx.$executeRaw`
           INSERT INTO loan_repayment (
@@ -264,7 +295,7 @@ export class SettleEasebuzzRepaymentService {
           ) VALUES (
             ${repaymentUuid},
             ${input.loan.id},
-            ${amountInr},
+            ${settleAmountInr},
             ${paymentMode},
             ${repaymentStatus},
             ${input.bankRef.trim().slice(0, 50)},
@@ -276,6 +307,16 @@ export class SettleEasebuzzRepaymentService {
             ${new Date()}
           )
         `;
+
+        await tx.loanAccount.update({
+          where: { id: input.loan.id },
+          data: {
+            waivedAmount: adjustedWaiverInr.toFixed(2),
+            ...(adjustedWaiverInr > 0.009
+              ? {}
+              : { waivedByUserId: null, waivedAt: null }),
+          },
+        });
 
         if (closesLoan && !closedStatus) {
           this.logger.error('[repay-settle] CLOSED loan status missing');
@@ -293,6 +334,7 @@ export class SettleEasebuzzRepaymentService {
             data: {
               loanStatusId: closedStatus.id,
               closedAt: paidAt,
+              waivedAmount: adjustedWaiverInr.toFixed(2),
               ...(bookedInterest != null ? { interestAmount: bookedInterest.toFixed(2) } : {}),
               ...(bookedRepayable != null
                 ? { totalRepaymentAmount: bookedRepayable.toFixed(2) }

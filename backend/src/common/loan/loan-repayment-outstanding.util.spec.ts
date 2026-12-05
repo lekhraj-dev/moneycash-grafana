@@ -49,6 +49,41 @@ describe('loan-repayment-outstanding', () => {
     assert.equal('error' in result, true);
   });
 
+  it('allows paying above the post-waiver minimum up to full payable remaining', () => {
+    // min remaining 25500, full remaining 27200 (waiver 1700)
+    assert.deepEqual(
+      resolveRequestedPayAmount({
+        requestedAmountInr: 26_100,
+        remainingInr: 25_500,
+        maxRemainingInr: 27_200,
+        minPayAmountInr: 100,
+      }),
+      { amountInr: 26_100, isFullPayoff: true },
+    );
+    assert.deepEqual(
+      resolveRequestedPayAmount({
+        requestedAmountInr: 27_200,
+        remainingInr: 25_500,
+        maxRemainingInr: 27_200,
+        minPayAmountInr: 100,
+      }),
+      { amountInr: 27_200, isFullPayoff: true },
+    );
+  });
+
+  it('rejects amounts above the full payable remaining', () => {
+    const result = resolveRequestedPayAmount({
+      requestedAmountInr: 27_500,
+      remainingInr: 25_500,
+      maxRemainingInr: 27_200,
+      minPayAmountInr: 100,
+    });
+    assert.equal('error' in result, true);
+    if ('error' in result) {
+      assert.match(result.error, /27500|27200|cannot exceed/i);
+    }
+  });
+
   it('rejects a partial when remaining is below the minimum — full remaining only', () => {
     const result = resolveRequestedPayAmount({
       requestedAmountInr: 80,

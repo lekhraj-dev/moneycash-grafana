@@ -2,13 +2,15 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import type { Prisma } from '@prisma/client';
 import type { Response } from 'express';
 import { APPLICATION_STATUS } from '../../../common/constants/application.constants';
-import { isClosedLoanStatus, LOAN_STATUS } from '../../../common/constants/loan.constants';
+import { closeLoanStatusName, isClosedLoanStatus, LOAN_STATUS } from '../../../common/constants/loan.constants';
+import { LEAD_STATUS } from '../../../common/constants/lead.constants';
 import { mapEasebuzzTransferLog } from '../../../common/easebuzz/easebuzz-transfer-log.util';
 import { KycFilesService } from '../../../common/kyc/kyc-files.service';
 import {
   calendarDaysBetween,
   computeAmountDueNowInr,
   computeInterestAmountInr,
+  computeTenureDays,
   resolveContractedTenureDays,
   decimalToNumber,
   istCalendarDateUtc,
@@ -17,14 +19,28 @@ import { loadRepayCoolingPeriodDays } from '../../../common/loan/repay-cooling-p
 import {
   computePenalChargeInr,
   daysToMaturityIst,
+  isRepaymentPastDue,
   overdueDaysFromMaturity,
 } from '../../../common/loan/bounce-charge.util';
 import { BounceChargeTierResolverService } from '../../../common/loan/bounce-charge-tier.resolver';
-import { billDueNowAfterWaiverInr, waivedAmountFromLoan } from '../../../common/loan/loan-charge-waiver.util';
+import { canDeactivateConvertedLeadForReapply } from '../../../common/loan/customer-open-loan.util';
+import {
+  billDueNowAfterWaiverInr,
+  maxWaiverGivenPaymentsInr,
+  waivedAmountFromLoan,
+} from '../../../common/loan/loan-charge-waiver.util';
 import { CustomerTypeService } from '../../../common/customer-type/customer-type.service';
 import { resolveEffectiveLoanStatus } from '../../../common/loan/effective-loan-status.util';
-import { roundInr2 } from '../../../common/loan/loan-repayment-outstanding.util';
-import { isCollectedRepaymentStatus } from '../../../common/constants/loan-repayment.constants';
+import {
+  remainingDueInr,
+  roundInr2,
+  shouldCloseLoanAfterPayment,
+  sumSuccessfulRepaymentsInr,
+} from '../../../common/loan/loan-repayment-outstanding.util';
+import {
+  isCollectedRepaymentStatus,
+  LOAN_REPAYMENT_STATUS,
+} from '../../../common/constants/loan-repayment.constants';
 import { computeFeeAmountsFromLoanDetail } from '../../../common/loan/loan-disbursement-view.util';
 import { NocLetterService } from '../../../common/noc/noc-letter.service';
 import { kfsLenderCodesFromFilter, nbfcPartnerFromCode } from '../../../common/constants/loan-document.constants';
@@ -949,8 +965,8 @@ export class LosLoanService {
   }
 
   async waiveCharges(loanUuid: string, waivedAmountInr: number, userId: string) {
-    const waived = roundInr2(waivedAmountInr);
-    if (!Number.isFinite(waived) || waived < 0) {
+    const waivedRequested = roundInr2(waivedAmountInr);
+    if (!Number.isFinite(waivedRequested) || waivedRequested < 0) {
       throw new BadRequestException('Enter a waiver amount of ₹0 or more.');
     }
 
@@ -965,6 +981,7 @@ export class LosLoanService {
         disbursedAt: true,
         loanMaturityDate: true,
         loanStatus: { select: { name: true, displayName: true } },
+        application: { select: { leadId: true } },
       },
     });
     if (!loan) {
@@ -980,7 +997,8 @@ export class LosLoanService {
       loanMaturityDate: loan.loanMaturityDate,
       closedAt: loan.closedAt,
     });
-    const pastDue = effectiveStatus.code === LOAN_STATUS.OVERDUE;
+    const pastDue =
+      effectiveStatus.code === LOAN_STATUS.OVERDUE || isRepaymentPastDue(loan.loanMaturityDate);
     const overdueDays = pastDue
       ? Math.max(overdueDaysFromMaturity(loan.loanMaturityDate), 1)
       : 0;
@@ -989,16 +1007,34 @@ export class LosLoanService {
     if (principal == null || dailyRate == null) {
       throw new BadRequestException('Unable to compute overdue charges for this loan.');
     }
+    const coolingPeriodDays = await loadRepayCoolingPeriodDays(this.prisma.client);
+    const due = computeAmountDueNowInr(principal, dailyRate, loan.disbursedAt, {
+      coolingPeriodDays,
+      tenureDays: computeTenureDays(loan.disbursedAt, loan.loanMaturityDate),
+      overdueDays,
+    });
     const penal = await this.bounceChargeTiers.loadPenalConfig();
     const penalAmount = computePenalChargeInr(principal, overdueDays, penal);
-    const overdueInterestInr =
-      overdueDays > 0 ? computeInterestAmountInr(principal, dailyRate, overdueDays) : 0;
-    const maxWaiver = roundInr2(penalAmount + overdueInterestInr);
-    if (waived > maxWaiver + 0.009) {
+    const billPreview = billDueNowAfterWaiverInr({
+      amountDueBeforePenal: due.amountDue,
+      penalInr: penalAmount,
+      overdueInterestInr: due.overdueInterestAmount,
+      waivedAmountInr: waivedRequested,
+    });
+    const totalPaid = await sumSuccessfulRepaymentsInr(this.prisma.client, loan.id);
+    const maxWaiver = maxWaiverGivenPaymentsInr(
+      billPreview.fullPayableInr,
+      billPreview.negotiableInr,
+      totalPaid,
+    );
+    if (waivedRequested > maxWaiver + 0.009) {
       throw new BadRequestException(
-        `Waiver cannot exceed penal + overdue interest (₹${maxWaiver.toFixed(2)}).`,
+        totalPaid > 0.009
+          ? `Waiver cannot exceed unpaid overdue charges (₹${maxWaiver.toFixed(2)}) given ₹${totalPaid.toFixed(2)} already paid.`
+          : `Waiver cannot exceed penal + overdue interest (₹${maxWaiver.toFixed(2)}).`,
       );
     }
+    const waived = roundInr2(Math.min(waivedRequested, maxWaiver));
 
     let waivedByUserId: bigint | null = null;
     try {
@@ -1007,21 +1043,93 @@ export class LosLoanService {
       throw new BadRequestException('Signed-in LOS user is invalid.');
     }
 
+    const bill = billDueNowAfterWaiverInr({
+      amountDueBeforePenal: due.amountDue,
+      penalInr: penalAmount,
+      overdueInterestInr: due.overdueInterestAmount,
+      waivedAmountInr: waived,
+    });
+    const remaining = remainingDueInr(bill.billDueNow, totalPaid);
+    const closesLoan = shouldCloseLoanAfterPayment(remaining);
+    const closeStatusName = closeLoanStatusName(bill.appliedWaiverInr);
+    const closedStatus = closesLoan
+      ? (await this.prisma.client.loanStatus.findFirst({
+          where: { name: closeStatusName, isActive: true },
+          select: { id: true },
+        })) ??
+        (closeStatusName === LOAN_STATUS.SETTLED
+          ? await this.prisma.client.loanStatus.findFirst({
+              where: { name: LOAN_STATUS.CLOSED, isActive: true },
+              select: { id: true },
+            })
+          : null)
+      : null;
+    if (closesLoan && !closedStatus) {
+      throw new BadRequestException(`${closeStatusName} loan status is not configured.`);
+    }
+
     const now = new Date();
-    await this.prisma.client.loanAccount.update({
-      where: { id: loan.id },
-      data:
-        waived > 0.009
-          ? {
-              waivedAmount: waived.toFixed(2),
-              waivedByUserId,
-              waivedAt: now,
-            }
-          : {
-              waivedAmount: '0.00',
-              waivedByUserId: null,
-              waivedAt: null,
-            },
+    const latestPaid = closesLoan
+      ? await this.prisma.client.loanRepayment.findFirst({
+          where: {
+            loanAccountId: loan.id,
+            status: { in: [LOAN_REPAYMENT_STATUS.SUCCESS, LOAN_REPAYMENT_STATUS.PARTIAL] },
+          },
+          orderBy: { paidAt: 'desc' },
+          select: { paidAt: true, gatewayTxnAt: true },
+        })
+      : null;
+    const closedAt = latestPaid?.gatewayTxnAt ?? latestPaid?.paidAt ?? now;
+
+    await this.prisma.client.$transaction(async (tx) => {
+      await tx.loanAccount.update({
+        where: { id: loan.id },
+        data:
+          waived > 0.009
+            ? {
+                waivedAmount: waived.toFixed(2),
+                waivedByUserId,
+                waivedAt: now,
+                ...(closesLoan && closedStatus
+                  ? {
+                      loanStatusId: closedStatus.id,
+                      closedAt,
+                      interestAmount: due.interestAmount.toFixed(2),
+                      totalRepaymentAmount: roundInr2(principal + due.interestAmount).toFixed(2),
+                    }
+                  : {}),
+              }
+            : {
+                waivedAmount: '0.00',
+                waivedByUserId: null,
+                waivedAt: null,
+                ...(closesLoan && closedStatus
+                  ? {
+                      loanStatusId: closedStatus.id,
+                      closedAt,
+                      interestAmount: due.interestAmount.toFixed(2),
+                      totalRepaymentAmount: roundInr2(principal + due.interestAmount).toFixed(2),
+                    }
+                  : {}),
+              },
+      });
+
+      if (closesLoan) {
+        await tx.loanRepayment.updateMany({
+          where: { loanAccountId: loan.id, status: LOAN_REPAYMENT_STATUS.PARTIAL },
+          data: { status: LOAN_REPAYMENT_STATUS.SUCCESS },
+        });
+        const lead = await tx.lead.findUnique({
+          where: { id: loan.application.leadId },
+          select: { id: true, isActive: true, leadStatus: { select: { name: true } } },
+        });
+        if (lead?.leadStatus.name === LEAD_STATUS.CONVERTED && lead.isActive) {
+          const mayReapply = await canDeactivateConvertedLeadForReapply(tx, lead.id);
+          if (mayReapply) {
+            await tx.lead.update({ where: { id: lead.id }, data: { isActive: false } });
+          }
+        }
+      }
     });
 
     return this.getLoanDetails(loan.uuid);

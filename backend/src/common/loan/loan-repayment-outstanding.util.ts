@@ -42,18 +42,44 @@ export type ResolvedPayAmount = {
 };
 
 /**
- * Full payoff (omit amount, or amount equals remaining) is always allowed.
- * Partial must be ≥ min (unless remaining itself is below min — then only full remaining is allowed)
- * and strictly less than remaining.
+ * Default (omit amount) pays `remainingInr` — the post-waiver minimum still due.
+ * Optional `maxRemainingInr` (full payable − paid) lets the customer pay more than the
+ * post-waiver minimum up to the hard ceiling; that extra reduces the stored waiver on settle.
+ * Partial must be ≥ min (unless remaining itself is below min — then only full min remaining).
  */
 export function resolveRequestedPayAmount(input: {
   requestedAmountInr: number | null | undefined;
+  /** Remaining to post-waiver minimum collect (default Pay Now amount). */
   remainingInr: number;
+  /** Hard cap: remaining to full payable before waiver. Defaults to remainingInr. */
+  maxRemainingInr?: number;
   minPayAmountInr: number;
 }): ResolvedPayAmount | { error: string } {
   const remaining = roundInr2(input.remainingInr);
-  if (!(remaining > 0)) {
+  const maxRemaining = roundInr2(
+    input.maxRemainingInr != null && Number.isFinite(input.maxRemainingInr)
+      ? Math.max(remaining, input.maxRemainingInr)
+      : remaining,
+  );
+  if (!(maxRemaining > 0) && !(remaining > 0)) {
     return { error: 'Nothing due on this loan right now.' };
+  }
+  // Nothing left on the post-waiver bill, but full payable still has headroom — allow opt-in only via request.
+  if (!(remaining > 0) && maxRemaining > 0) {
+    const requestedRaw = input.requestedAmountInr;
+    if (requestedRaw == null || !Number.isFinite(requestedRaw)) {
+      return { error: 'Nothing due on this loan right now.' };
+    }
+    const requested = roundInr2(requestedRaw);
+    if (!(requested > 0)) {
+      return { error: 'Enter an amount greater than zero.' };
+    }
+    if (requested > maxRemaining && !amountsMatchInrNumber(requested, maxRemaining)) {
+      return {
+        error: `Amount cannot exceed the remaining balance of ₹${maxRemaining.toFixed(2)}.`,
+      };
+    }
+    return { amountInr: Math.min(requested, maxRemaining), isFullPayoff: true };
   }
 
   const requestedRaw = input.requestedAmountInr;
@@ -65,11 +91,17 @@ export function resolveRequestedPayAmount(input: {
   if (!(requested > 0)) {
     return { error: 'Enter an amount greater than zero.' };
   }
-  if (requested > remaining && !amountsMatchInrNumber(requested, remaining)) {
-    return { error: `Amount cannot exceed the remaining balance of ₹${remaining.toFixed(2)}.` };
+  if (requested > maxRemaining && !amountsMatchInrNumber(requested, maxRemaining)) {
+    return {
+      error: `Amount cannot exceed the remaining balance of ₹${maxRemaining.toFixed(2)}.`,
+    };
   }
-  if (amountsMatchInrNumber(requested, remaining)) {
-    return { amountInr: remaining, isFullPayoff: true };
+  // At or above post-waiver remaining → closes (may shrink waiver if above min).
+  if (requested + 0.009 >= remaining) {
+    return {
+      amountInr: Math.min(requested, maxRemaining),
+      isFullPayoff: true,
+    };
   }
 
   const minPay = Math.max(0, roundInr2(input.minPayAmountInr));

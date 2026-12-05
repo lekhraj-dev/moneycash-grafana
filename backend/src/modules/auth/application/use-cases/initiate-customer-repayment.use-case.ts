@@ -33,7 +33,11 @@ import {
   computeTenureDays,
   decimalToNumber,
 } from '../../../../common/loan/loan-calculation.util';
-import { billDueNowAfterWaiverInr, waivedAmountFromLoan } from '../../../../common/loan/loan-charge-waiver.util';
+import {
+  adjustedWaiverGivenPaymentsInr,
+  billDueNowAfterWaiverInr,
+  waivedAmountFromLoan,
+} from '../../../../common/loan/loan-charge-waiver.util';
 import {
   isRepaymentPastDue,
   overdueDaysFromMaturity,
@@ -202,19 +206,23 @@ export class InitiateCustomerRepaymentUseCase {
       principal,
       overdueDays,
     );
+    const storedWaiverInr = waivedAmountFromLoan(loan.waivedAmount);
     const bill = billDueNowAfterWaiverInr({
       amountDueBeforePenal: due.amountDue,
       penalInr: bounceFeeInr,
       overdueInterestInr: due.overdueInterestAmount,
-      waivedAmountInr: waivedAmountFromLoan(loan.waivedAmount),
+      waivedAmountInr: storedWaiverInr,
     });
     const billDueNow = bill.billDueNow;
+    const fullPayableInr = bill.fullPayableInr;
     const totalPaid = await sumSuccessfulRepaymentsInr(this.prisma.client, loan.id);
     const remaining = remainingDueInr(billDueNow, totalPaid);
+    const maxRemaining = remainingDueInr(fullPayableInr, totalPaid);
     const minPayAmountInr = await this.settings.loadMinPayAmountInr();
     const resolved = resolveRequestedPayAmount({
       requestedAmountInr,
       remainingInr: remaining,
+      maxRemainingInr: maxRemaining,
       minPayAmountInr,
     });
     if ('error' in resolved) {
@@ -361,10 +369,18 @@ export class InitiateCustomerRepaymentUseCase {
       }
     }
 
-    const remainingAfter = remainingDueInr(billDueNow, totalPaid + totalDue);
+    const paidAfter = totalPaid + totalDue;
+    const adjustedWaiverInr = adjustedWaiverGivenPaymentsInr(
+      fullPayableInr,
+      bill.negotiableInr,
+      paidAfter,
+      storedWaiverInr,
+    );
+    const billAfterAdjust = fullPayableInr - adjustedWaiverInr;
+    const remainingAfter = remainingDueInr(billAfterAdjust, paidAfter);
     const closesLoan = shouldCloseLoanAfterPayment(remainingAfter);
 
-    const closeStatusName = closeLoanStatusName(bill.appliedWaiverInr);
+    const closeStatusName = closeLoanStatusName(adjustedWaiverInr);
     const closedStatus = closesLoan
       ? (await this.prisma.client.loanStatus.findFirst({
           where: { name: closeStatusName, isActive: true },
@@ -425,6 +441,17 @@ export class InitiateCustomerRepaymentUseCase {
         )
       `;
 
+      // Sync waiver downward when customer pays above the post-waiver minimum.
+      await tx.loanAccount.update({
+        where: { id: loan.id },
+        data: {
+          waivedAmount: adjustedWaiverInr.toFixed(2),
+          ...(adjustedWaiverInr > 0.009
+            ? {}
+            : { waivedByUserId: null, waivedAt: null }),
+        },
+      });
+
       if (closesLoan && closedStatus) {
         const bookedRepayable = Math.round((principal + due.interestAmount) * 100) / 100;
         await tx.loanAccount.update({
@@ -434,6 +461,7 @@ export class InitiateCustomerRepaymentUseCase {
             closedAt: paidAt,
             interestAmount: due.interestAmount.toFixed(2),
             totalRepaymentAmount: bookedRepayable.toFixed(2),
+            waivedAmount: adjustedWaiverInr.toFixed(2),
           },
         });
 
