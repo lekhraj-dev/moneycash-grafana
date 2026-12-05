@@ -332,7 +332,11 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
   const steps: JourneyStep[] = stageIdsForRow.map((stage) =>
     step(
       stage.id,
-      stage.label,
+      stage.id === 'disbursed' && disbursalFailed
+        ? row.statusLabel || 'Disbursal failed'
+        : stage.id === 'disbursed' && disbursalInProcess
+          ? row.statusLabel || 'Disbursal in process'
+          : stage.label,
       doneById[stage.id] ?? false,
       failedById[stage.id] ?? false,
       detailById[stage.id],
