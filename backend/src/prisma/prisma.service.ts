@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
+import { REPLICA_DISCONNECT_GRACE_MS } from '../common/constants/app.constants';
 import {
   createPrismaClient,
   createReplicaPrismaClient,
@@ -82,7 +83,13 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     const toClose = this.replicaClient;
     this.replicaClient = null;
     this.replicaReads = null;
-    void toClose?.$disconnect().catch(() => undefined);
+    // Close later, not now: sibling queries (e.g. Promise.all in LOS lists) may still be
+    // running on this pool, and ending it immediately fails them with 45037 "pool is ending".
+    if (toClose) {
+      setTimeout(() => {
+        void toClose.$disconnect().catch(() => undefined);
+      }, REPLICA_DISCONNECT_GRACE_MS).unref();
+    }
   }
 
   private wrapReplicaReads(replica: PrismaClient | null): PrismaClient | null {
