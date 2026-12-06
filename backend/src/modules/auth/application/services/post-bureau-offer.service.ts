@@ -188,11 +188,16 @@ export class PostBureauOfferService {
   /**
    * Re-applies the current post-BRE decision to an in-journey lead.
    * A pass leaves the lead and application unchanged. A fail rejects both.
+   *
+   * `reuseRecentPass` lets hot read paths (`GET /auth/me`) skip re-parsing the bureau
+   * payload when the same inputs passed recently. Decision points (loan selection,
+   * offer screen) leave it off and always run the full check.
    */
   async rejectIfPostBreFailed(params: {
     leadId: bigint;
     customerId: bigint;
     leadUuid: string;
+    reuseRecentPass?: boolean;
   }): Promise<boolean> {
     const application = await this.prisma.client.application.findFirst({
       where: { leadId: params.leadId, customerId: params.customerId },
@@ -217,10 +222,10 @@ export class PostBureauOfferService {
       return false;
     }
 
-    const postBre = await this.postBreCheck.run({
-      leadId: params.leadId,
-      customerId: params.customerId,
-    });
+    const checkInput = { leadId: params.leadId, customerId: params.customerId };
+    const postBre = params.reuseRecentPass
+      ? await this.postBreCheck.runWithPassCache(checkInput)
+      : await this.postBreCheck.run(checkInput);
     if (postBre.passed) return false;
 
     this.logger.debug(

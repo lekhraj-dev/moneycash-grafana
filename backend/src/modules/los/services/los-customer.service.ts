@@ -44,32 +44,74 @@ function applicationKycStatusLabel(code: number): string {
 export class LosCustomerService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Every customer with their latest lead and lead/application counts.
+   *
+   * Runs as flat queries joined in memory. The previous single `findMany` with a nested
+   * latest-lead include and `_count` ran three correlated subqueries per customer
+   * (~14 s p50 in production).
+   */
   async listCustomers() {
-    const customers = await this.prisma.read.customer.findMany({
-      orderBy: { createdAt: 'desc' },
-      include: {
-        leads: {
-          orderBy: { createdAt: 'desc' },
-          take: 1,
-          include: {
-            leadStatus: { select: { name: true, displayName: true } },
-            leadDetail: { select: { fullName: true } },
-          },
+    const [customers, leads, applicationCounts, leadStatuses] = await Promise.all([
+      this.prisma.read.customer.findMany({
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          uuid: true,
+          mobileNumber: true,
+          isBlacklisted: true,
+          kycVerifiedAt: true,
+          createdAt: true,
+          updatedAt: true,
         },
-        _count: { select: { leads: true, applications: true } },
-      },
-    });
+      }),
+      this.prisma.read.lead.findMany({
+        relationLoadStrategy: 'join',
+        select: {
+          id: true,
+          customerId: true,
+          createdAt: true,
+          leadStatusId: true,
+          leadDetail: { select: { fullName: true } },
+        },
+      }),
+      this.prisma.read.application.groupBy({ by: ['customerId'], _count: { _all: true } }),
+      this.prisma.read.leadStatus.findMany({ select: { id: true, name: true, displayName: true } }),
+    ]);
+
+    const statusById = new Map(leadStatuses.map((status) => [status.id, status]));
+    const applicationCountByCustomer = new Map(
+      applicationCounts.map((row) => [row.customerId.toString(), row._count._all]),
+    );
+    const leadCountByCustomer = new Map<string, number>();
+    const latestLeadByCustomer = new Map<string, (typeof leads)[number]>();
+    for (const lead of leads) {
+      const key = lead.customerId.toString();
+      leadCountByCustomer.set(key, (leadCountByCustomer.get(key) ?? 0) + 1);
+      const current = latestLeadByCustomer.get(key);
+      if (
+        !current ||
+        lead.createdAt > current.createdAt ||
+        (lead.createdAt.getTime() === current.createdAt.getTime() && lead.id > current.id)
+      ) {
+        latestLeadByCustomer.set(key, lead);
+      }
+    }
 
     return customers.map((customer) => {
-      const latestLead = customer.leads[0] ?? null;
+      const key = customer.id.toString();
+      const latest = latestLeadByCustomer.get(key) ?? null;
+      const latestLead = latest
+        ? { leadDetail: latest.leadDetail, leadStatus: statusById.get(latest.leadStatusId)! }
+        : null;
       return {
         uuid: customer.uuid,
         mobileNumber: customer.mobileNumber,
         fullName: formatLosPersonName(latestLead?.leadDetail?.fullName),
         isBlacklisted: customer.isBlacklisted,
         kycVerifiedAt: customer.kycVerifiedAt?.toISOString() ?? null,
-        leadCount: customer._count.leads,
-        applicationCount: customer._count.applications,
+        leadCount: leadCountByCustomer.get(key) ?? 0,
+        applicationCount: applicationCountByCustomer.get(key) ?? 0,
         latestLeadStatusCode: latestLead?.leadStatus.name ?? null,
         latestLeadStatusLabel: latestLead
           ? displayName(latestLead.leadStatus.name, latestLead.leadStatus.displayName)

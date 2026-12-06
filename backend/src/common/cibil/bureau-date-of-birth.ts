@@ -5,6 +5,8 @@ import { dateOfBirthFromBureauPayload } from './cibil-bureau-rules.parser';
 const log = new Logger('BureauDateOfBirth');
 
 const BATCH_SIZE = 20;
+/** Pause between batches so the backfill never saturates the database. */
+const BATCH_PAUSE_MS = 200;
 
 function toIsoDateOnly(d: Date | null): string | null {
   if (!d) return null;
@@ -78,14 +80,35 @@ async function backfillAllMissingBureauDateOfBirth(db: PrismaClient): Promise<vo
   log.log(`Backfilling bureau DOB for ${pending} previous bureau report${pending === 1 ? '' : 's'}`);
 
   let updated = 0;
+  // Two steps per batch, walking down the primary key from where the last batch ended:
+  //  1. ids only — a primary-key range scan that never reads `raw_payload`;
+  //  2. `raw_payload` for just those ids.
+  // The old single query had no cursor and selected `raw_payload` while filtering on
+  // the unindexed flag, so every batch re-read all rows already resolved, payloads
+  // included (8+ minutes per batch in production). No index or migration is needed.
+  let beforeId: bigint | null = null;
   for (;;) {
-    const batch = await db.bureauReport.findMany({
-      where: { dateOfBirthResolved: false },
+    const ids: Array<{ id: bigint }> = await db.bureauReport.findMany({
+      where: {
+        dateOfBirthResolved: false,
+        ...(beforeId != null ? { id: { lt: beforeId } } : {}),
+      },
       orderBy: { id: 'desc' },
       take: BATCH_SIZE,
-      select: { id: true, uuid: true, rawPayload: true },
+      select: { id: true },
     });
-    if (batch.length === 0) break;
+    if (ids.length === 0) break;
+    beforeId = ids[ids.length - 1]!.id;
+
+    const batch: Array<{ id: bigint; uuid: string; rawPayload: unknown }> =
+      await db.bureauReport.findMany({
+        where: { id: { in: ids.map((row) => row.id) }, dateOfBirthResolved: false },
+        select: { id: true, uuid: true, rawPayload: true },
+      });
+    if (batch.length === 0) {
+      if (ids.length < BATCH_SIZE) break;
+      continue;
+    }
 
     const byId = await storeBureauDateOfBirth(
       db,
@@ -97,7 +120,8 @@ async function backfillAllMissingBureauDateOfBirth(db: PrismaClient): Promise<vo
 
     updated += batch.length;
     log.log(`Bureau DOB backfill ${updated}/${pending}`);
-    if (batch.length < BATCH_SIZE) break;
+    if (ids.length < BATCH_SIZE) break;
+    await new Promise((resolve) => setTimeout(resolve, BATCH_PAUSE_MS));
   }
 
   log.log(`Bureau DOB backfill complete: ${updated} previous report${updated === 1 ? '' : 's'}`);

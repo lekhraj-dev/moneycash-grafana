@@ -1,5 +1,11 @@
 name: moneyCash
 
+# Whole local stack: `docker compose up -d` starts MySQL, Redis, backend, LOS
+# and customer. Each app's node_modules is installed by its container into the
+# bind-mounted app folder (backend/node_modules, los/node_modules,
+# customer/node_modules), so editors on the host see the same packages the
+# container runs. Do not run `npm install` on the host.
+#
 # Per-app install logic lives in `docker/entrypoint-dev.sh`. It uses a
 # lockfile-signature stamp + filesystem mutex so concurrent containers
 # don't trample each other's `npm ci`. See that script for details.
@@ -10,8 +16,6 @@ x-node-defaults: &node-defaults
   # Invoked via `sh` so the script doesn't need the executable bit
   # set on disk (git tracks it as 0644 across clones).
   entrypoint: ["sh", "/usr/local/bin/entrypoint-dev.sh"]
-  networks:
-    - shared-net
 
 x-entrypoint-mount: &entrypoint-mount
   type: bind
@@ -20,6 +24,45 @@ x-entrypoint-mount: &entrypoint-mount
   read_only: true
 
 services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: moneyCash
+      MYSQL_USER: moneyCash
+      MYSQL_PASSWORD: moneyCash
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    # Host access for DB tools: 127.0.0.1:3310 (inside Docker: db:3306).
+    ports:
+      - "3310:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # Grants only. 02-bank.sql is not mounted: the Prisma init migration
+      # creates `bank`, and a pre-existing table makes `migrate deploy` fail (P3005).
+      - ./docker/mysql/init/01-moneycash-shadow-db-grants.sql:/docker-entrypoint-initdb.d/01-moneycash-shadow-db-grants.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Host access: 127.0.0.1:6385 (inside Docker: redis:6379).
+    ports:
+      - "6385:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
   backend:
     <<: *node-defaults
     build:
@@ -28,6 +71,11 @@ services:
     image: moneycash-backend-dev:local
     tty: true
     env_file: ./backend/.env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     # Do NOT force linux/amd64 here. On Apple Silicon that runs the whole Nest
     # process under qemu (slow startup, platform warnings). @tensorflow/tfjs-node
     # has no linux-arm64 bindings — KYC ML soft-skips via kyc-ml-runtime.ts so
@@ -96,10 +144,13 @@ services:
     command: ["npm", "run", "dev"]
 
 volumes:
+  mysql-data:
+  redis-data:
   customer-next:
   los-next-v2:
 
 networks:
-  shared-net:
-    external: true
+  # Every service joins the default network, named `shared-net`. Compose
+  # creates it on first `up`; other stacks can join it as an external network.
+  default:
     name: shared-net

@@ -197,7 +197,17 @@ function poolLimits(options?: {readOnly?: boolean}) {
         )
       : envPositiveNumber('DB_INITIALIZATION_TIMEOUT_MS', 15_000),
     idleTimeout: envPositiveNumber('DB_IDLE_TIMEOUT_SECONDS', 600),
+    // Connections kept open while the app is quiet. The mariadb driver defaults this
+    // to connectionLimit, which kept every pool at its full size (20) forever. The
+    // pool still grows to connectionLimit under load; connections above this floor
+    // close after DB_IDLE_TIMEOUT_SECONDS unused.
+    minimumIdle: Math.min(envInteger('DB_MIN_IDLE', 5, 0), connectionLimit),
     leakDetectionTimeout: envInteger('DB_LEAK_DETECTION_TIMEOUT_MS', 15_000, 0),
+    // MySQL kills a read-only SELECT after this many ms (0 = no limit). The LOS proxy
+    // gives up after ~30 s, but MySQL kept abandoned list queries running for up to
+    // 270 s, each holding a pool connection (18 of 20 at once on 2026-12-04).
+    // Writes and statements inside stored programs are never affected.
+    maxSelectExecutionMs: envInteger('DB_MAX_SELECT_EXECUTION_MS', 60_000, 0),
   };
 }
 
@@ -208,7 +218,9 @@ export function describePrismaPoolSettings(options?: {readOnly?: boolean}) {
     acquireTimeoutMs: limits.acquireTimeout,
     connectTimeoutMs: limits.connectTimeout,
     idleTimeoutSeconds: limits.idleTimeout,
+    minimumIdle: limits.minimumIdle,
     leakDetectionTimeoutMs: limits.leakDetectionTimeout,
+    maxSelectExecutionMs: limits.maxSelectExecutionMs,
   };
 }
 
@@ -248,6 +260,7 @@ function createPoolConfig(databaseUrl: string, options?: {readOnly?: boolean}): 
     connectionLimit: limits.connectionLimit,
     // Seconds. Recycle idle sockets before MySQL wait_timeout drops them.
     idleTimeout: limits.idleTimeout,
+    minimumIdle: limits.minimumIdle,
     timezone: 'Z',
   };
 
@@ -256,8 +269,13 @@ function createPoolConfig(databaseUrl: string, options?: {readOnly?: boolean}): 
       limits.leakDetectionTimeout;
   }
 
-  if (options?.readOnly) {
-    (config as PrismaMariaDbConfig & {initSql?: string}).initSql = 'SET SESSION TRANSACTION READ ONLY';
+  const initSql: string[] = [];
+  if (options?.readOnly) initSql.push('SET SESSION TRANSACTION READ ONLY');
+  if (limits.maxSelectExecutionMs > 0) {
+    initSql.push(`SET SESSION max_execution_time = ${Math.trunc(limits.maxSelectExecutionMs)}`);
+  }
+  if (initSql.length > 0) {
+    (config as PrismaMariaDbConfig & {initSql?: string | string[]}).initSql = initSql;
   }
 
   return config;
@@ -267,8 +285,28 @@ export function createPrismaAdapter(databaseUrl = getDatabaseUrl(), options?: {r
   return new PrismaMariaDb(createPoolConfig(databaseUrl, options));
 }
 
+/**
+ * App-wide defaults for `$transaction` (interactive and batch). A call's own options
+ * still win.
+ *
+ * Prisma's defaults (start within 2 s, finish within 5 s) are shorter than the ~2 s
+ * database stalls seen in production. Login, PAN verify, references, DigiLocker and
+ * repayment verify failed 2,760 times in two weeks with "Unable to start a transaction
+ * in the given time", mostly while idle connections were available. maxWait defaults
+ * to the pool acquire timeout so a transaction gets the same chance as a plain query.
+ */
+export function transactionDefaults() {
+  return {
+    maxWait: envPositiveNumber('DB_TX_MAX_WAIT_MS', envPositiveNumber('DB_ACQUIRE_TIMEOUT_MS', 8_000)),
+    timeout: envPositiveNumber('DB_TX_TIMEOUT_MS', 15_000),
+  };
+}
+
 export function createPrismaClient(databaseUrl = getDatabaseUrl(), options?: {readOnly?: boolean}) {
-  return new PrismaClient({adapter: createPrismaAdapter(databaseUrl, options)});
+  return new PrismaClient({
+    adapter: createPrismaAdapter(databaseUrl, options),
+    transactionOptions: transactionDefaults(),
+  });
 }
 
 export function createReplicaPrismaClient(): PrismaClient | null {

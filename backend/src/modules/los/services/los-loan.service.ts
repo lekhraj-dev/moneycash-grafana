@@ -331,13 +331,27 @@ export class LosLoanService {
     ]);
     const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
     const page = Math.min(requestedPage, totalPages);
-    const loans = await this.prisma.read.loanAccount.findMany({
+    // Sort and page on ids, then load the full select for just this page. One findMany
+    // with the nested select and a sort on a joined column (mobile, borrower, grade…)
+    // built every nested subquery for every loan before LIMIT (~11 s p50 in production).
+    const pageIds = await this.prisma.read.loanAccount.findMany({
       where,
       orderBy: this.loanOrderBy(sortBy, sortDir),
       skip: filteredTotal === 0 ? 0 : (page - 1) * pageSize,
       take: pageSize,
-      select: this.loanListSelect,
+      select: { id: true },
     });
+    const loanRows =
+      pageIds.length === 0
+        ? []
+        : await this.prisma.read.loanAccount.findMany({
+            where: { id: { in: pageIds.map((row) => row.id) } },
+            select: this.loanListSelect,
+          });
+    const loanById = new Map(loanRows.map((row) => [row.id.toString(), row]));
+    const loans = pageIds
+      .map((row) => loanById.get(row.id.toString()))
+      .filter((row): row is NonNullable<typeof row> => row != null);
     const penal = await this.bounceChargeTiers.loadPenalConfig();
     return {
       items: await this.toLoanListItems(loans, penal),

@@ -12,6 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Request, Response } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { startRuntimeStallMonitor } from './common/observability/runtime-stall-monitor';
 import { ensureApplicationTablesExist } from './prisma/ensure-application-schema';
 import { PrismaService } from './prisma/prisma.service';
 
@@ -219,6 +220,9 @@ async function bootstrap() {
     `[nest] listening on http://${listenHost}:${port}` +
       (openApiEnabled ? ' (OpenAPI: /docs)' : ' (OpenAPI disabled in production; set ENABLE_OPENAPI_DOCS=true to enable)')
   );
+
+  // Reports event-loop stalls and long GC pauses (see runtime-stall-monitor.ts).
+  startRuntimeStallMonitor();
 }
 
 bootstrap().catch(async (err) => {
