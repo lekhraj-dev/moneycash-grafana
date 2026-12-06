@@ -542,6 +542,8 @@ const DOCUMENT_PILE_STAGES = new Set([
 const TERMINAL_QUEUE_STATUSES = ['DISBURSED', 'CANCELLED', 'ACTIVE', 'DISBURSAL_INPROCESS'];
 const READY_QUEUE_STATUSES = ['APPROVED', 'DISBURSAL_FAILED'];
 const NEEDS_QUEUE_STATUSES = ['IN_REVIEW', 'AUTO_APPROVED', 'INTERNAL_ERROR'];
+/** How long Needs/Ready badge counts are shared between queue calls. */
+const PILE_COUNTS_TTL_MS = 10_000;
 
 type QueueStatusIds = {
   needs: number[];
@@ -872,10 +874,9 @@ export class LosApplicationService {
     const readyWhere = this.pileWhere(exportWhere, ids.ready, ids.closedLead);
 
     if (pile === 'documents') {
-      const [documentIds, needs, ready] = await Promise.all([
+      const [documentIds, { needs, ready }] = await Promise.all([
         this.documentPileApplicationIdsCached(exportWhere, ids, sortBy, sortDir),
-        this.countPile(exportWhere, ids.needs, ids.closedLead),
-        this.countPile(exportWhere, ids.ready, ids.closedLead),
+        this.pileCounts(exportWhere, ids),
       ]);
       const documents = documentIds.length;
       const totalPages = Math.max(1, Math.ceil(documents / pageSize));
@@ -904,38 +905,25 @@ export class LosApplicationService {
       ).catch(() => undefined);
     }
 
-    const [needs, ready, filteredTotalOrNull, provisionalRows] = await Promise.all([
-      this.countPile(exportWhere, ids.needs, ids.closedLead),
-      this.countPile(exportWhere, ids.ready, ids.closedLead),
+    const [{ needs, ready }, filteredTotalOrNull, provisionalIds] = await Promise.all([
+      this.pileCounts(exportWhere, ids),
       pile === 'needs' || pile === 'ready'
         ? Promise.resolve(null)
         : this.prisma.read.application.count({ where: pageWhere }),
-      this.prisma.read.application.findMany({
-        where: pageWhere,
-        orderBy: this.applicationOrderBy(sortBy, sortDir),
-        skip,
-        take: pageSize,
-        include: this.queueInclude(),
-      }),
+      this.queuePageIds(pageWhere, sortBy, sortDir, skip, pageSize),
     ]);
 
     const filteredTotal =
       pile === 'needs' ? needs : pile === 'ready' ? ready : (filteredTotalOrNull as number);
     const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
     const page = Math.min(requestedPage, totalPages);
-    const rows =
+    const pageIds =
       page === requestedPage || filteredTotal === 0
-        ? provisionalRows
-        : await this.prisma.read.application.findMany({
-            where: pageWhere,
-            orderBy: this.applicationOrderBy(sortBy, sortDir),
-            skip: (page - 1) * pageSize,
-            take: pageSize,
-            include: this.queueInclude(),
-          });
+        ? provisionalIds
+        : await this.queuePageIds(pageWhere, sortBy, sortDir, (page - 1) * pageSize, pageSize);
 
     return {
-      items: await this.mapQueueRows(rows),
+      items: await this.hydrateQueuePage(pageIds),
       page,
       pageSize,
       total: filteredTotal,
@@ -949,9 +937,8 @@ export class LosApplicationService {
     const exportWhere = await this.buildExportWhere(query);
     const ids = await this.queueStatusIds();
     const documentsKey = this.documentsCacheKey(exportWhere, ids);
-    const [needs, ready, documents] = await Promise.all([
-      this.countPile(exportWhere, ids.needs, ids.closedLead),
-      this.countPile(exportWhere, ids.ready, ids.closedLead),
+    const [{ needs, ready }, documents] = await Promise.all([
+      this.pileCounts(exportWhere, ids),
       this.loadDocumentsCount(documentsKey, () => this.countDocumentPile(exportWhere, ids)),
     ]);
     return { needs, documents, ready };
@@ -1078,6 +1065,11 @@ export class LosApplicationService {
 
   private liveRepayDateCache: { at: number; date: Date } | null = null;
 
+  private pileCountsCache = new Map<
+    string,
+    { at: number; promise: Promise<{ needs: number; ready: number }> }
+  >();
+
   private cacheKey(value: unknown): string {
     return JSON.stringify(value, (_key, nested) =>
       typeof nested === 'bigint' ? nested.toString() : nested,
@@ -1163,6 +1155,74 @@ export class LosApplicationService {
       });
     this.documentsCountInflight.set(key, job);
     return job;
+  }
+
+  /**
+   * Needs + Ready badge counts from one grouped query, shared for a few seconds.
+   *
+   * The list call and the badge call each counted both piles separately, so one
+   * queue load ran four near-identical COUNTs (Sentry N+1 MONEYCASH-BACKEND-5Q).
+   * Concurrent and back-to-back calls with the same filters now reuse one result.
+   */
+  private pileCounts(
+    exportWhere: Prisma.ApplicationWhereInput,
+    ids: QueueStatusIds,
+  ): Promise<{ needs: number; ready: number }> {
+    const key = this.cacheKey({ exportWhere, needs: ids.needs, ready: ids.ready, closedLead: ids.closedLead });
+    const now = Date.now();
+    const cached = this.pileCountsCache.get(key);
+    if (cached && now - cached.at < PILE_COUNTS_TTL_MS) return cached.promise;
+
+    const promise = this.countNeedsAndReady(exportWhere, ids);
+    this.pileCountsCache.set(key, { at: now, promise });
+    // A failed count must not be served from cache.
+    promise.catch(() => {
+      if (this.pileCountsCache.get(key)?.promise === promise) this.pileCountsCache.delete(key);
+    });
+    if (this.pileCountsCache.size > 30) {
+      const oldest = this.pileCountsCache.keys().next().value as string | undefined;
+      if (oldest) this.pileCountsCache.delete(oldest);
+    }
+    return promise;
+  }
+
+  private async countNeedsAndReady(
+    exportWhere: Prisma.ApplicationWhereInput,
+    ids: QueueStatusIds,
+  ): Promise<{ needs: number; ready: number }> {
+    const statusIds = [...ids.needs, ...ids.ready];
+    if (statusIds.length === 0) return { needs: 0, ready: 0 };
+
+    let perStatus: Array<{ statusId: number; n: number }>;
+    if (Object.keys(exportWhere).length === 0 && ids.closedLead.length > 0) {
+      const rows = await this.prisma.read.$queryRaw<Array<{ status_id: number; n: bigint }>>(Prisma.sql`
+        SELECT a.application_status_id AS status_id, COUNT(*) AS n
+        FROM \`application\` a
+        INNER JOIN \`lead\` l ON l.id = a.lead_id
+        WHERE a.application_status_id IN (${Prisma.join(statusIds)})
+          AND l.is_internal_testing = 0
+          AND l.lead_status_id NOT IN (${Prisma.join(ids.closedLead)})
+        GROUP BY a.application_status_id
+      `);
+      perStatus = rows.map((row) => ({ statusId: Number(row.status_id), n: Number(row.n) }));
+    } else {
+      const rows = await this.prisma.read.application.groupBy({
+        by: ['applicationStatusId'],
+        where: this.pileWhere(exportWhere, statusIds, ids.closedLead),
+        _count: { _all: true },
+      });
+      perStatus = rows.map((row) => ({ statusId: Number(row.applicationStatusId), n: row._count._all }));
+    }
+
+    const needsSet = new Set(ids.needs);
+    const readySet = new Set(ids.ready);
+    let needs = 0;
+    let ready = 0;
+    for (const { statusId, n } of perStatus) {
+      if (needsSet.has(statusId)) needs += n;
+      if (readySet.has(statusId)) ready += n;
+    }
+    return { needs, ready };
   }
 
   private async countPile(
@@ -1311,6 +1371,31 @@ export class LosApplicationService {
       aadhaarNameMatchPendingReview,
       stage: dumpApplicationStageLabel(stageInput),
     });
+  }
+
+  /**
+   * Ids for one sorted page. Sorting and paging run on ids only; {@link hydrateQueuePage}
+   * then loads the full rows for just this page.
+   *
+   * One `findMany` with `include` + a sort on a joined column (mobile, name, CIBIL, status…)
+   * makes MySQL build every include subquery for every filtered row before it sorts and
+   * applies LIMIT. In production that took 9–14 s for a 50-row page.
+   */
+  private async queuePageIds(
+    where: Prisma.ApplicationWhereInput,
+    sortBy: string,
+    sortDir: 'asc' | 'desc',
+    skip: number,
+    take: number,
+  ): Promise<bigint[]> {
+    const rows = await this.prisma.read.application.findMany({
+      where,
+      orderBy: this.applicationOrderBy(sortBy, sortDir),
+      skip,
+      take,
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
   }
 
   private async hydrateQueuePage(ids: bigint[]) {
