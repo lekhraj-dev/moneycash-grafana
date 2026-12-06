@@ -1,5 +1,9 @@
 import type { LosApplicationDetails, LosLeadDetails } from '@/lib/api';
 import {
+  formatApplicationStatusNote,
+  isApplicationDisbursalFailed,
+} from '@/lib/application-workspace-status';
+import {
   APPLICATION_JOURNEY_STAGES,
   APPLICATION_JOURNEY_STAGE_FILTER_OPTIONS,
   applicationJourneyStageLabel,
@@ -221,6 +225,8 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
     (leadRejected ? row.lead.statusLabel : appRejected ? row.statusLabel : undefined);
 
   const statusCode = row.statusCode.toUpperCase();
+  const disbursalFailed = isApplicationDisbursalFailed(row);
+  const disbursalInProcess = statusCode === 'DISBURSAL_INPROCESS';
   const isAutoPath = Boolean(row.isAutoApproved) || statusCode === 'AUTO_APPROVED';
   const approvedDone =
     statusCode === 'APPROVED' ||
@@ -228,9 +234,15 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
     statusCode === 'DISBURSAL_FAILED' ||
     statusCode === 'DISBURSED' ||
     Boolean(row.loanAccount);
-  const disbursedDone = statusCode === 'DISBURSED' || Boolean(row.loanAccount?.disbursedAt);
+  // Leftover loan_account after a failed/in-process payout must not read as successfully disbursed.
+  const disbursedDone =
+    statusCode === 'DISBURSED' ||
+    statusCode === 'ACTIVE' ||
+    (Boolean(row.loanAccount?.disbursedAt) && !disbursalFailed && !disbursalInProcess);
   const autoApprovedDone = isAutoPath;
   const reviewDone = approvedDone;
+  const disbursalFailureDetail =
+    formatApplicationStatusNote(row.statusNote) || row.statusLabel || 'Disbursal failed';
 
   const doneById: Record<string, boolean> = {
     profile: profileDone,
@@ -262,7 +274,7 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
     autoApproved: false,
     review: false,
     approved: false,
-    disbursed: false,
+    disbursed: disbursalFailed,
   };
   const detailById: Partial<Record<(typeof APPLICATION_JOURNEY_STAGES)[number]['id'], string | undefined>> = {
     credit:
@@ -282,8 +294,14 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
     esign: letterAccepted ? 'Verified' : undefined,
     autoApproved: autoApprovedDone ? 'Gates passed' : undefined,
     review: letterAccepted && !isAutoPath && !approvedDone ? 'Credit queue' : undefined,
-    approved: approvedDone ? row.statusLabel : undefined,
-    disbursed: disbursedDone ? 'Loan live' : undefined,
+    approved: approvedDone ? (disbursalFailed || disbursalInProcess ? 'Approved' : row.statusLabel) : undefined,
+    disbursed: disbursalFailed
+      ? disbursalFailureDetail
+      : disbursalInProcess
+        ? row.statusLabel
+        : disbursedDone
+          ? 'Loan live'
+          : undefined,
   };
   const bankAttempts = row.bankAccountAttempts ?? [];
   const atById: Partial<Record<(typeof APPLICATION_JOURNEY_STAGES)[number]['id'], string | null | undefined>> = {
@@ -314,7 +332,11 @@ export function buildApplicationJourney(row: LosApplicationDetails): JourneyStep
   const steps: JourneyStep[] = stageIdsForRow.map((stage) =>
     step(
       stage.id,
-      stage.label,
+      stage.id === 'disbursed' && disbursalFailed
+        ? row.statusLabel || 'Disbursal failed'
+        : stage.id === 'disbursed' && disbursalInProcess
+          ? row.statusLabel || 'Disbursal in process'
+          : stage.label,
       doneById[stage.id] ?? false,
       failedById[stage.id] ?? false,
       detailById[stage.id],
@@ -427,7 +449,14 @@ export function resolveApplicationStageLabel(input: ApplicationListStageInput): 
     status === 'DISBURSAL_FAILED' ||
     status === 'DISBURSED' ||
     Boolean(input.disbursedAt);
-  const disbursedDone = status === 'DISBURSED' || Boolean(input.disbursedAt);
+  const disbursedDone =
+    status === 'DISBURSED' ||
+    status === 'ACTIVE' ||
+    (Boolean(input.disbursedAt) && status !== 'DISBURSAL_FAILED' && status !== 'DISBURSAL_INPROCESS');
+
+  if (status === 'DISBURSAL_FAILED' || status === 'DISBURSAL_INPROCESS') {
+    return input.statusLabel;
+  }
 
   const doneById: Record<string, boolean> = {
     profile: profileDone,

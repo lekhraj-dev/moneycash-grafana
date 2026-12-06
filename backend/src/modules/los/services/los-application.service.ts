@@ -475,7 +475,15 @@ function dumpApplicationStageLabel(input: {
     status === 'DISBURSAL_FAILED' ||
     status === 'DISBURSED' ||
     Boolean(input.disbursedAt);
-  const disbursedDone = status === 'DISBURSED' || Boolean(input.disbursedAt);
+  // A leftover loan_account.disbursed_at must not mark the stage done when payout failed / is in flight.
+  const disbursedDone =
+    status === 'DISBURSED' ||
+    status === 'ACTIVE' ||
+    (Boolean(input.disbursedAt) && status !== 'DISBURSAL_FAILED' && status !== 'DISBURSAL_INPROCESS');
+
+  if (status === 'DISBURSAL_FAILED' || status === 'DISBURSAL_INPROCESS') {
+    return input.statusLabel;
+  }
 
   const doneById: Record<string, boolean> = {
     profile: Boolean(input.fullName?.trim()),
@@ -1955,6 +1963,8 @@ export class LosApplicationService {
       emailVerifiedAt: application.details?.emailVerifiedAt?.toISOString() ?? null,
       statusCode: application.applicationStatus.name,
       statusLabel: displayName(application.applicationStatus.name, application.applicationStatus.displayName),
+      /** Ops/vendor note for the current status (e.g. ACCOUNT_NOT_DEBITED on DISBURSAL_FAILED). */
+      statusNote: application.applicationStatusNote?.trim() || null,
       ...nbfcPartnerFromCode(application.details?.kfsLender),
       autoApprovedAt: application.autoApprovedAt?.toISOString() ?? null,
       isAutoApproved: application.autoApprovedAt != null,

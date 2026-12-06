@@ -337,6 +337,8 @@ export type LosApplicationDetails = {
   emailVerifiedAt: string | null;
   statusCode: string;
   statusLabel: string;
+  /** Ops/vendor note for the current status (e.g. ACCOUNT_NOT_DEBITED on DISBURSAL_FAILED). */
+  statusNote?: string | null;
   /** Sanction-letter lender (`application_detail.kfs_lender`). */
   kfsLender: 'AASRA' | 'ZONEX' | null;
   nbfcName: string | null;
