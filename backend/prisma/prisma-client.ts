@@ -198,6 +198,11 @@ function poolLimits(options?: {readOnly?: boolean}) {
       : envPositiveNumber('DB_INITIALIZATION_TIMEOUT_MS', 15_000),
     idleTimeout: envPositiveNumber('DB_IDLE_TIMEOUT_SECONDS', 600),
     leakDetectionTimeout: envInteger('DB_LEAK_DETECTION_TIMEOUT_MS', 15_000, 0),
+    // MySQL kills a read-only SELECT after this many ms (0 = no limit). The LOS proxy
+    // gives up after ~30 s, but MySQL kept abandoned list queries running for up to
+    // 270 s, each holding a pool connection (18 of 20 at once on 2026-12-04).
+    // Writes and statements inside stored programs are never affected.
+    maxSelectExecutionMs: envInteger('DB_MAX_SELECT_EXECUTION_MS', 60_000, 0),
   };
 }
 
@@ -209,6 +214,7 @@ export function describePrismaPoolSettings(options?: {readOnly?: boolean}) {
     connectTimeoutMs: limits.connectTimeout,
     idleTimeoutSeconds: limits.idleTimeout,
     leakDetectionTimeoutMs: limits.leakDetectionTimeout,
+    maxSelectExecutionMs: limits.maxSelectExecutionMs,
   };
 }
 
@@ -256,8 +262,13 @@ function createPoolConfig(databaseUrl: string, options?: {readOnly?: boolean}): 
       limits.leakDetectionTimeout;
   }
 
-  if (options?.readOnly) {
-    (config as PrismaMariaDbConfig & {initSql?: string}).initSql = 'SET SESSION TRANSACTION READ ONLY';
+  const initSql: string[] = [];
+  if (options?.readOnly) initSql.push('SET SESSION TRANSACTION READ ONLY');
+  if (limits.maxSelectExecutionMs > 0) {
+    initSql.push(`SET SESSION max_execution_time = ${Math.trunc(limits.maxSelectExecutionMs)}`);
+  }
+  if (initSql.length > 0) {
+    (config as PrismaMariaDbConfig & {initSql?: string | string[]}).initSql = initSql;
   }
 
   return config;
