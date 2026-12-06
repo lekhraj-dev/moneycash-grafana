@@ -197,6 +197,11 @@ function poolLimits(options?: {readOnly?: boolean}) {
         )
       : envPositiveNumber('DB_INITIALIZATION_TIMEOUT_MS', 15_000),
     idleTimeout: envPositiveNumber('DB_IDLE_TIMEOUT_SECONDS', 600),
+    // Connections kept open while the app is quiet. The mariadb driver defaults this
+    // to connectionLimit, which kept every pool at its full size (20) forever. The
+    // pool still grows to connectionLimit under load; connections above this floor
+    // close after DB_IDLE_TIMEOUT_SECONDS unused.
+    minimumIdle: Math.min(envInteger('DB_MIN_IDLE', 5, 0), connectionLimit),
     leakDetectionTimeout: envInteger('DB_LEAK_DETECTION_TIMEOUT_MS', 15_000, 0),
     // MySQL kills a read-only SELECT after this many ms (0 = no limit). The LOS proxy
     // gives up after ~30 s, but MySQL kept abandoned list queries running for up to
@@ -213,6 +218,7 @@ export function describePrismaPoolSettings(options?: {readOnly?: boolean}) {
     acquireTimeoutMs: limits.acquireTimeout,
     connectTimeoutMs: limits.connectTimeout,
     idleTimeoutSeconds: limits.idleTimeout,
+    minimumIdle: limits.minimumIdle,
     leakDetectionTimeoutMs: limits.leakDetectionTimeout,
     maxSelectExecutionMs: limits.maxSelectExecutionMs,
   };
@@ -254,6 +260,7 @@ function createPoolConfig(databaseUrl: string, options?: {readOnly?: boolean}): 
     connectionLimit: limits.connectionLimit,
     // Seconds. Recycle idle sockets before MySQL wait_timeout drops them.
     idleTimeout: limits.idleTimeout,
+    minimumIdle: limits.minimumIdle,
     timezone: 'Z',
   };
 

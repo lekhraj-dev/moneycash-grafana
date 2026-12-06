@@ -33,7 +33,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   async onModuleInit(): Promise<void> {
     const primaryPool = describePrismaPoolSettings();
     this.logger.log(
-      `Primary pool connectionLimit=${primaryPool.connectionLimit} acquireTimeoutMs=${primaryPool.acquireTimeoutMs} leakDetectionTimeoutMs=${primaryPool.leakDetectionTimeoutMs} maxSelectExecutionMs=${primaryPool.maxSelectExecutionMs} txMaxWaitMs=${transactionDefaults().maxWait} txTimeoutMs=${transactionDefaults().timeout}`,
+      `Primary pool connectionLimit=${primaryPool.connectionLimit} minimumIdle=${primaryPool.minimumIdle} acquireTimeoutMs=${primaryPool.acquireTimeoutMs} leakDetectionTimeoutMs=${primaryPool.leakDetectionTimeoutMs} maxSelectExecutionMs=${primaryPool.maxSelectExecutionMs} txMaxWaitMs=${transactionDefaults().maxWait} txTimeoutMs=${transactionDefaults().timeout}`,
     );
 
     if (!this.replicaClient) {
