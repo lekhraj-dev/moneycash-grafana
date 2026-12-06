@@ -80,6 +80,7 @@ model LoanRepayment {
   @@index([loanAccountId, status])
   @@index([vendorRef, status])
   @@index([merchantTxnid])
+  @@index([paidAt])
   @@map("loan_repayment")
 }
 
