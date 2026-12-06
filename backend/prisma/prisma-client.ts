@@ -278,8 +278,28 @@ export function createPrismaAdapter(databaseUrl = getDatabaseUrl(), options?: {r
   return new PrismaMariaDb(createPoolConfig(databaseUrl, options));
 }
 
+/**
+ * App-wide defaults for `$transaction` (interactive and batch). A call's own options
+ * still win.
+ *
+ * Prisma's defaults (start within 2 s, finish within 5 s) are shorter than the ~2 s
+ * database stalls seen in production. Login, PAN verify, references, DigiLocker and
+ * repayment verify failed 2,760 times in two weeks with "Unable to start a transaction
+ * in the given time", mostly while idle connections were available. maxWait defaults
+ * to the pool acquire timeout so a transaction gets the same chance as a plain query.
+ */
+export function transactionDefaults() {
+  return {
+    maxWait: envPositiveNumber('DB_TX_MAX_WAIT_MS', envPositiveNumber('DB_ACQUIRE_TIMEOUT_MS', 8_000)),
+    timeout: envPositiveNumber('DB_TX_TIMEOUT_MS', 15_000),
+  };
+}
+
 export function createPrismaClient(databaseUrl = getDatabaseUrl(), options?: {readOnly?: boolean}) {
-  return new PrismaClient({adapter: createPrismaAdapter(databaseUrl, options)});
+  return new PrismaClient({
+    adapter: createPrismaAdapter(databaseUrl, options),
+    transactionOptions: transactionDefaults(),
+  });
 }
 
 export function createReplicaPrismaClient(): PrismaClient | null {
