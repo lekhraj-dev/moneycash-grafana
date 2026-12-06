@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
+import { RedisService } from '../redis/redis.service';
 import { APPLICATION_STATUS } from '../constants/application.constants';
 import { ELIGIBILITY_CRITERIA as EC } from '../constants/eligibility-criteria.constants';
 import { REJECTION_REASON } from '../constants/rejection-reason.constants';
@@ -60,6 +62,9 @@ import {
 } from './post-bre-unsecured-guide';
 
 export type { PostBreRuleCatalogEntry, PostBreRulesCatalog, PostBreUnsecuredExposureGuide, CreditLimitTierRef };
+
+/** How long a post-BRE pass is reused by {@link PostBreCheckService.runWithPassCache}. */
+const POST_BRE_PASS_CACHE_TTL_SECONDS = 6 * 60 * 60;
 
 export interface PostBreCheckInput {
   leadId: bigint;
@@ -143,6 +148,7 @@ export class PostBreCheckService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly creditLimitTiers: CreditLimitTierResolverService,
+    private readonly redis: RedisService,
   ) {}
 
   /** Reference catalog for LOS developer tools (live thresholds + rule conditions). */
@@ -737,6 +743,73 @@ export class PostBreCheckService {
       unsecuredExposure,
       creditLimit,
     };
+  }
+
+  /**
+   * Same decision as {@link run}, but reuses a recent pass instead of loading and parsing
+   * the bureau payload (up to several MB of JSON) again. For hot re-check paths such as
+   * `GET /auth/me`.
+   *
+   * Only passes are cached. A failure is acted on (lead rejected) and is not re-checked.
+   * The key includes everything `run` reads: bureau report id, PAN, DOB, mobile, the
+   * active POST_BRE criteria and repeat-borrower status. Any change gives a new key.
+   * Skip-list changes can only turn a fail into a pass, so they need no key part.
+   */
+  async runWithPassCache(input: PostBreCheckInput): Promise<PostBreCheckResult> {
+    let key: string | null = null;
+    try {
+      key = await this.passCacheKey(input);
+      const hit = key ? await this.redis.client.get(key) : null;
+      if (hit != null) {
+        return {
+          passed: true,
+          rejectReason: null,
+          rejectionReasonCode: null,
+          cibilScore: hit === '' ? null : Number(hit),
+        };
+      }
+    } catch (err) {
+      // Cache trouble must never block the decision; fall through to a full run.
+      this.logger.warn(`Post-BRE pass cache read failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    const result = await this.run(input);
+    if (key && result.passed) {
+      void this.redis.client
+        .set(key, result.cibilScore == null ? '' : String(result.cibilScore), 'EX', POST_BRE_PASS_CACHE_TTL_SECONDS)
+        .catch(() => undefined);
+    }
+    return result;
+  }
+
+  private async passCacheKey(input: PostBreCheckInput): Promise<string | null> {
+    const [lead, rows, isExistingCustomer] = await Promise.all([
+      this.prisma.client.lead.findUnique({
+        where: { id: input.leadId },
+        relationLoadStrategy: 'join',
+        select: {
+          leadDetail: { select: { panNumber: true, dateOfBirth: true, bureauReportId: true } },
+          customer: { select: { mobileNumber: true } },
+        },
+      }),
+      this.loadPostBreRows(),
+      this.customerHasDisbursedLoan(input.customerId),
+    ]);
+    if (!lead) return null;
+    const fingerprint = createHash('sha256')
+      .update(
+        JSON.stringify([
+          lead.leadDetail?.bureauReportId?.toString() ?? null,
+          lead.leadDetail?.panNumber ?? null,
+          lead.leadDetail?.dateOfBirth?.toISOString() ?? null,
+          lead.customer?.mobileNumber ?? null,
+          isExistingCustomer,
+          [...rows].sort((a, b) => a.key.localeCompare(b.key)).map((r) => [r.key, r.value]),
+        ]),
+      )
+      .digest('hex')
+      .slice(0, 32);
+    return `post-bre:pass:v1:${input.leadId.toString()}:${input.customerId.toString()}:${fingerprint}`;
   }
 
   async run(input: PostBreCheckInput): Promise<PostBreCheckResult> {

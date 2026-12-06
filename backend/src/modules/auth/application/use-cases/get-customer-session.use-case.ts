@@ -614,6 +614,7 @@ export class GetCustomerSessionUseCase {
         leadId: leadRow.id,
         customerId,
         leadUuid: leadRow.uuid,
+        reuseRecentPass: true,
       });
       if (!rejected) return leadRow;
       return (await this.leads.findActiveByCustomerId(customerId)) ?? leadRow;
