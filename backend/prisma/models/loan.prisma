@@ -48,6 +48,7 @@ model LoanAccount {
   waivedByUser              User?                             @relation("LoanChargeWaivedBy", fields: [waivedByUserId], references: [id], onDelete: SetNull)
   repayments                LoanRepayment[]
   easebuzzNotifications     EasebuzzRepaymentNotification[]
+  razorpayNotifications     RazorpayRepaymentNotification[]
 
   @@index([customerId, loanStatusId])
   @@index([disbursedAt])
@@ -112,4 +113,45 @@ model EasebuzzRepaymentNotification {
   @@index([processResult, createdAt])
   @@index([loanAccountId, createdAt])
   @@map("easebuzz_repayment_notification")
+}
+
+/// Inbound Razorpay payment webhook. `status` is the payment status Razorpay sent
+/// (`authorized`, `captured`, `failed`). `amount` is paise, as in the payload.
+model RazorpayRepaymentNotification {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  uuid          String    @unique @default(uuid()) @db.Char(36)
+  event         String    @default("") @db.VarChar(40)
+  paymentId     String    @default("") @map("payment_id") @db.VarChar(64)
+  orderId       String    @default("") @map("order_id") @db.VarChar(64)
+  status        String?   @db.VarChar(40)
+  /// Paise, as Razorpay sent it.
+  amount        String?   @db.VarChar(20)
+  currency      String?   @db.VarChar(8)
+  method        String?   @db.VarChar(20)
+  description   String?   @db.VarChar(255)
+  vpa           String?   @db.VarChar(255)
+  /// Bank RRN, or the UPI transaction id when Razorpay did not send an RRN.
+  rrn           String?   @db.VarChar(64)
+  /// Paise.
+  fee           String?   @db.VarChar(20)
+  /// Paise.
+  tax           String?   @db.VarChar(20)
+  email         String?   @db.VarChar(255)
+  contact       String?   @db.VarChar(32)
+  loanAccountId BigInt?   @map("loan_account_id") @db.UnsignedBigInt
+  payload       Json
+  processResult String?   @map("process_result") @db.VarChar(20)
+  processCode   String?   @map("process_code") @db.VarChar(64)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+
+  loanAccount LoanAccount? @relation(fields: [loanAccountId], references: [id], onDelete: SetNull)
+
+  @@index([paymentId, createdAt])
+  @@index([orderId, createdAt])
+  @@index([status, createdAt])
+  @@index([event, createdAt])
+  @@index([loanAccountId, createdAt])
+  @@index([rrn, createdAt])
+  @@map("razorpay_repayment_notification")
 }

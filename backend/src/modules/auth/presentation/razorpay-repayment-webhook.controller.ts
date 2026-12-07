@@ -3,6 +3,7 @@ import { ApiExcludeController, ApiOperation } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import type { Payments } from 'razorpay/dist/types/payments';
 import { RazorpayCollectionService } from '../../../common/razorpay/razorpay-collection.service';
+import { RazorpayRepaymentNotificationService } from '../../../common/razorpay/razorpay-repayment-notification.service';
 import { RazorpayRepaymentService } from '../../../common/razorpay/razorpay-repayment.service';
 import { VendorApiService } from '../../../common/vendor/vendor-api.service';
 
@@ -33,6 +34,7 @@ export class RazorpayRepaymentWebhookController {
   constructor(
     private readonly razorpay: RazorpayCollectionService,
     private readonly repayment: RazorpayRepaymentService,
+    private readonly notifications: RazorpayRepaymentNotificationService,
     private readonly vendorApi: VendorApiService,
   ) {}
 
@@ -54,6 +56,7 @@ export class RazorpayRepaymentWebhookController {
     const rawBody = Buffer.isBuffer(req.rawBody) ? req.rawBody : null;
     let httpStatus = 200;
     let body: Record<string, unknown> = { ok: false, result: 'error', code: 'unhandled' };
+    let notificationId: bigint | null = null;
 
     try {
       if (!this.razorpay.webhookSecret()) {
@@ -67,6 +70,7 @@ export class RazorpayRepaymentWebhookController {
         body = { ok: false, result: 'error', code: 'signature_mismatch' };
       } else {
         const parsed = JSON.parse(rawBody.toString('utf8')) as unknown;
+        notificationId = await this.notifications.begin(parsed);
         const event = asRecord(parsed)?.event;
         const eventName = typeof event === 'string' ? event : '';
         if (
@@ -116,6 +120,11 @@ export class RazorpayRepaymentWebhookController {
         );
       }
     }
+
+    await this.notifications.finish(notificationId, {
+      result: typeof body.result === 'string' ? body.result : 'error',
+      code: typeof body.code === 'string' ? body.code : undefined,
+    });
 
     await this.vendorApi.auditOutboundCall({
       providerName: 'Razorpay',
