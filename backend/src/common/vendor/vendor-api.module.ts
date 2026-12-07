@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { EasebuzzRepaymentNotificationService } from '../easebuzz/easebuzz-repayment-notification.service';
 import { EasebuzzWireService } from '../easebuzz/easebuzz-wire.service';
 import { RazorpayCollectionService } from '../razorpay/razorpay-collection.service';
+import { RazorpayRepaymentNotificationService } from '../razorpay/razorpay-repayment-notification.service';
 import { BureauFetchService } from './bureau-fetch.service';
 import { CredostackDigilockerService } from './credostack/credostack-digilocker.service';
 import { CredostackIfscService } from './credostack/credostack-ifsc.service';
@@ -64,6 +65,7 @@ import { VendorInternalErrorService } from './vendor-internal-error.service';
     EasebuzzWireService,
     EasebuzzRepaymentNotificationService,
     RazorpayCollectionService,
+    RazorpayRepaymentNotificationService,
   ],
   exports: [
     VendorApiService,
@@ -87,6 +89,7 @@ import { VendorInternalErrorService } from './vendor-internal-error.service';
     EasebuzzWireService,
     EasebuzzRepaymentNotificationService,
     RazorpayCollectionService,
+    RazorpayRepaymentNotificationService,
     Cibil07CibilModule,
     SurepassCibilModule,
     SurepassDigilockerModule,
