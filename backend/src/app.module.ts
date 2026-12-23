@@ -20,6 +20,7 @@ import { ContactModule } from './modules/contact/contact.module';
 import { LosModule } from './modules/los/los.module';
 import { CronModule } from './modules/cron/cron.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { MonitoringModule } from './monitoring/monitoring.module';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { PrismaModule } from './prisma/prisma.module';
     ContactModule,
     LosModule,
     CronModule,
+    MonitoringModule,
   ],
   controllers: [AppController],
   providers: [
@@ -57,4 +59,4 @@ import { PrismaModule } from './prisma/prisma.module';
     AppService,
   ],
 })
-export class AppModule {}
+export class AppModule { }

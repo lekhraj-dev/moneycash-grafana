@@ -1,0 +1,297 @@
+{
+  "uid": "moneycash-vendor-apis",
+  "title": "Vendor APIs",
+  "description": "KYC, bureau, and payment vendor API health from Prometheus metrics.",
+  "tags": ["moneycash", "vendor"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "15s",
+  "editable": true,
+  "graphTooltip": 1,
+  "time": { "from": "now-24h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "provider",
+        "label": "Provider",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+        "definition": "label_values(vendor_api_requests_total, provider)",
+        "query": {
+          "query": "label_values(vendor_api_requests_total, provider)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "refresh": 2,
+        "sort": 1,
+        "current": { "text": "All", "value": "$__all" }
+      },
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+        "definition": "label_values(vendor_api_requests_total{provider=~\"$provider\"}, service)",
+        "query": {
+          "query": "label_values(vendor_api_requests_total{provider=~\"$provider\"}, service)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "refresh": 2,
+        "sort": 1,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "annotations": { "list": [] },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Requests",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(\n  sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"}[$__range]))\n  -\n  (\n    sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"}[$__range] offset $__range))\n    or\n    (sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"}[$__range])) * 0)\n  )\n)",
+          "legendFormat": "calls"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Error rate",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(\n  (\n    sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome!=\"success\"}[$__range]))\n    -\n    (\n      sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome!=\"success\"}[$__range] offset $__range))\n      or\n      (sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome!=\"success\"}[$__range])) * 0)\n    )\n  )\n  /\n  clamp_min(\n    (\n      sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"}[$__range]))\n      -\n      (\n        sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"}[$__range] offset $__range))\n        or\n        (sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"}[$__range])) * 0)\n      )\n    ),\n    1\n  )\n) * 100",
+          "legendFormat": "errors"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "red", "value": 10 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Timeout / no response",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(\n  sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome=~\"timeout|transport_error\"}[$__range]))\n  -\n  (\n    sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome=~\"timeout|transport_error\"}[$__range] offset $__range))\n    or\n    (sum(last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome=~\"timeout|transport_error\"}[$__range])) * 0)\n  )\n)",
+          "legendFormat": "timeouts"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "p95 latency",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (\n  last_over_time(vendor_api_request_duration_seconds_bucket{provider=~\"$provider\",service=~\"$service\"}[$__range])\n  -\n  (\n    last_over_time(vendor_api_request_duration_seconds_bucket{provider=~\"$provider\",service=~\"$service\"}[$__range] offset $__range)\n    or\n    (last_over_time(vendor_api_request_duration_seconds_bucket{provider=~\"$provider\",service=~\"$service\"}[$__range]) * 0)\n  )\n))",
+          "legendFormat": "p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "red", "value": 15 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Requests by provider",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (provider) (vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"})",
+          "legendFormat": "{{provider}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "custom": { "fillOpacity": 10, "lineWidth": 2 } } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Errors by provider",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (provider) (vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome!=\"success\"})",
+          "legendFormat": "{{provider}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "custom": { "fillOpacity": 10, "lineWidth": 2 } } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "p95 latency by provider",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (provider, le) (vendor_api_request_duration_seconds_bucket{provider=~\"$provider\",service=~\"$service\"}))",
+          "legendFormat": "{{provider}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10, "lineWidth": 2 } } }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Outcomes",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"})",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "custom": { "fillOpacity": 10, "lineWidth": 2 } } }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Status codes",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status_code) (vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"})",
+          "legendFormat": "{{status_code}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 0, "custom": { "fillOpacity": 10, "lineWidth": 2 } } }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Provider / service summary",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
+      "datasource": { "type": "prometheus", "uid": "PBFA97CFB590B2093" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(\n  sum by (provider, service) (last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"}[$__range]))\n  -\n  (\n    sum by (provider, service) (last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"}[$__range] offset $__range))\n    or\n    (sum by (provider, service) (last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\"}[$__range])) * 0)\n  )\n)",
+          "legendFormat": "calls",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "(\n  sum by (provider, service) (last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome!=\"success\"}[$__range]))\n  -\n  (\n    sum by (provider, service) (last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome!=\"success\"}[$__range] offset $__range))\n    or\n    (sum by (provider, service) (last_over_time(vendor_api_requests_total{provider=~\"$provider\",service=~\"$service\",outcome!=\"success\"}[$__range])) * 0)\n  )\n)",
+          "legendFormat": "errors",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.95, sum by (provider, service, le) (\n  last_over_time(vendor_api_request_duration_seconds_bucket{provider=~\"$provider\",service=~\"$service\"}[$__range])\n  -\n  (\n    last_over_time(vendor_api_request_duration_seconds_bucket{provider=~\"$provider\",service=~\"$service\"}[$__range] offset $__range)\n    or\n    (last_over_time(vendor_api_request_duration_seconds_bucket{provider=~\"$provider\",service=~\"$service\"}[$__range]) * 0)\n  )\n))",
+          "legendFormat": "p95",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        { "id": "merge", "options": {} },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true },
+            "renameByName": {
+              "provider": "Provider",
+              "service": "Service",
+              "Value #A": "Calls",
+              "Value #B": "Errors",
+              "Value #C": "p95 (s)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "logs",
+      "title": "Vendor failure logs",
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 28 },
+      "datasource": { "type": "loki", "uid": "P8E80F9AEF21F6940" },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{service=\"backend\"} |~ \"(?i)(Tenacio|Surepass|Credostack|CIBIL07|Easebuzz|Razorpay|razorpay)/\" |~ \"(?i)(failed|HTTP [45]|timeout|error)\""
+        }
+      ],
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" }
+    }
+  ]
+}

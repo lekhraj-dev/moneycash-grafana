@@ -1,0 +1,51 @@
+// Discover Docker containers
+discovery.docker "moneycash" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+}
+
+// Extract container names and service names
+discovery.relabel "moneycash" {
+  targets = discovery.docker.moneycash.targets
+
+  // Collect only moneyCash containers
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/moneycash-(backend|los|customer|db|redis)-[0-9]+"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/moneycash-(backend|los|customer|db|redis)-[0-9]+"
+    target_label  = "service"
+    replacement   = "$1"
+  }
+}
+
+// Collect Docker container logs
+loki.source.docker "moneycash" {
+  host             = "unix:///var/run/docker.sock"
+  targets          = discovery.relabel.moneycash.output
+  refresh_interval = "5s"
+  labels           = {
+    environment = "local",
+    project     = "moneycash",
+  }
+
+  relabel_rules = discovery.relabel.moneycash.rules
+  forward_to    = [loki.write.local.receiver]
+}
+
+// Send logs to Loki
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

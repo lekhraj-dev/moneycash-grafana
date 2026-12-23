@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MonitoringService } from '../../monitoring/monitoring.service';
 import type { VendorHttpMethod } from '../constants/vendor-http-method.constants';
 import { isAadhaarXmlOtpFallbackService, isVendorApi5xxFailure } from './vendor-api-error.util';
 import { VendorInternalErrorService } from './vendor-internal-error.service';
@@ -141,6 +142,7 @@ export class VendorApiService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly internalError: VendorInternalErrorService,
+    @Optional() private readonly monitoring?: MonitoringService,
   ) {}
 
   async request<TResponse = unknown, TBody = unknown>(
@@ -221,6 +223,15 @@ export class VendorApiService {
 
     const respondedAt = new Date();
     const ok = httpStatus !== null && httpStatus >= 200 && httpStatus < 300;
+    this.recordVendorMetrics({
+      providerName: opts.providerName,
+      serviceName: opts.serviceName,
+      method: opts.method,
+      httpStatus,
+      requestedAt,
+      respondedAt,
+      error,
+    });
 
     // Surface non-2xx HTTP responses in stderr too — without this the
     // caller silently gets `ok: false` and the only trace is the audit row,
@@ -314,6 +325,15 @@ export class VendorApiService {
     requestedAt: Date;
     respondedAt: Date;
   }): Promise<void> {
+    this.recordVendorMetrics({
+      providerName: row.providerName,
+      serviceName: row.serviceName,
+      method: row.requestMethod,
+      httpStatus: row.httpStatus,
+      requestedAt: row.requestedAt,
+      respondedAt: row.respondedAt,
+    });
+
     await this.persistAuditRow({
       providerName: row.providerName,
       serviceName: row.serviceName,
@@ -327,6 +347,32 @@ export class VendorApiService {
       requestedAt: row.requestedAt,
       respondedAt: row.respondedAt,
     });
+  }
+
+  private recordVendorMetrics(input: {
+    providerName: string;
+    serviceName: string;
+    method: string;
+    httpStatus: number | null;
+    requestedAt: Date;
+    respondedAt: Date;
+    error?: Error;
+  }): void {
+    try {
+      this.monitoring?.recordVendorApiCall({
+        providerName: input.providerName,
+        serviceName: input.serviceName,
+        method: input.method,
+        httpStatus: input.httpStatus,
+        durationSeconds: (input.respondedAt.getTime() - input.requestedAt.getTime()) / 1000,
+        error: input.error,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Failed to record vendor API metrics (${input.providerName}/${input.serviceName}): ${message}`,
+      );
+    }
   }
 
   private async persistAuditRow(row: {

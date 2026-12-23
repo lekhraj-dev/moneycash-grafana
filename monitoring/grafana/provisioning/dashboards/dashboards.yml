@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: moneycash-dashboards
+    orgId: 1
+    folder: moneyCash
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

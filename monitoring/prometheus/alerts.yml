@@ -1,0 +1,114 @@
+groups:
+  - name: moneycash-alerts
+    rules:
+
+      # Backend is unavailable
+      - alert: BackendDown
+        expr: up{job="moneycash-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MoneyCash backend is down"
+          description: "NestJS backend has been unavailable for more than 1 minute."
+
+      # High API error rate
+      - alert: HighAPIErrorRate
+        expr: |
+          (
+            sum(rate(http_requests_total{status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_requests_total[5m])), 0.001)
+          ) * 100 > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High API error rate"
+          description: "More than 5% of API requests are returning HTTP 5xx errors."
+
+      # High API response time
+      - alert: HighAPIResponseTime
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (
+              rate(http_request_duration_seconds_bucket[5m])
+            )
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API response time is high"
+          description: "95th percentile API response time is above 2 seconds."
+
+      # High backend memory usage
+      - alert: HighBackendMemory
+        expr: process_resident_memory_bytes > 500 * 1024 * 1024
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Backend memory usage is high"
+          description: "NestJS backend memory usage exceeds 500 MB."
+
+      # Prometheus cannot scrape backend
+      - alert: BackendMetricsUnavailable
+        expr: up{job="moneycash-backend"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backend metrics unavailable"
+          description: "Prometheus cannot collect backend metrics."
+
+  - name: moneycash-vendor-alerts
+    rules:
+      - alert: VendorHighErrorRate
+        expr: |
+          (
+            sum by (provider) (
+              rate(vendor_api_requests_total{outcome!="success"}[5m])
+            )
+            /
+            clamp_min(
+              sum by (provider) (rate(vendor_api_requests_total[5m])),
+              0.001
+            )
+          ) * 100 > 10
+          and
+          sum by (provider) (increase(vendor_api_requests_total[5m])) >= 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High vendor API error rate"
+          description: "{{ $labels.provider }} vendor API error rate is above 10% for 5 minutes."
+
+      - alert: VendorTimeouts
+        expr: |
+          sum by (provider) (
+            increase(vendor_api_requests_total{outcome=~"timeout|transport_error"}[5m])
+          ) > 3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Vendor API timeouts"
+          description: "{{ $labels.provider }} had more than 3 timeout or no-response vendor calls in 5 minutes."
+
+      - alert: VendorSlowResponses
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (provider, le) (
+              rate(vendor_api_request_duration_seconds_bucket[5m])
+            )
+          ) > 15
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Vendor API latency is high"
+          description: "{{ $labels.provider }} vendor API p95 latency is above 15 seconds."
